@@ -42,6 +42,21 @@
     git จะลบไฟล์จริงออกจาก web root
   · **หลักฐาน:** merge ทั้ง 7 รอบของ 2026-10-16 ตรวจแล้ว ครบ 10 ไฟล์ ขนาดตรงทุกไฟล์
 
+- **เครื่องบ้านไม่มี worktree ลงทะเบียนแล้ว ต้องสร้างใหม่ก่อนแตะโค้ด**
+  · **ให้ทำอะไร:** ที่เครื่องบ้าน เปิดดูโฟลเดอร์ `C:\Users\Teerawat\ta-home` ด้วยตาก่อนว่ามีงานที่ยัง
+    ไม่ commit ค้างอยู่ไหม (git ตามให้ไม่ได้แล้ว) ถ้าไม่มีให้ย้ายทิ้งหรือเปลี่ยนชื่อ แล้วรันสองคำสั่งนี้:
+    `git -C "Z:/Time_Attendance" worktree add "C:\Users\Teerawat\ta-home" work/home` และ
+    `git config --global --add safe.directory C:/Users/Teerawat/ta-home` (บรรทัดหลังจำเป็น เพราะ
+    gitdir อยู่บน SMB ไม่งั้นทุกคำสั่ง git ตายด้วย dubious ownership) · **ห้ามใส่ `-b`** สาขา
+    `work/home` มีอยู่แล้ว · เสร็จแล้วรัน `npm test` ทันที ห้ามเชื่อ `git status` เพราะกับดัก CRLF
+    ทำให้ status ขึ้นสะอาดทั้งที่ไฟล์ผิด (memory `feedback_attendance_worktree_crlf_gotcha`)
+  · **ที่มา:** เจ้าของสั่งลบทะเบียน worktree `ta-home` ที่ค้างออกจาก git เมื่อ 2026-12-03 เพราะมัน
+    ตามหลัง `main` 17 commit และ git ขึ้นว่า prunable · `git worktree prune` ลบแค่ทะเบียน
+    ไฟล์ในโฟลเดอร์ที่บ้านยังอยู่ครบ แต่ git ไม่รู้จักมันเป็น worktree อีกแล้ว
+  · **หลักฐาน:** สาขาเดิม `docs/2026-11-05-close-deploy-handoff` รวมเข้า `main` หมดแล้ว
+    0 คอมมิตตกหล่น (ตรวจด้วย `git merge-base --is-ancestor` ก่อนลบ) · สาขา `work/home` ถูกสร้าง
+    ค้างไว้ที่ `0a9140a` เท่ากับ `main` พอดี จากคำสั่งที่เผลอรันผิดเครื่อง จึงเอามาใช้ต่อได้เลย
+
 ## เปิดอยู่
 
 - **ควรเปลี่ยนรหัส superadmin เพราะค่าเดิมเคยโผล่ใน `ps` และในบันทึกแชต**
