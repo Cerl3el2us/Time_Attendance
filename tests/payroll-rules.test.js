@@ -472,21 +472,22 @@ test('ยามของยาม: ถอดตัวกรอง abroad ออ�
   }
 });
 
-// 2026-12-03: ช่องที่ยังเปิดอยู่ -- บันทึกพฤติกรรมวันนี้ไว้ด้วยตัวเลขสด ไม่ใช่คำบรรยาย
+// 2026-12-03 (เจ้าของสั่ง "อุดช่องนั้น"): วัน abroad ไม่จ่าย long-distance / personal-car และ
+// ไม่นับ upcountry ที่มาจากธงบน pDays ด้วย
 //
-// ด่านตอน "ยื่น" (ABROAD_NO_CLAIM_TYPES) บล็อกครบ 7 ชนิด แต่ตัวกรองย้อนหลังใน computePayroll
-// มีแค่ 'ot', 'holiday-work', 'early-morning' และ upcountry ของ Holiday Work ⇒ ใบ long-distance,
-// personal-car และธง upcountry ที่อยู่บน pDays เอง ถ้าถูกอนุมัติไว้ก่อนทริปจะยังจ่ายบนวัน abroad
-// ด้วยเหตุผลเดียวกับที่ทำให้ต้องเพิ่มตัวกรองสองตัวแรกเมื่อ 2026-11-25 เป๊ะ
-//
-// ช่องนี้มีมาก่อนงาน 2026-11-25 (สามชนิดนี้อยู่ใน set ตั้งแต่ 2026-09-21) ไม่ใช่ของใหม่ และวันนี้
-// ยังไม่มีเงินจริงได้รับผล: ทริป abroad ที่มีอยู่ 2 ใบไม่มีใบสามชนิดนี้ตกในช่วง (นับจาก leaves.json
-// จริง 2 ครั้ง บันทึกไว้ใน STATUS.md) · การอุดช่องนี้เปลี่ยนตัวเลขเงิน = เกณฑ์ธุรกิจ ต้องให้เจ้าของ
-// ตัดสินก่อน ⇒ เทสต์นี้ตรึง "ของจริงวันนี้" ไว้ ถ้าเจ้าของสั่งอุด ให้พลิกตัวเลขของฝั่ง abroad เป็น 0
+// ที่มา: ด่านตอน "ยื่น" (ABROAD_NO_CLAIM_TYPES) บล็อกครบ 7 ชนิดมาตั้งแต่ 2026-09-21 แต่ตัวกรอง
+// *ย้อนหลัง* ใน computePayroll มีแค่ 'ot', 'holiday-work', 'early-morning' และ upcountry ของ
+// Holiday Work ⇒ ใบสามชนิดนี้ที่ถูกอนุมัติไว้ *ก่อน* ทริปถูกอนุมัติ ยังอยู่ในระบบและยัง approved
+// ด่านตอนยื่นไม่ได้แตะมันเลย เงินจึงยังออก -- เหตุผลเดียวกับที่ทำให้ต้องเพิ่มตัวกรองสองตัวแรก
+// เมื่อ 2026-11-25 เป๊ะ · พบตอนไปพิสูจน์งาน abroad เมื่อ 2026-12-03 ด้วยการรันของจริง
+// ทั้งสองเครื่องยนต์ (ก่อนอุด: วัน abroad ได้ personal-car 1,000 · long-distance 300 ·
+// upcountry 1 เท่ากับวันปกติเป๊ะ) แล้วเจ้าของสั่งให้อุด
 //
 // วัน abroad กับวันควบคุมเป็น "วันเดียวกัน" ต่างกันแค่ d.status ตัวเดียว -- เป็นวิธีเดียวที่แยกได้ว่า
-// ตัวเลขที่เห็นมาจากกฎ abroad หรือมาจากอย่างอื่น (วันต่างกันมีกฎอื่นเข้ามาเกี่ยวทันที)
-test('ช่องที่ยังเปิดอยู่ (รอเจ้าของตัดสิน): long-distance / personal-car / upcountry ของ pDays ยังจ่ายบนวัน abroad', () => {
+// ตัวเลขที่เห็นมาจากกฎ abroad หรือมาจากอย่างอื่น (วันต่างกันมีกฎอื่นเข้ามาเกี่ยวทันที) · และเคส
+// ควบคุมคือเขี้ยวของเทสต์นี้: ถ้าเครื่องยนต์เลิกจ่ายสามรายการนี้ทั้งหมด ฝั่ง 'present' จะแดงทันที
+// ไม่ปล่อยให้ 0 ของฝั่ง abroad ผ่านไปเพราะเหตุผลผิด
+test('วัน abroad ไม่จ่าย long-distance / personal-car / upcountry ของ pDays (เจ้าของสั่ง 2026-12-03)', () => {
   const L = (id, o) => ({ id, userId: 1, status: 'approved', dateTo: o.dateFrom, ...o });
   const gapWorld = status => world({
     user: { ...USER, personalCarEligible: true },
@@ -499,21 +500,21 @@ test('ช่องที่ยังเปิดอยู่ (รอเจ้า
   const money = (status, make) => {
     const w = gapWorld(status);
     const r = make(w).computePayroll(w.user, ABROAD_START, ABROAD_END, 1);
-    return { pc: r.personalCarTotal, ld: r.longDistanceTotal, up: r.upcountryCount, gross: r.grossIncome };
+    return { pc: r.personalCarTotal, ld: r.longDistanceTotal, up: r.upcountryCount };
   };
   for (const [side, make] of [['client', makeClient], ['server', makeServer]]) {
-    const onAbroad = money('abroad', make);
-    const onNormal = money('present', make);
-    assert.deepStrictEqual(onAbroad, { pc: 1000, ld: 300, up: 1, gross: onAbroad.gross },
-      `${side}: พฤติกรรมวันนี้ -- สามรายการนี้ยังจ่ายบนวัน abroad`);
-    // เคสควบคุม: ตัวเลขของวัน abroad เท่ากับวันปกติเป๊ะ ⇒ ไม่มีกฎ abroad แตะสามรายการนี้เลย
-    // (ถ้าเท่ากันเพราะทั้งคู่เป็น 0 การยืนยันนี้จะไม่มีความหมาย ⇒ จึงตรึงค่าที่ไม่ใช่ 0 ไว้ข้างบนก่อน)
-    assert.strictEqual(onAbroad.pc, onNormal.pc, `${side}: personal-car วัน abroad เท่ากับวันปกติ`);
-    assert.strictEqual(onAbroad.ld, onNormal.ld, `${side}: long-distance วัน abroad เท่ากับวันปกติ`);
-    assert.strictEqual(onAbroad.up, onNormal.up, `${side}: upcountry วัน abroad เท่ากับวันปกติ`);
+    assert.deepStrictEqual(money('abroad', make), { pc: 0, ld: 0, up: 0 },
+      `${side}: วัน abroad ต้องไม่จ่ายสามรายการนี้เลย`);
+    // เคสควบคุม: วันเดียวกันที่ไม่ใช่ abroad ต้องยังจ่ายเต็ม ไม่งั้น 0 ข้างบนไม่ได้พิสูจน์อะไร
+    assert.deepStrictEqual(money('present', make), { pc: 1000, ld: 300, up: 1 },
+      `${side}: วันปกติต้องยังจ่ายเหมือนเดิม (เคสควบคุม)`);
   }
-  assert.strictEqual(money('abroad', makeClient).gross, money('abroad', makeServer).gross,
-    'สองเครื่องยนต์ต้องเห็นช่องนี้เหมือนกัน');
+  const grossOf = make => {
+    const w = gapWorld('abroad');
+    return make(w).computePayroll(w.user, ABROAD_START, ABROAD_END, 1).grossIncome;
+  };
+  assert.strictEqual(grossOf(makeClient), grossOf(makeServer),
+    'สองเครื่องยนต์ต้องได้รายได้รวมของวัน abroad เท่ากัน');
 });
 
 console.log('T3 Holiday Work OT record filter');

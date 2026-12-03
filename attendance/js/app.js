@@ -70,7 +70,7 @@
 // is already bumped on every deploy that touches the front-end -- so this is the deploy round,
 // not a semantic version. The old code set a hardcoded 'v1.0.0' into `.sidebar-footer > div`,
 // an element that does not exist in index.html, so no version was ever actually displayed.
-const APP_BUILD = 190;
+const APP_BUILD = 191;
 function renderBuildLabel() {
   const el = document.getElementById('sidebar-build');
   if (el) el.textContent = 'Build ' + APP_BUILD;
@@ -15937,9 +15937,13 @@ function computePayroll(user, start, end, periodIndex) {
     !isCompanyTripDay(l.dateFrom)
   ) : [];
 
+  // 2026-12-03 (เจ้าของสั่ง "อุดช่องนั้น"): วัน abroad ไม่จ่ายอะไรเลยเหมือนวัน Company Trip ⇒
+  // ธง upcountry ที่ค้างอยู่บนวันนั้นต้องไม่ถูกนับด้วย · ของเดิมกรองแต่ 'company-trip' ทั้งที่ชนิด
+  // 'upcountry' ถูกห้ามยื่นบนวัน abroad มาตั้งแต่ 2026-09-21 -- ใบที่อนุมัติไว้ก่อนทริปถูกอนุมัติ
+  // ด่านตอนยื่นไม่ได้แตะเลย เงินจึงยังออกเงียบๆ · DUAL-SYNC with the other file's computePayroll.
   const upcountryCount = canUpcountry ? pDays.filter(d =>
-    d.upcountry && d.status !== 'company-trip' && !holidayWorkDates.has(d.date) &&
-    !isFullDayPersonalLeaveStatus(d.status)
+    d.upcountry && d.status !== 'company-trip' && d.status !== 'abroad' &&
+    !holidayWorkDates.has(d.date) && !isFullDayPersonalLeaveStatus(d.status)
   ).length : 0;
   const holidayWorkUpcountryCount = canUpcountry ? approvedHolidayWork.filter(l =>
     !abroadDates.has(l.dateFrom) && hasUpcountryLocation(l)
@@ -16014,10 +16018,15 @@ function computePayroll(user, start, end, periodIndex) {
   // 2026-07-31: now role-gated at the calc layer (previously ungated here -- only hidden
   // downstream in renderPayslip()/payslipXlsx.js -- so an ineligible role with an approved
   // long-distance leave record would have been paid it silently).
+  // 2026-12-03 (เจ้าของสั่ง "อุดช่องนั้น"): วัน abroad ไม่จ่าย long-distance -- ชนิดนี้ถูกห้ามยื่น
+  // บนวัน abroad มาตั้งแต่ 2026-09-21 แต่ตัวกรองย้อนหลังตรงนี้ไม่เคยมี ⇒ ใบที่อนุมัติไว้ก่อนทริป
+  // ถูกอนุมัติยังจ่ายอยู่ (เหตุผลเดียวกับที่เพิ่มตัวกรองของ ot/holiday-work เมื่อ 2026-11-25)
+  // DUAL-SYNC with the other file's computePayroll.
   const approvedLD = isAllowanceEligible(S.allowanceEligibility, user.role, 'longDistance') ? DATA_LEAVES.filter(l =>
     l.userId === user.id && l.type === 'long-distance' && l.status === 'approved' &&
     l.dateFrom >= periodStartStr && l.dateFrom <= periodEndStr &&
-    !isCompanyTripDay(l.dateFrom) && !fullLeaveDates.has(l.dateFrom)
+    !isCompanyTripDay(l.dateFrom) && !fullLeaveDates.has(l.dateFrom) &&
+    !abroadDates.has(l.dateFrom)
   ) : [];
   const longDistanceCount = approvedLD.filter(l => (l.longDistanceAllowance || 0) > 0).length;
   const longDistanceTotal = approvedLD.reduce((sum, l) => sum + (l.longDistanceAllowance || 0), 0);
@@ -16026,10 +16035,13 @@ function computePayroll(user, start, end, periodIndex) {
   // always additionally required user.personalCarEligible===true, so a role-eligible-but-not-
   // flagged employee's XLSX hid the row while grossIncome still silently included the money.
   // Gate matches eligibility.personalCar exactly now. Mirrors identical fix in server.js.
+  // 2026-12-03 (เจ้าของสั่ง "อุดช่องนั้น"): วัน abroad ไม่จ่าย personal-car -- เหตุผลเดียวกับ
+  // approvedLD ข้างบน · DUAL-SYNC with the other file's computePayroll.
   const approvedPC = (isAllowanceEligible(S.allowanceEligibility, user.role, 'personalCar') && user.personalCarEligible === true) ? DATA_LEAVES.filter(l =>
     l.userId === user.id && l.type === 'personal-car' && l.status === 'approved' &&
     l.dateFrom >= periodStartStr && l.dateFrom <= periodEndStr &&
-    !isCompanyTripDay(l.dateFrom) && !fullLeaveDates.has(l.dateFrom)
+    !isCompanyTripDay(l.dateFrom) && !fullLeaveDates.has(l.dateFrom) &&
+    !abroadDates.has(l.dateFrom)
   ) : [];
   const personalCarCount = approvedPC.length;
   // 2026-07-31 fix: `||` treats a legitimate 0 (ineligible/refused, or admin deliberately
