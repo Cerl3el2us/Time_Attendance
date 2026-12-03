@@ -70,7 +70,7 @@
 // is already bumped on every deploy that touches the front-end -- so this is the deploy round,
 // not a semantic version. The old code set a hardcoded 'v1.0.0' into `.sidebar-footer > div`,
 // an element that does not exist in index.html, so no version was ever actually displayed.
-const APP_BUILD = 189;
+const APP_BUILD = 190;
 function renderBuildLabel() {
   const el = document.getElementById('sidebar-build');
   if (el) el.textContent = 'Build ' + APP_BUILD;
@@ -6864,21 +6864,27 @@ function renderSettingsPage(_skipRefresh) {
         field(L('Business Leave (days/year)','วันลากิจ (วัน/ปี)'), inp('set-business-leave-days', businessLeaveEntitlementDays(), 'number', 'min="0" max="365" step="1"'))
       )}
       <div style="font-size:12px;color:#64748b;margin:4px 0 12px">${L('Same quota for every employee. Available immediately (no tenure lock). Calendar year Jan–Dec; unused days do not carry forward.', 'โควตาเดียวกันทุกคน ใช้ได้ทันที (ไม่ล็อกตามอายุงาน) นับปีปฏิทิน ม.ค.–ธ.ค. วันที่เหลือไม่ยกยอด')}</div>
-      <div style="font-size:12px;color:#64748b;margin:12px 0">${L('This cap applies when the year-end carry-forward runs (automatically in January, see Year-End Carry-Forward below) — days beyond the cap are forfeited, not queued for later.', 'เพดานนี้ใช้ตอนระบบยกยอดสิ้นปี (อัตโนมัติในเดือนมกราคม ดูส่วน Year-End Carry-Forward ด้านล่าง) — วันที่เกินเพดานจะถูกตัดทิ้งเลย ไม่ได้เก็บไว้รอ')}</div>
-      ${row2(
-        field(L('Max Carry-Forward Days','วันลาสูงสุดที่ยกยอดได้ (วัน)'), inp('set-cf-max', s.leave.carryForwardMax, 'number', 'min="0"')),
-        field(L('Expiry Month','เดือนที่ยอดยกมาหมดอายุ'), `<select id="set-cf-expiry-month" style="width:100%;padding:8px 10px;border:1px solid #e2e8f0;border-radius:8px;font-size:13px;background:var(--bg-card);color:var(--text);box-sizing:border-box">${[L('January','มกราคม'),L('February','กุมภาพันธ์'),L('March','มีนาคม'),L('April','เมษายน'),L('May','พฤษภาคม'),L('June','มิถุนายน'),L('July','กรกฎาคม'),L('August','สิงหาคม'),L('September','กันยายน'),L('October','ตุลาคม'),L('November','พฤศจิกายน'),L('December','ธันวาคม')].map((m,i)=>`<option value="${i+1}" ${s.leave.carryForwardExpiryMonth===i+1?'selected':''}>${m}</option>`).join('')}</select>`)
-      )}
+      <div style="font-size:12px;font-weight:600;color:#374151;margin:20px 0 8px;padding-top:16px;border-top:1px solid #e2e8f0">${L('Carry-forward to next year','การยกยอดวันลาไปปีถัดไป')}</div>
+      <div style="max-width:280px">${field(L('Max Carry-Forward Days','วันลาสูงสุดที่ยกยอดได้ (วัน)'), inp('set-cf-max', s.leave.carryForwardMax, 'number', 'min="0"'))}</div>
+      <div style="font-size:12px;color:#64748b;margin:6px 0 14px">${L('This cap applies when the year-end carry-forward runs (automatically in January, see Year-End Carry-Forward below) — days beyond the cap are forfeited, not queued for later.', 'เพดานนี้ใช้ตอนระบบยกยอดสิ้นปี (อัตโนมัติในเดือนมกราคม ดูส่วน Year-End Carry-Forward ด้านล่าง) — วันที่เกินเพดานจะถูกตัดทิ้งเลย ไม่ได้เก็บไว้รอ')}</div>
       <label style="display:flex;align-items:flex-start;gap:8px;margin:0 0 12px;font-size:13px;font-weight:600;color:#374151;cursor:pointer">
         <input id="set-cf-expiry-enabled" type="checkbox" ${s.leave.carryForwardExpiryEnabled !== false ? 'checked' : ''} onchange="syncCfExpiryInputsDisabled()" style="width:18px;height:18px;cursor:pointer;flex-shrink:0;margin-top:1px">
         <span>${L('Forfeit unused carry-forward days after the expiry date', 'ตัดวันลายกยอดที่ใช้ไม่หมดทิ้งเมื่อถึงวันหมดอายุ')}
           <span style="display:block;font-size:11px;font-weight:500;color:#94a3b8;margin-top:2px">${L('Carried-forward days are used first. When off, carried-forward days never expire and no expiry reminder is shown.', 'วันยกยอดจะถูกใช้ก่อนเสมอ ถ้าปิด วันยกยอดจะไม่หมดอายุและไม่มีการแจ้งเตือนวันหมดอายุ')}</span>
         </span>
       </label>
-      ${row2(
-        field(L('Expiry Day','วันที่หมดอายุ'), inp('set-cf-expiry-day', s.leave.carryForwardExpiryDay, 'number', 'min="1" max="31"')),
-        field(L('Notify Before Expiry (days)','แจ้งเตือนล่วงหน้าก่อนหมดอายุ (วัน)'), inp('set-cf-notify', s.leave.carryForwardNotifyDays, 'number', 'min="1"'), L('In-app toast window for the employee. Employees with carry-forward still unused also get a notification (and an email if they opted in) this many days before the expiry date and again 7 days before (from 09:00; the second one only when this is more than 7).', 'ช่วงเวลาที่แสดง toast ในแอปให้พนักงาน นอกจากนี้ พนักงานที่ยังมีวันยกยอดเหลือจะได้รับการแจ้งเตือน (และอีเมลหากเปิดรับไว้) ล่วงหน้าตามจำนวนวันนี้ก่อนวันหมดอายุ และอีกครั้ง 7 วันก่อน (ตั้งแต่ 09:00 ครั้งที่สองเฉพาะเมื่อค่านี้มากกว่า 7)'))
-      )}
+      <div style="border-left:2px solid #e2e8f0;border-radius:0;padding-left:14px;margin:0 0 12px">
+        <div style="margin-bottom:12px">
+          <label style="display:block;font-size:12px;font-weight:600;color:#64748b;margin-bottom:4px">${L('Carry-forward expiry date','วันหมดอายุของวันยกยอด')}</label>
+          <div style="display:grid;grid-template-columns:1.6fr 1fr;gap:8px;max-width:280px">
+            <select id="set-cf-expiry-month" style="width:100%;padding:8px 10px;border:1px solid #e2e8f0;border-radius:8px;font-size:13px;background:var(--bg-card);color:var(--text);box-sizing:border-box">${[L('January','มกราคม'),L('February','กุมภาพันธ์'),L('March','มีนาคม'),L('April','เมษายน'),L('May','พฤษภาคม'),L('June','มิถุนายน'),L('July','กรกฎาคม'),L('August','สิงหาคม'),L('September','กันยายน'),L('October','ตุลาคม'),L('November','พฤศจิกายน'),L('December','ธันวาคม')].map((m,i)=>`<option value="${i+1}" ${s.leave.carryForwardExpiryMonth===i+1?'selected':''}>${m}</option>`).join('')}</select>
+            ${inp('set-cf-expiry-day', s.leave.carryForwardExpiryDay, 'number', 'min="1" max="31"')}
+          </div>
+          <div style="font-size:11px;color:#94a3b8;margin-top:3px">${L('Month and day. The same date every year — the year the days were carried INTO.','เดือนและวัน · ใช้วันเดิมทุกปี นับเป็นวันของปีที่ยกยอดเข้ามา')}</div>
+        </div>
+        <div style="max-width:280px">${field(L('Notify Before Expiry (days)','แจ้งเตือนล่วงหน้าก่อนหมดอายุ (วัน)'), inp('set-cf-notify', s.leave.carryForwardNotifyDays, 'number', 'min="1"'), L('In-app toast window for the employee. Employees with carry-forward still unused also get a notification (and an email if they opted in) this many days before the expiry date and again 7 days before (from 09:00; the second one only when this is more than 7).', 'ช่วงเวลาที่แสดง toast ในแอปให้พนักงาน นอกจากนี้ พนักงานที่ยังมีวันยกยอดเหลือจะได้รับการแจ้งเตือน (และอีเมลหากเปิดรับไว้) ล่วงหน้าตามจำนวนวันนี้ก่อนวันหมดอายุ และอีกครั้ง 7 วันก่อน (ตั้งแต่ 09:00 ครั้งที่สองเฉพาะเมื่อค่านี้มากกว่า 7)'))}</div>
+      </div>
+      <div style="border-top:1px solid #e2e8f0;margin-top:20px;padding-top:16px"></div>
       ${row2(
         field(L('Whole-hour leave from','บังคับลาเป็นชั่วโมงเต็มตั้งแต่วันที่'),
           inp('set-whole-hour-from', s.leave.wholeHourLeaveFrom || '', 'date'),
@@ -7168,6 +7174,12 @@ function renderSettingsPage(_skipRefresh) {
 
 // 2026-09-24: with carry-forward expiry switched off the expiry month/day/notify inputs have no
 // effect -- keep their values (saved as-is) but grey them out.
+// 2026-12-03 (เจ้าของสั่ง: "จัดการดีไซน์ ตรงหมวด ยกยอดวันลา การตัดทิ้งอะไรแบบนี้ให้ดีๆหน่อย"):
+// ทั้งสามช่องนี้ถูก disable พร้อมกันมาตลอด แต่การจัดวางเดิมไม่ได้บอกแบบนั้น -- `set-cf-expiry-month`
+// อยู่เหนือ checkbox คู่กับ "วันลาสูงสุดที่ยกยอดได้" ส่วน `set-cf-expiry-day` อยู่ใต้ checkbox
+// ทั้งที่เดือนกับวันคือวันที่เดียวกัน ⇒ พอปิดสวิตช์ จะเห็นช่องจางสองก้อนแยกกันคนละฝั่ง โดยมีช่องปกติคั่นกลาง
+// ตอนนี้ย้ายมาอยู่ในกรอบเดียวกันใต้ checkbox แล้ว (เรียงแบบเดียวกับหมวด geofence: สวิตช์ก่อน
+// แล้วค่อยช่องที่มันคุม) · ไอดีไม่เปลี่ยน รายชื่อด้านล่างจึงยังตรงกับ saveSettingsPage() เหมือนเดิม
 function syncCfExpiryInputsDisabled() {
   const toggle = document.getElementById('set-cf-expiry-enabled');
   if (!toggle) return;

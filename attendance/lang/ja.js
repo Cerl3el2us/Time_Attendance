@@ -397,8 +397,6 @@ window.LANG_JA = {
   "Everyone": "全員",
   "Exchange Rate": "為替レート",
   "Expense deduction 50% (max ฿100,000) is applied automatically": "経費控除50%（上限100,000バーツ）が自動適用",
-  "Expiry Day": "有効期限日",
-  "Expiry Month": "有効期限月",
 
   // F
   "Face": "顔",
@@ -1487,6 +1485,11 @@ window.LANG_JA = {
   // 2026-09-24: leave-balance batch — carry-forward expiry toggle, hourly leave lunch exclusion
   "Forfeit unused carry-forward days after the expiry date": "有効期限を過ぎた未使用の繰越日数を失効させる",
   "Carried-forward days are used first. When off, carried-forward days never expire and no expiry reminder is shown.": "繰越日数から先に消化されます。オフにすると繰越日数は失効せず、失効前の通知も表示されません。",
+  // 2026-12-03: หมวดยกยอดถูกจัดกลุ่มใหม่ · "Expiry Month"/"Expiry Day" สองคีย์เดิมถูกยุบเป็นคีย์เดียว
+  // เพราะเดือนกับวันคือวันที่เดียวกัน (คีย์เดิมถูกลบออกจากไฟล์นี้พร้อมกัน ไม่มีใครเรียกแล้ว)
+  "Carry-forward to next year": "翌年への繰越",
+  "Carry-forward expiry date": "繰越日数の有効期限",
+  "Month and day. The same date every year — the year the days were carried INTO.": "月と日。毎年同じ日付で、繰り越された先の年の日付として扱います。",
   "⚠️ The selected time is entirely within the 12:00–13:00 lunch break": "⚠️ 選択した時間はすべて12:00〜13:00の昼休み内です",
   // 2026-09-24: payroll batch — Company Trip / OT past midnight / Holiday Work OT in OT views / abroad approval
   "An end time before 05:30 means after midnight (same work day).": "05:30より前の終了時刻は深夜0時以降（同じ勤務日）として扱います。",
