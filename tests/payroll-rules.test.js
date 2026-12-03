@@ -82,7 +82,13 @@ const SERVER_FNS = [...SHARED, 'scanWindowError', 'getApprovedHolidayWorkAnnualL
   'isCompanyTripClaimBlocked', 'companyTripNoClaimMessage', 'standardOtMultiplier'];
 
 // world = { leaves, pDays, att: {date: {checkIn, checkOut}} }
-function makeClient(world) {
+//
+// 2026-12-03: both builders take the source text as a second argument (defaulting to the real
+// file) so a test can run the SAME world against a deliberately sabotaged copy of the source and
+// prove its own assertions have teeth. Without that, a test asserting "this day pays 0" stays
+// green when the rule it checks is deleted, because 0 is also what a broken engine answers for a
+// day it never looked at (memory feedback_attendance_measurement_traps.md).
+function makeClient(world, src = APP_SRC) {
   const ctx = {
     HHMM_RE, APP_SETTINGS: SETTINGS, DATA_LEAVES: world.leaves, DATA_COMPANY_TRIP_DATES: TRIPS,
     DATA_USERS: [world.user], currentUser: world.user, realUser: world.user, editingLeaveId: null, finalizeData: {},
@@ -95,10 +101,10 @@ function makeClient(world) {
   };
   ctx.BUSINESS_DAY_START_MINS = BUSINESS_DAY_START_MINS;
   vm.createContext(ctx);
-  vm.runInContext(constLine(APP_SRC, 'EARLY_LATE_RATE_KEYS') + '\n' + CLIENT_FNS.map(n => extractFunction(APP_SRC, n)).join('\n'), ctx);
+  vm.runInContext(constLine(src, 'EARLY_LATE_RATE_KEYS') + '\n' + CLIENT_FNS.map(n => extractFunction(src, n)).join('\n'), ctx);
   return ctx;
 }
-function makeServer(world) {
+function makeServer(world, src = SERVER_SRC) {
   const ctx = {
     HHMM_RE, COMPANY_TRIP_NO_CLAIM_TYPES: null,
     readSettings: () => ({ companyTripDates: TRIPS }), getAppSettings: () => SETTINGS,
@@ -112,8 +118,8 @@ function makeServer(world) {
   ctx.BUSINESS_DAY_START_MINS = BUSINESS_DAY_START_MINS;
   vm.createContext(ctx);
   // The Set constant is not a function -- evaluate its real declaration line from server.js.
-  const setLine = SERVER_SRC.match(/^const COMPANY_TRIP_NO_CLAIM_TYPES = .*$/m)[0].replace(/^const /, '');
-  vm.runInContext(setLine + '\n' + constLine(SERVER_SRC, 'EARLY_LATE_RATE_KEYS') + '\n' + SERVER_FNS.map(n => extractFunction(SERVER_SRC, n)).join('\n'), ctx);
+  const setLine = src.match(/^const COMPANY_TRIP_NO_CLAIM_TYPES = .*$/m)[0].replace(/^const /, '');
+  vm.runInContext(setLine + '\n' + constLine(src, 'EARLY_LATE_RATE_KEYS') + '\n' + SERVER_FNS.map(n => extractFunction(src, n)).join('\n'), ctx);
   return ctx;
 }
 
@@ -379,6 +385,135 @@ test('computePayroll: trip-day early morning / OT / HW / personal car pay nothin
   }
   assert.strictEqual(c.grossIncome, s.grossIncome);
   assert.strictEqual(c.holidayWorkOtCount, 1, 'client HW OT count for the payslip OT tile');
+});
+
+// 2026-12-03: วัน abroad ไม่จ่ายอะไรเลย (เจ้าของ 2026-11-25) -- รันตัวคำนวณจริงทั้งสองเครื่องยนต์
+//
+// ก่อนหน้านี้กฎนี้ถูกตรึงด้วยการจับข้อความในซอร์สเท่านั้น (tests/abroad-no-claims.test.js หัวข้อ T2)
+// เพราะโน้ตเดิมเชื่อว่า computePayroll ใหญ่เกินกว่าจะยกมารันในแซนด์บ็อกซ์ -- ซึ่งไม่จริง ไฟล์นี้
+// รันมันอยู่แล้ว การจับข้อความพิสูจน์ได้แค่ว่า "มีบรรทัดนั้นอยู่" ไม่ได้พิสูจน์ว่าเงินออกเท่าไร
+// (memory feedback_attendance_text_matching_is_not_coverage.md)
+//
+// ใบทั้งหมดในโลกนี้ status 'approved' = ใบที่ถูกอนุมัติไว้ "ก่อน" ทริปถูกอนุมัติ ด่านตอนยื่น
+// ไม่ได้แตะมันเลย ⇒ ถ้าตัวคำนวณไม่กรอง เงินยังออกอยู่
+// วันที่ต้องอยู่นอก TRIPS ข้างบน (วัน Company Trip ของ harness นี้) ไม่งั้นทุกอย่างถูกกันด้วยกฎ
+// Company Trip แล้วทุก assert ข้างล่างเขียวโดยไม่ได้วัดกฎ abroad เลย -- เสียรอบกับกับดักนี้แล้ว
+// 1 ครั้ง 2026-12-03 (memory feedback_attendance_measurement_traps.md) ⇒ มียามตรึงไว้ท้ายบล็อกนี้
+const ABROAD_DAY = '2026-12-03';   // พฤหัส -- วันทำงานปกติ ไม่ใช่วันหยุด ไม่ใช่วัน Company Trip
+const ABROAD_SAT = '2026-12-05';   // เสาร์ -- ใช้ทดสอบ Holiday Work บนวัน abroad
+const CONTROL_DAY = '2026-12-02';  // พุธ -- เคสควบคุม ต้องมีเงินออก ไม่งั้นการวัดไม่มีความหมาย
+
+test('โลกทดสอบ abroad ต้องไม่ทับวัน Company Trip ของ harness นี้', () => {
+  for (const d of [ABROAD_DAY, ABROAD_SAT, CONTROL_DAY]) {
+    assert.ok(!TRIPS.includes(d), `${d} เป็นวัน Company Trip ด้วย ⇒ เคส abroad ข้างล่างวัดกฎผิดตัว`);
+  }
+});
+function abroadPayrollWorld() {
+  const day = (date, extra) => ({ date, status: 'present', checkIn: '08:20', checkOut: '17:40', checkInSource: 'web', checkOutSource: 'web', ...extra });
+  const pDays = [
+    day(CONTROL_DAY),
+    day(ABROAD_DAY, { status: 'abroad' }),
+    day(ABROAD_SAT, { status: 'abroad', isWeekend: true }),
+  ];
+  const L = (id, o) => ({ id, userId: 1, status: 'approved', dateTo: o.dateFrom, ...o });
+  const leaves = [
+    L(1, { type: 'early-morning', dateFrom: CONTROL_DAY, earlyMorningTier: 1 }),
+    L(2, { type: 'early-morning', dateFrom: ABROAD_DAY, earlyMorningTier: 2 }),
+    L(3, { type: 'ot', dateFrom: CONTROL_DAY, otHours: 2, otMultiplier: 1.5 }),
+    L(4, { type: 'ot', dateFrom: ABROAD_DAY, otHours: 3, otMultiplier: 1.5 }),
+    // locations ใส่ไว้เพื่อให้ "ไม่ได้ค่าเดินทาง" เป็นเพราะวัน abroad จริงๆ ไม่ใช่เพราะไม่มี
+    // upcountry (เจ้าของ 2026-10-16: ค่าเดินทาง Holiday Work ต้องมี upcountry)
+    L(5, { type: 'holiday-work', compensationMode: 'paid', dateFrom: ABROAD_SAT, otHours20: 8, otHours30: 0, locations: [{ name: 'ระยอง' }] }),
+  ];
+  return world({ leaves, pDays });
+}
+const ABROAD_START = new Date('2026-11-21T12:00:00'), ABROAD_END = new Date('2026-12-20T12:00:00');
+
+test('computePayroll: วัน abroad ไม่จ่าย OT / Holiday Work / Early Morning -- รันจริงทั้งสองเครื่องยนต์', () => {
+  const w = abroadPayrollWorld();
+  const c = makeClient(w).computePayroll(w.user, ABROAD_START, ABROAD_END, 1);
+  const s = makeServer(w).computePayroll(w.user, ABROAD_START, ABROAD_END, 1);
+  const hourly = 24000 / 30 / 8; // 100
+  for (const [side, r] of [['client', c], ['server', s]]) {
+    // เคสควบคุม: ใบของวันปกติในงวดเดียวกันต้องจ่าย ไม่งั้น 0 ข้างล่างไม่ได้พิสูจน์อะไร
+    assert.strictEqual(r.earlyCount, 1, `${side}: Early Morning ของวันปกติต้องยังจ่าย (เคสควบคุม)`);
+    assert.strictEqual(r.allowance2, 555, `${side}: เงิน Early Morning วันปกติที่อัตราของ role`);
+    assert.strictEqual(r.otTotalHours, 2, `${side}: ชั่วโมง OT -- มีแต่ของวันปกติ 2 ชม. ไม่มี 3 ชม. ของวัน abroad และไม่มี 8 ชม. ของ Holiday Work`);
+    assert.strictEqual(r.otAmount, Math.round(hourly * 1.5 * 2), `${side}: เงิน OT -- มีแต่ของวันปกติ`);
+    assert.strictEqual(r.holidayTransportTotal, 0, `${side}: ค่าเดินทาง Holiday Work บนวัน abroad ต้องเป็น 0`);
+    assert.strictEqual(r.upcountryCount, 0, `${side}: upcountry ของ Holiday Work บนวัน abroad ต้องไม่ถูกนับ`);
+  }
+  assert.strictEqual(c.grossIncome, s.grossIncome, 'สองเครื่องยนต์ต้องได้รายได้รวมเท่ากัน');
+});
+
+// ยามของยามข้างบน: ถอดตัวกรอง abroad ออกจากซอร์ส "ในหน่วยความจำ" แล้วรันโลกเดิมซ้ำ ต้องเห็นเงินโผล่
+// ถ้าเทสต์นี้ไม่แดงตอนก่อกวน แปลว่าเทสต์ข้างบนไม่ได้วัดอะไร (ไฟล์จริงไม่ถูกแตะเลย)
+function stripAbroadFilter(src, declName) {
+  const i = src.indexOf('const ' + declName + ' = ');
+  assert.ok(i > -1, `ไม่เจอ ${declName} -- เปลี่ยนรูปแล้ว ชี้เทสต์ใหม่`);
+  const end = src.indexOf(') : [];', i);
+  assert.ok(end > i, `${declName} เปลี่ยนรูป -- ชี้เทสต์ใหม่`);
+  const block = src.slice(i, end);
+  const cut = block.replace(/&&\s*\n\s*!abroadDates\.has\(l\.dateFrom\)/, '');
+  assert.notStrictEqual(cut, block, `${declName}: ไม่เจอตัวกรอง abroad ที่จะถอด -- ตัวกรองหายไปแล้วหรือเปลี่ยนรูป`);
+  return src.slice(0, i) + cut + src.slice(end);
+}
+
+test('ยามของยาม: ถอดตัวกรอง abroad ออกจาก approvedOTs แล้วชั่วโมง OT ของวัน abroad ต้องกลับมา', () => {
+  const w = abroadPayrollWorld();
+  const sides = [
+    ['client', makeClient(w, stripAbroadFilter(APP_SRC, 'approvedOTs'))],
+    ['server', makeServer(w, stripAbroadFilter(SERVER_SRC, 'approvedOTs'))],
+  ];
+  for (const [side, X] of sides) {
+    const r = X.computePayroll(w.user, ABROAD_START, ABROAD_END, 1);
+    assert.strictEqual(r.otTotalHours, 2 + 3,
+      `${side}: ซอร์สที่ถอดตัวกรองแล้วต้องจ่าย OT ของวัน abroad ด้วย -- ถ้าไม่ แปลว่าเทสต์ข้างบนวัดผิดที่`);
+  }
+});
+
+// 2026-12-03: ช่องที่ยังเปิดอยู่ -- บันทึกพฤติกรรมวันนี้ไว้ด้วยตัวเลขสด ไม่ใช่คำบรรยาย
+//
+// ด่านตอน "ยื่น" (ABROAD_NO_CLAIM_TYPES) บล็อกครบ 7 ชนิด แต่ตัวกรองย้อนหลังใน computePayroll
+// มีแค่ 'ot', 'holiday-work', 'early-morning' และ upcountry ของ Holiday Work ⇒ ใบ long-distance,
+// personal-car และธง upcountry ที่อยู่บน pDays เอง ถ้าถูกอนุมัติไว้ก่อนทริปจะยังจ่ายบนวัน abroad
+// ด้วยเหตุผลเดียวกับที่ทำให้ต้องเพิ่มตัวกรองสองตัวแรกเมื่อ 2026-11-25 เป๊ะ
+//
+// ช่องนี้มีมาก่อนงาน 2026-11-25 (สามชนิดนี้อยู่ใน set ตั้งแต่ 2026-09-21) ไม่ใช่ของใหม่ และวันนี้
+// ยังไม่มีเงินจริงได้รับผล: ทริป abroad ที่มีอยู่ 2 ใบไม่มีใบสามชนิดนี้ตกในช่วง (นับจาก leaves.json
+// จริง 2 ครั้ง บันทึกไว้ใน STATUS.md) · การอุดช่องนี้เปลี่ยนตัวเลขเงิน = เกณฑ์ธุรกิจ ต้องให้เจ้าของ
+// ตัดสินก่อน ⇒ เทสต์นี้ตรึง "ของจริงวันนี้" ไว้ ถ้าเจ้าของสั่งอุด ให้พลิกตัวเลขของฝั่ง abroad เป็น 0
+//
+// วัน abroad กับวันควบคุมเป็น "วันเดียวกัน" ต่างกันแค่ d.status ตัวเดียว -- เป็นวิธีเดียวที่แยกได้ว่า
+// ตัวเลขที่เห็นมาจากกฎ abroad หรือมาจากอย่างอื่น (วันต่างกันมีกฎอื่นเข้ามาเกี่ยวทันที)
+test('ช่องที่ยังเปิดอยู่ (รอเจ้าของตัดสิน): long-distance / personal-car / upcountry ของ pDays ยังจ่ายบนวัน abroad', () => {
+  const L = (id, o) => ({ id, userId: 1, status: 'approved', dateTo: o.dateFrom, ...o });
+  const gapWorld = status => world({
+    user: { ...USER, personalCarEligible: true },
+    pDays: [{ date: ABROAD_DAY, status, upcountry: true, checkIn: '08:20', checkOut: '17:40', checkInSource: 'web', checkOutSource: 'web' }],
+    leaves: [
+      L(1, { type: 'personal-car', dateFrom: ABROAD_DAY, personalCarRate: 1000 }),
+      L(2, { type: 'long-distance', dateFrom: ABROAD_DAY, longDistanceAllowance: 300 }),
+    ],
+  });
+  const money = (status, make) => {
+    const w = gapWorld(status);
+    const r = make(w).computePayroll(w.user, ABROAD_START, ABROAD_END, 1);
+    return { pc: r.personalCarTotal, ld: r.longDistanceTotal, up: r.upcountryCount, gross: r.grossIncome };
+  };
+  for (const [side, make] of [['client', makeClient], ['server', makeServer]]) {
+    const onAbroad = money('abroad', make);
+    const onNormal = money('present', make);
+    assert.deepStrictEqual(onAbroad, { pc: 1000, ld: 300, up: 1, gross: onAbroad.gross },
+      `${side}: พฤติกรรมวันนี้ -- สามรายการนี้ยังจ่ายบนวัน abroad`);
+    // เคสควบคุม: ตัวเลขของวัน abroad เท่ากับวันปกติเป๊ะ ⇒ ไม่มีกฎ abroad แตะสามรายการนี้เลย
+    // (ถ้าเท่ากันเพราะทั้งคู่เป็น 0 การยืนยันนี้จะไม่มีความหมาย ⇒ จึงตรึงค่าที่ไม่ใช่ 0 ไว้ข้างบนก่อน)
+    assert.strictEqual(onAbroad.pc, onNormal.pc, `${side}: personal-car วัน abroad เท่ากับวันปกติ`);
+    assert.strictEqual(onAbroad.ld, onNormal.ld, `${side}: long-distance วัน abroad เท่ากับวันปกติ`);
+    assert.strictEqual(onAbroad.up, onNormal.up, `${side}: upcountry วัน abroad เท่ากับวันปกติ`);
+  }
+  assert.strictEqual(money('abroad', makeClient).gross, money('abroad', makeServer).gross,
+    'สองเครื่องยนต์ต้องเห็นช่องนี้เหมือนกัน');
 });
 
 console.log('T3 Holiday Work OT record filter');
