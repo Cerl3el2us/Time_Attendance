@@ -48,14 +48,21 @@
     `git -C "Z:/Time_Attendance" worktree add "C:\Users\Teerawat\ta-home" work/home` และ
     `git config --global --add safe.directory C:/Users/Teerawat/ta-home` (บรรทัดหลังจำเป็น เพราะ
     gitdir อยู่บน SMB ไม่งั้นทุกคำสั่ง git ตายด้วย dubious ownership) · **ห้ามใส่ `-b`** สาขา
-    `work/home` มีอยู่แล้ว · เสร็จแล้วรัน `npm test` ทันที ห้ามเชื่อ `git status` เพราะกับดัก CRLF
-    ทำให้ status ขึ้นสะอาดทั้งที่ไฟล์ผิด (memory `feedback_attendance_worktree_crlf_gotcha`)
+    `work/home` มีอยู่แล้ว · จากนั้น **ดึงให้ทัน `main` ก่อนอ่านไฟล์ใดๆ** ด้วย
+    `git -C "C:\Users\Teerawat\ta-home" merge --ff-only main` เพราะสาขานี้ตามหลังอยู่ ⇒ ถ้าไม่ดึง
+    จะอ่าน `STATUS.md` ฉบับเก่าแล้วรายงานงานที่ปิดแล้วว่ายังเปิด · เสร็จแล้วรัน `npm test` ทันที
+    ห้ามเชื่อ `git status` เพราะกับดัก CRLF ทำให้ status ขึ้นสะอาดทั้งที่ไฟล์ผิด
+    (memory `feedback_attendance_worktree_crlf_gotcha`)
   · **ที่มา:** เจ้าของสั่งลบทะเบียน worktree `ta-home` ที่ค้างออกจาก git เมื่อ 2026-12-03 เพราะมัน
     ตามหลัง `main` 17 commit และ git ขึ้นว่า prunable · `git worktree prune` ลบแค่ทะเบียน
     ไฟล์ในโฟลเดอร์ที่บ้านยังอยู่ครบ แต่ git ไม่รู้จักมันเป็น worktree อีกแล้ว
   · **หลักฐาน:** สาขาเดิม `docs/2026-11-05-close-deploy-handoff` รวมเข้า `main` หมดแล้ว
     0 คอมมิตตกหล่น (ตรวจด้วย `git merge-base --is-ancestor` ก่อนลบ) · สาขา `work/home` ถูกสร้าง
-    ค้างไว้ที่ `0a9140a` เท่ากับ `main` พอดี จากคำสั่งที่เผลอรันผิดเครื่อง จึงเอามาใช้ต่อได้เลย
+    ค้างไว้ที่ `0a9140a` จากคำสั่งที่เผลอรันผิดเครื่อง · เอามาใช้ต่อได้ เพราะ **ไม่มีคอมมิตที่
+    `main` ไม่มี** (วัดจากเครื่องออฟฟิศ 2026-12-03 17:25: `main..work/home` = 0) แต่ **ตามหลัง
+    `main` อยู่ 3 คอมมิต** และ **ไม่มีบน GitHub** (`git ls-remote origin refs/heads/work/home`
+    ว่าง) ⇒ จึงต้องมีขั้น `merge --ff-only main` ข้างบน · ตัวเลข "เท่ากับ main พอดี" ที่เคยเขียน
+    ไว้ตอนตั้งข้อนี้ **ล้าสมัยแล้ว** เพราะ `main` ขยับไป 3 คอมมิตหลังจากนั้น
 
 ## เปิดอยู่
 
