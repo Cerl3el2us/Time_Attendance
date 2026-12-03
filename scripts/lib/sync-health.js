@@ -330,14 +330,16 @@ function gitSection(deps, out) {
   } catch (e) {
     out.unmeasured.push(`git status of STATUS.md NOT read: ${ascii(errText(e)).split('\n')[0]}`);
   }
+  // The count is only captured here; its line is printed below, once the origin/main answer is in.
+  // Printing is deferred because what "not on its upstream" MEANS depends on origin/main (see the
+  // 2026-12-03 note on the next block), while the call order stays status -> @{u} -> origin/main.
+  let unpushed = null;
   try {
     const raw = String(git(['rev-list', '--count', '@{u}..HEAD'])).trim();
     if (!/^\d+$/.test(raw)) {
       out.unmeasured.push(`unpushed commits NOT counted: git rev-list answered ${JSON.stringify(ascii(raw).slice(0, 80))}, not a number`);
-    } else if (Number(raw) > 0) {
-      out.lines.push(`WARNING: git: ${raw} commit(s) on this branch are not on its upstream as of the last fetch; the other machine cannot see them`);
     } else {
-      out.lines.push('git: 0 commits ahead of the upstream as of the last fetch (the remote itself was not contacted, so it may have moved)');
+      unpushed = Number(raw);
     }
   } catch (e) {
     const msg = ascii(errText(e)).split('\n')[0];
@@ -350,17 +352,48 @@ function gitSection(deps, out) {
   // -- the "another machine redid finished work" failure arriving through the tool built to stop it.
   // Behind MAIN is the direction that matters: a stale branch can be level with its own upstream and
   // still carry a months-old STATUS.md, which is why this is a second question, not the one above.
+  //
+  // 2026-12-03 (เจ้าของสั่ง "ปรับเลย") -- คำถามที่สองถามพร้อมกันไปเลยด้วย `--left-right`:
+  // "คอมมิตที่ยังไม่ขึ้น upstream ของสาขาตัวเอง อยู่ใน origin/main แล้วหรือยัง"
+  // เพราะ "ไม่อยู่บน upstream ของสาขาตัวเอง" ไม่ได้แปลว่าอีกเครื่องมองไม่เห็น -- ถ้าคอมมิตนั้น
+  // merge เข้า origin/main แล้ว อีกเครื่องอ่านจาก main ได้ครบ ที่ตามหลังคือ remote ref ของสาขา
+  // feat เองซึ่งไม่กระทบใคร · ของเดิมเตือนทุกกรณี ⇒ 2026-12-03 เครื่องออฟฟิศเตือน 5 คอมมิตที่
+  // อยู่ใน origin/main หมดแล้ว ทั้งที่ไม่มีอะไรให้ทำ
+  // ทำไมต้องรวมเป็น git ตัวเดียว ไม่ยิงแยก: วัดจริงแล้วการยิงตัวที่สี่ทำให้ `npm run backlog`
+  // ใช้ 6.05 วิ = เกินงบ 5 วิของตัวเอง 1.05 วิ (git บน SMB แพงได้ถึง 1.5 วิ = ค่า timeout)
+  // และการขยายงบคือการซ่อนราคา ไม่ใช่การจ่าย · `--count --left-right A...B` คืน "<behind>\t<ahead>"
+  // ซึ่งตอบทั้งสองคำถามในโปรเซสเดียว ⇒ ยังใช้ git 3 ตัวเท่าเดิมทุกเส้นทาง
+  // เหตุที่เสียงลวงถือเป็นบั๊ก ไม่ใช่ความรอบคอบ: 2026-12-03 บรรทัด `snapshot=FAILED` ของจริงถูก
+  // อ่านผ่านมา 16 วัน เพราะอยู่ปนกับคำเตือนเสียงลวงบรรทัดนี้ ยามที่ร้องเรื่องไม่เป็นเรื่อง
+  // ทำให้คนเลิกอ่านยาม
+  let behind = null;
+  let aheadOfMain = null;
   try {
-    const raw = String(git(['rev-list', '--count', 'HEAD..origin/main'])).trim();
-    if (!/^\d+$/.test(raw)) {
-      out.unmeasured.push(`commits behind main NOT counted: git rev-list answered ${JSON.stringify(ascii(raw).slice(0, 80))}, not a number`);
-    } else if (Number(raw) > 0) {
-      out.lines.push(`WARNING: git: this checkout is ${raw} commit(s) behind origin/main as of the last fetch, so the STATUS.md read above may be older than the one on main; bring this worktree up to date before trusting what it says is open`);
+    const raw = String(git(['rev-list', '--count', '--left-right', 'origin/main...HEAD'])).trim();
+    const pair = raw.match(/^(\d+)\s+(\d+)$/);
+    if (!pair) {
+      // ONE entry, not two: `slow.unmeasured` counts are pinned, and one git call cannot fail twice.
+      out.unmeasured.push(`commits behind main NOT counted, and whether those commits are already in origin/main NOT checked (one git call answers both): git rev-list answered ${JSON.stringify(ascii(raw).slice(0, 80))}, not the two counts --left-right prints`);
     } else {
-      out.lines.push('git: level with origin/main as of the last fetch (the remote itself was not contacted, so it may have moved)');
+      behind = Number(pair[1]);
+      aheadOfMain = Number(pair[2]);
     }
   } catch (e) {
-    out.unmeasured.push(`commits behind main NOT counted: ${ascii(errText(e)).split('\n')[0]}`);
+    out.unmeasured.push(`commits behind main NOT counted, and whether those commits are already in origin/main NOT checked (one git call answers both): ${ascii(errText(e)).split('\n')[0]}`);
+  }
+  if (unpushed !== null) {
+    if (unpushed === 0) {
+      out.lines.push('git: 0 commits ahead of the upstream as of the last fetch (the remote itself was not contacted, so it may have moved)');
+    } else {
+      out.lines.push(aheadOfMain === 0
+        ? `git: ${unpushed} commit(s) on this branch are not on its own upstream, but every one of them is already in origin/main as of the last fetch, so another machine reads them from main; only this branch's remote ref lags, which costs nobody anything`
+        : `WARNING: git: ${unpushed} commit(s) on this branch are not on its upstream as of the last fetch${aheadOfMain === null ? ' (whether origin/main carries them could not be read -- see NOT MEASURED)' : ', and origin/main does not carry them either'}; the other machine cannot see them`);
+    }
+  }
+  if (behind !== null) {
+    out.lines.push(behind > 0
+      ? `WARNING: git: this checkout is ${behind} commit(s) behind origin/main as of the last fetch, so the STATUS.md read above may be older than the one on main; bring this worktree up to date before trusting what it says is open`
+      : 'git: level with origin/main as of the last fetch (the remote itself was not contacted, so it may have moved)');
   }
 }
 

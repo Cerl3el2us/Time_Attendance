@@ -43,7 +43,9 @@ const sized = size => 'x'.repeat(size);
 
 // What the printer must never see when something was not measured.
 const REASSURING = /in sync|identical|agree|up to date|all good|no pattern-matching file differs|every (non-dot )?file/i;
-const CLEAN_GIT = args => (args.includes('status') ? '' : '0\n');
+// 2026-12-03: คำถามเรื่อง origin/main ถูกรวมเป็น git ตัวเดียวแบบ `--left-right A...B`
+// ซึ่งตอบเป็นสองเลขคั่นแท็บ "<behind>\t<ahead>" ⇒ git ปลอมต้องตอบรูปนั้นให้ตรง
+const CLEAN_GIT = args => (args.includes('status') ? '' : (args.includes('--left-right') ? '0\t0\n' : '0\n'));
 
 // A NAS folder as sync_memory.ps1 leaves it. The patterns are not the real ones on purpose.
 const SCRIPT = [
@@ -512,10 +514,14 @@ test('git: exactly one status call and two rev-list calls, with the arguments th
   // --no-optional-locks keeps the read-only `status` from taking index.lock (a killed holder leaves a stale one).
   // The second rev-list (2026-10-13) asks a different question from the first: not "are my commits
   // pushed" but "is the STATUS.md this block just summarised older than the one on main".
+  // 2026-12-03: that second rev-list became `--left-right origin/main...HEAD`, which answers the
+  // behind-main question AND "are the unpushed commits already in origin/main" in ONE git process.
+  // Asking them separately needed a fourth process, and at ~1.5 s worst case on SMB that put
+  // `npm run backlog` over its own 5 s budget -- raising the budget would only hide the price.
   assert.deepStrictEqual(calls, [
     '--no-optional-locks status --porcelain -- STATUS.md',
     'rev-list --count @{u}..HEAD',
-    'rev-list --count HEAD..origin/main',
+    'rev-list --count --left-right origin/main...HEAD',
   ]);
   assert.ok(has(r, 'STATUS.md has no uncommitted changes'), r.lines.join('\n'));
   assert.ok(has(r, '0 commits ahead of the upstream as of the last fetch'), r.lines.join('\n'));
@@ -531,7 +537,7 @@ test('git: exactly one status call and two rev-list calls, with the arguments th
 test('git: a checkout behind main warns, and says what it means for what was just read', () => {
   const { r } = withGit('git-behind', args => {
     if (args.includes('status')) return '';
-    return args.join(' ').includes('@{u}..HEAD') ? '0\n' : '7\n';
+    return args.join(' ').includes('@{u}..HEAD') ? '0\n' : '7\t0\n';
   });
   const w = warnings(r).join('\n');
   assert.ok(/7 commit\(s\)/.test(w) && /behind/.test(w), `no behind-main warning: ${w}`);
@@ -563,7 +569,8 @@ test('git: no upstream is unmeasured and is not reported as zero', () => {
 });
 
 test('git: unpushed commits and an uncommitted STATUS.md warn; an unreadable answer is unmeasured', () => {
-  const { r } = withGit('git-dirty', args => (args.includes('status') ? ' M STATUS.md\n' : '3\n'));
+  const { r } = withGit('git-dirty', args => (args.includes('status') ? ' M STATUS.md\n'
+    : (args.includes('--left-right') ? '0\t3\n' : '3\n')));
   const w = warnings(r).join('\n');
   assert.ok(w.includes('STATUS.md has uncommitted changes') && w.includes('M STATUS.md'), w);
   assert.ok(w.includes('3 commit(s)') && w.includes('not on its upstream'), w);
@@ -574,13 +581,65 @@ test('git: unpushed commits and an uncommitted STATUS.md warn; an unreadable ans
   assert.ok(broken.unmeasured.every(u => u.includes('git is not installed')), JSON.stringify(broken.unmeasured));
 });
 
+// 2026-12-03 (เจ้าของสั่ง "ปรับเลย"): "ไม่อยู่บน upstream ของสาขาตัวเอง" ไม่ได้แปลว่าอีกเครื่องมองไม่เห็น
+// ถ้าคอมมิตพวกนั้นถูก merge เข้า origin/main ไปแล้ว อีกเครื่องเห็นผ่าน main ได้ครบ ที่ตามหลังคือ
+// remote ref ของสาขา feat เองซึ่งไม่มีผลกับใคร ⇒ เตือนก็ผิด และยังแพงกว่านั้น: 2026-12-03 บรรทัด
+// `snapshot=FAILED` ของจริงถูกอ่านผ่านมา 16 วัน เพราะมันอยู่ปนกับคำเตือนเสียงลวงบรรทัดนี้
+// ยามที่ร้องเรื่องไม่เป็นเรื่อง ทำให้คนเลิกอ่านยาม ⇒ เสียงลวงคือบั๊ก ไม่ใช่ความรอบคอบ
+const gitFake = (ahead, aheadOfMain, behindMain) => args => {
+  if (args.includes('status')) return '';
+  const a = args.join(' ');
+  if (a.includes('@{u}..HEAD')) return `${ahead}\n`;
+  if (args.includes('--left-right')) return `${behindMain}\t${aheadOfMain}\n`;
+  throw new Error(`unexpected git call: ${a}`);
+};
+
+test('git: unpushed commits that are already in origin/main are reported as visible, not warned about', () => {
+  const { r, calls } = withGit('git-ahead-but-in-main', gitFake(5, 0, 0));
+  assert.deepStrictEqual(warnings(r), [], `a false alarm was raised: ${r.lines.join('\n')}`);
+  assert.ok(has(r, '5 commit(s)'), `the count must still be stated: ${r.lines.join('\n')}`);
+  assert.ok(has(r, 'origin/main'), `it must say where the other machine can see them: ${r.lines.join('\n')}`);
+  assert.ok(calls.some(c => c.includes('--left-right origin/main...HEAD')), `containment was never asked: ${JSON.stringify(calls)}`);
+});
+
+test('git: unpushed commits that are in no shared ref still warn, and say origin/main was checked', () => {
+  const { r } = withGit('git-ahead-not-in-main', gitFake(3, 3, 0));
+  const w = warnings(r).join('\n');
+  assert.ok(w.includes('3 commit(s)') && w.includes('not on its upstream'), w);
+  assert.ok(/origin\/main/.test(w), `the warning must say it looked at origin/main too: ${w}`);
+});
+
+test('git: when containment in origin/main cannot be read, it warns and records why, never claims visible', () => {
+  const { r } = withGit('git-ahead-main-unknown', args => {
+    if (args.includes('status')) return '';
+    const a = args.join(' ');
+    if (a.includes('@{u}..HEAD')) return '4\n';
+    throw new Error("fatal: ambiguous argument 'origin/main': unknown revision");
+  });
+  assert.ok(warnings(r).join('\n').includes('4 commit(s)'), r.lines.join('\n'));
+  // เจาะจงคำถาม containment เอง ไม่ใช่บรรทัด unmeasured ของคำถาม behind-main ที่บังเอิญมีคำว่า
+  // origin/main อยู่แล้ว — ไม่งั้นเทสต์นี้เขียวตั้งแต่ยังไม่แก้อะไร แล้วไม่ได้พิสูจน์อะไรเลย
+  assert.ok(r.unmeasured.some(u => u.includes('already in origin/main NOT checked')), JSON.stringify(r.unmeasured));
+  assert.ok(!has(r, 'already in origin/main as of'), `visibility was claimed without measuring it: ${r.lines.join('\n')}`);
+});
+
+// งบของ `npm run backlog` คือ 5 วินาที และ git หนึ่งตัวบน SMB แพงได้ถึง 1.5 วิ (ค่า timeout)
+// ⇒ คำถาม containment ต้องไม่เป็น git ตัวที่สี่ ต้องเกาะไปกับคำถาม behind-main ที่ยิงอยู่แล้ว
+// วัดจริง 2026-12-03: แยกยิงทำให้ backlog ใช้ 6.05 วิ = เกินงบ 1.05 วิ
+test('git: the containment question never costs a fourth git process, unpushed commits or not', () => {
+  assert.strictEqual(withGit('git-no-extra-call', CLEAN_GIT).calls.length, 3,
+    'the healthy path must stay at three git processes');
+  const busy = withGit('git-extra-call', gitFake(2, 0, 0)).calls;
+  assert.strictEqual(busy.length, 3, `a fourth git process was spent: ${JSON.stringify(busy)}`);
+});
+
 // ---------------------------------------------------------------------------------------------
 // The limitation, the call style, and the shape
 // ---------------------------------------------------------------------------------------------
 test('git: the real runner is pinned -- command, 1500 ms timeout, cwd at the repo root, and git\'s own stderr is the reason', () => {
   const calls = [];
   const dirs = fixture('git-runner', { nas: { 'note_a.md': 1 }, local: { 'note_a.md': 1 } });
-  const ok = run({ ...dirs, git: undefined, execFile: (cmd, args, opts) => { calls.push({ cmd, args, opts }); return args.includes('status') ? '' : '0\n'; } });
+  const ok = run({ ...dirs, git: undefined, execFile: (cmd, args, opts) => { calls.push({ cmd, args, opts }); return args.includes('status') ? '' : (args.includes('--left-right') ? '0\t0\n' : '0\n'); } });
   assert.strictEqual(calls.length, 3);
   for (const c of calls) {
     assert.strictEqual(c.cmd, 'git');
@@ -588,7 +647,7 @@ test('git: the real runner is pinned -- command, 1500 ms timeout, cwd at the rep
     assert.strictEqual(path.resolve(c.opts.cwd), path.resolve(__dirname, '..'), 'git does not run from the repository root');
     assert.strictEqual(c.opts.encoding, 'utf8');
   }
-  assert.deepStrictEqual(calls.map(c => c.args[c.args.length - 1]), ['STATUS.md', '@{u}..HEAD', 'HEAD..origin/main']);
+  assert.deepStrictEqual(calls.map(c => c.args[c.args.length - 1]), ['STATUS.md', '@{u}..HEAD', 'origin/main...HEAD']);
   assert.ok(has(ok, '0 commits ahead'), ok.lines.join('\n'));
   // A timeout lands in unmeasured; git's stderr, not Node's generic text, is the reason when there is one.
   const slow = run({ ...dirs, git: undefined, execFile: () => { throw Object.assign(new Error('spawnSync git ETIMEDOUT'), { code: 'ETIMEDOUT' }); } });
