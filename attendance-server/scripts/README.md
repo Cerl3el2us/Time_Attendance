@@ -7,6 +7,10 @@ Scripts meant to be run again, on purpose, to manage the live backend:
 - `check_nas_account.py` — read-only probe: can this account log in over SSH, and is it in the DSM `administrators` group (which the restart's `sudo` needs)? Called by `setup_deploy.ps1`, also runnable on its own.
 - `nas_known_hosts` — the pinned NAS SSH host key, so the deploy doesn't trust whatever answers on port 22.
 - `nginx/` — the deny rule registered in Web Station's nginx config that blocks HTTP access to `/attendance-server/` and `/claude_memory/`, which both sit inside the `/volume1/web` document root (the file's own header explains why file permissions cannot fix that).
+- `rc.d/attendance-autostart.sh` — **สำเนาของสคริปต์ที่ NAS รันตอนบูต** ตัวจริงอยู่ที่ `/usr/local/etc/rc.d/attendance-autostart.sh` (root:root 755) ซึ่ง git ไม่เห็น · มันสตาร์ต `server.js` + `cloudflared` และกาง watchdog ที่วนเช็กทุก 5 นาที · **แก้ที่นี่ก่อนเสมอ แล้วค่อยติดตั้งทับตัวจริง** (`npm test` มียาม `tests/watchdog-pid-identity.test.js` เฝ้าอยู่) การแก้บน NAS ตรงๆ จะไม่มีใครเห็นและหายไปเงียบๆ เหมือนที่เคยเป็นมา
+  - เพิ่มเข้ารีโปเมื่อ 2026-12-04 หลังจากที่ท่อ Cloudflare ดับค้าง ~6 ชั่วโมงเพราะบั๊กในสคริปต์นี้ แล้วพบว่า**ไม่มีสำเนาอยู่ที่ไหนเลย** — ถ้าไฟล์บน NAS หาย ไม่มีอะไรกู้คืนได้
+  - ไฟล์โทเคน `attendance-cf-token.env` (root:root 600) อยู่ข้างๆ ตัวจริงบน NAS เท่านั้น **ห้ามเอาเข้ารีโป**
+  - ติดตั้งทับตัวจริง: คัดลอกไฟล์ไป `/usr/local/etc/rc.d/` ด้วย sudo, `chown root:root`, `chmod 755` · การคัดลอกไฟล์ **ไม่กระทบโปรเซสที่รันอยู่** ผลจะเห็นตอนบูตครั้งถัดไปหรือตอนเรียก `start`/`status` ครั้งถัดไป
 
 Older notes mention `restart_backend.py` / `restart2.py` helpers; those no longer exist.
 
