@@ -428,4 +428,97 @@ test('ฟิลด์ร่องรอยสามตัวต้องไม�
   }
 });
 
+// ---------- ชุดที่ 5: ฝั่งหน้าเว็บ ----------
+// **รันตัวช่วยปุ่มจริง** ไม่ใช่จับข้อความในฟังก์ชัน -- เพราะ `/canAttachToApprovedLeave\(/.test(fn)`
+// เขียวได้ทั้งที่เงื่อนไขกลับหัว หรือผลลัพธ์ถูกทิ้ง · ส่วนที่รันไม่ได้จริงๆ คือจุดเสียบสามจุด
+// (อยู่ในฟังก์ชันที่แตะ DOM) ซึ่งยังต้องจับข้อความ และเทสต์ถัดไปทำหน้าที่นั้น
+function makeButton(viewerId) {
+  const ctx = {
+    currentLang: 'en',
+    window: {},
+    currentUser: viewerId == null ? null : { id: viewerId, name: 'Somchai', role: 'user' },
+  };
+  vm.createContext(ctx);
+  vm.runInContext([
+    extractConstLine(APP_SRC, 'ATTACHABLE_LEAVE_TYPES', 'attendance/js/app.js'),
+    extractFunction(APP_SRC, 'L'),
+    extractFunction(APP_SRC, 'canAttachToApprovedLeave'),
+    extractFunction(APP_SRC, 'retroAttachButtonHtml'),
+  ].join('\n'), ctx);
+  return ctx.retroAttachButtonHtml;
+}
+const OWN_SICK = { id: 7, userId: 1, type: 'sick', status: 'approved' };
+test('ใบลาป่วยที่อนุมัติแล้วของเจ้าตัว ได้ปุ่มที่เรียก attachToApprovedLeave พร้อม id', () => {
+  const html = makeButton(1)(OWN_SICK);
+  assert.ok(/<button/.test(html), 'ต้องได้ปุ่ม');
+  assert.ok(html.includes('attachToApprovedLeave(7)'), 'onclick ต้องส่ง id ของใบนั้น');
+  assert.ok(html.includes('Attach file'), 'ยังไม่มีไฟล์ ⇒ ข้อความต้องเป็น Attach ไม่ใช่ Change');
+});
+test('ใบที่มีไฟล์แล้ว ปุ่มต้องเปลี่ยนเป็น Change file (ผู้ใช้ต้องรู้ว่ากำลังทับ)', () => {
+  const html = makeButton(1)({ ...OWN_SICK, attachment: '1765200000000_a.pdf' });
+  assert.ok(html.includes('Change file'), `ได้: ${html}`);
+});
+test('ใบของคนอื่น ไม่มีปุ่มเลย -- บัญชี md/accounting ก็ไม่มี (เจ้าของสั่ง 2026-12-08)', () => {
+  assert.strictEqual(makeButton(2)(OWN_SICK), '');
+  assert.strictEqual(makeButton(null)(OWN_SICK), '');
+});
+test('ใบที่ยังไม่อนุมัติ หรือเป็นประเภทที่ไม่รับไฟล์แนบ ไม่มีปุ่ม', () => {
+  const btn = makeButton(1);
+  assert.strictEqual(btn({ ...OWN_SICK, status: 'pending' }), '');
+  assert.strictEqual(btn({ ...OWN_SICK, status: 'revoked' }), '');
+  assert.strictEqual(btn({ ...OWN_SICK, type: 'annual' }), '');
+  assert.strictEqual(btn({ ...OWN_SICK, type: 'business' }), '');
+});
+test('ปุ่มถูกเสียบครบทั้งสามจุดที่เจ้าของใบเห็นใบของตัวเอง', () => {
+  // ตารางประวัติการลา (ครอบ sick) -- การ์ด My Requests (ครอบ ot/driver-ot/holiday-work)
+  // -- modal รายละเอียด · ถ้าเสียบไม่ครบ ผู้ใช้บางประเภทจะไม่มีทางแนบได้เลย ซึ่งเป็นรอยเดิม
+  // ของโค้ดชุดนี้ (showApprovalDetail ถูกแก้แต่ buildApprovalCard ไม่ถูกแก้)
+  const hist = extractFunction(APP_SRC, 'renderLeaveHistory');
+  const mine = extractFunction(APP_SRC, 'renderMyRequests');
+  const detail = extractFunction(APP_SRC, 'showLeaveDetail');
+  for (const [name, src] of [['renderLeaveHistory', hist], ['renderMyRequests', mine],
+                             ['showLeaveDetail', detail]]) {
+    assert.ok(/retroAttachButtonHtml\(/.test(src), `${name} ยังไม่ได้เสียบปุ่ม`);
+  }
+});
+test('modal รายละเอียดต้องโชว์แถวไฟล์แนบได้แม้ยังไม่มีไฟล์ (ไม่งั้นไม่มีที่ให้กดแนบ)', () => {
+  const detail = extractFunction(APP_SRC, 'showLeaveDetail');
+  const i = detail.indexOf('leave-detail-attachment-row');
+  assert.notStrictEqual(i, -1);
+  const block = detail.slice(i, i + 700);
+  assert.ok(/canAttachToApprovedLeave\(|retroAttachButtonHtml\(/.test(block),
+    'แถวไฟล์แนบต้องโชว์เมื่อแนบย้อนหลังได้ ไม่ใช่โชว์เฉพาะเมื่อ l.attachment มีค่า');
+});
+test('ตอนทับไฟล์เดิมต้องถามยืนยันก่อน', () => {
+  const fn = extractFunction(APP_SRC, 'attachToApprovedLeave');
+  assert.ok(/confirm/i.test(fn), 'ต้องถามยืนยันก่อนทับไฟล์เดิม');
+});
+test('ขั้นตอนแนบไฟล์ใช้ /api/upload เดิมแล้วจึงเรียก route ใหม่ และจำกัดขนาด 10MB', () => {
+  // อัปโหลดอยู่ใน onRetroAttachFilePicked (ต่อจากการเลือกไฟล์) ไม่ใช่ใน attachToApprovedLeave
+  const fn = extractFunction(APP_SRC, 'onRetroAttachFilePicked');
+  assert.ok(/\/api\/upload/.test(fn), 'ต้องอัปโหลดผ่าน /api/upload ตัวเดิม');
+  assert.ok(/\/attachment/.test(fn), 'ต้องเรียก route ใหม่');
+  assert.ok(/10 \* 1024 \* 1024/.test(fn), 'ต้องจำกัดขนาดเหมือน uploadOTAttachment');
+  assert.ok(/apiFetch\(/.test(fn), 'ต้องยิงผ่าน apiFetch -- ด่านเขียนของระบบอยู่ในนั้น');
+});
+// รายการนี้ต้องครบทุกข้อความใหม่ที่ส่งผ่าน L() ในงานนี้ · 'No file attached' ขาดไปในฉบับแรก
+// ของแผน ซึ่งเป็นรอยเดิมของโปรเจกต์: ข้อความขึ้นไทย/อังกฤษแต่ญี่ปุ่นได้อังกฤษกลับมา
+test('ข้อความใหม่ทุกตัวมีคีย์ภาษาญี่ปุ่นครบ', () => {
+  const JA_SRC = fs.readFileSync(path.join(ROOT, 'attendance/lang/ja.js'), 'utf8');
+  for (const key of ['📎 Attach file', '📎 Change file', 'No file attached',
+                     'Replace the existing file? The old file stays in the record history.',
+                     'File attached', 'File must not exceed 10MB']) {
+    assert.ok(JA_SRC.includes(JSON.stringify(key)) || JA_SRC.includes(`"${key}"`),
+      `ja.js ขาดคีย์: ${key}`);
+  }
+});
+test('cache-buster ของ app.js และ ja.js ถูกบัมพ์เป็นวันที่ 2026-12-08 ขึ้นไป', () => {
+  const HTML = fs.readFileSync(path.join(ROOT, 'attendance/index.html'), 'utf8');
+  for (const file of ['js/app.js', 'lang/ja.js']) {
+    const m = new RegExp(`${file.replace('/', '\\/')}\\?v=(\\d{8})`).exec(HTML);
+    assert.ok(m, `ไม่พบ cache-buster ของ ${file}`);
+    assert.ok(Number(m[1]) >= 20261208, `${file} ยังเป็น ${m[1]} ต้องบัมพ์เป็น 20261208 ขึ้นไป`);
+  }
+});
+
 console.log(`\n${passed} passed`);

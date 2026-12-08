@@ -70,7 +70,7 @@
 // is already bumped on every deploy that touches the front-end -- so this is the deploy round,
 // not a semantic version. The old code set a hardcoded 'v1.0.0' into `.sidebar-footer > div`,
 // an element that does not exist in index.html, so no version was ever actually displayed.
-const APP_BUILD = 192;
+const APP_BUILD = 193;
 function renderBuildLabel() {
   const el = document.getElementById('sidebar-build');
   if (el) el.textContent = 'Build ' + APP_BUILD;
@@ -23084,6 +23084,7 @@ function renderLeaveHistory() {
            <button class="btn btn-ghost btn-sm" onclick="showLeaveDetail(${l.id})">${L('Details', 'รายละเอียด')}</button>
            ${isCancellableApprovedLeave(l) ? (approvedCancelBlockCode(l) ? actionBlockedNoteHtml(cancelBlockMessage(approvedCancelBlockCode(l), l)) : `<button class="btn btn-danger btn-sm" onclick="cancelLeave(${l.id})">${L('Cancel', 'ยกเลิก')}</button>`) : ''}
            ${shortenLeaveButtonHtml(l)}
+           ${retroAttachButtonHtml(l)}
          </div>`;
 
     return `<tr style="${isWithdrawnLeaveStatus(l.status) ? 'opacity:.6' : ''}">
@@ -23139,9 +23140,14 @@ function showLeaveDetail(id) {
     noteRow.style.display = 'none';
   }
 
+  // 2026-12-08: แถวนี้เคยซ่อนตัวเองเมื่อใบไม่มีไฟล์แนบ ⇒ ใบที่ "ยังไม่ได้แนบ" ซึ่งเป็นกรณีที่
+  // เจ้าของสั่งให้แก้ จะไม่มีที่ให้กดแนบเลย · ตอนนี้โชว์เมื่อมีไฟล์ หรือเมื่อเจ้าตัวแนบย้อนหลังได้
   const attachRow = document.getElementById('leave-detail-attachment-row');
-  if (l.attachment) {
-    document.getElementById('leave-detail-attachment').innerHTML = buildAttachmentLinkHtml(l);
+  const attachBtn = retroAttachButtonHtml(l);
+  if (l.attachment || attachBtn) {
+    const linkHtml = l.attachment ? buildAttachmentLinkHtml(l) : `<span style="color:#94a3b8">${L('No file attached', 'ยังไม่มีไฟล์แนบ')}</span>`;
+    document.getElementById('leave-detail-attachment').innerHTML =
+      attachBtn ? `${linkHtml} ${attachBtn}` : linkHtml;
     attachRow.style.display = 'grid';
   } else {
     attachRow.style.display = 'none';
@@ -23452,6 +23458,83 @@ function shortenLeaveButtonHtml(l) {
   if (!currentUser || l.userId !== currentUser.id) return '';
   const label = currentLang === 'ja' ? '早めに出勤' : L('Come back early', 'กลับมาทำงานก่อนกำหนด');
   return `<button class="btn btn-outline btn-sm" onclick="shortenLeave(${l.id})">${label}</button>`;
+}
+
+// 2026-12-08 (เจ้าของสั่ง): ปุ่มแนบ/เปลี่ยนไฟล์แนบของใบที่อนุมัติแล้ว -- โชว์เฉพาะบนใบของเจ้าตัว
+// เงื่อนไขต้องสะท้อน retroAttachmentError() ฝั่งเซิร์ฟเวอร์ตัวต่อตัว โดยใช้ predicate ร่วม
+// canAttachToApprovedLeave() ไม่เขียนเงื่อนไขซ้ำ -- ถ้าสองฝั่งหลุดกัน หน้าจอจะโกหกทันที
+// (ปุ่มขึ้นแล้วกดไม่ได้ หรือกดได้แต่ปุ่มไม่ขึ้น) ยาม: tests/retro-attachment.test.js
+function retroAttachButtonHtml(l) {
+  if (!canAttachToApprovedLeave(l)) return '';
+  if (!currentUser || l.userId !== currentUser.id) return '';
+  const label = l.attachment
+    ? L('📎 Change file', '📎 เปลี่ยนไฟล์')
+    : L('📎 Attach file', '📎 แนบไฟล์');
+  return `<button class="btn btn-outline btn-sm" onclick="attachToApprovedLeave(${l.id})">${label}</button>`;
+}
+
+// ใช้ input ซ่อนตัวเดียวสร้างครั้งเดียว -- สร้างใหม่ทุกครั้งที่กดจะทิ้ง element ค้างใน DOM
+let _retroAttachInput = null;
+let _retroAttachLeaveId = null;
+
+// 2026-12-08: ขั้นตอนคือ เลือกไฟล์ -> อัปโหลดผ่าน /api/upload ตัวเดิม -> เรียก route ใหม่
+// ไม่สร้างทางอัปโหลดใหม่ เพราะ /api/upload เป็นที่เดียวที่บันทึกว่าใครอัปโหลดไฟล์นี้ลง
+// uploadOwners.json จาก JWT ที่ตรวจแล้ว ซึ่งเป็นสิ่งที่ด่านฝั่งเซิร์ฟเวอร์ใช้ตรวจ
+async function attachToApprovedLeave(id) {
+  const l = DATA_LEAVES.find(x => x.id === id);
+  if (!l || !canAttachToApprovedLeave(l)) return;
+  if (!currentUser || l.userId !== currentUser.id) return;
+  // เจ้าของบอกว่าการทับคือ "การแก้ไข" ⇒ ผู้ใช้ต้องรู้ว่ากำลังทับ ไม่ใช่กำลังเติม
+  if (l.attachment && !confirm(L('Replace the existing file? The old file stays in the record history.',
+      'แทนที่ไฟล์เดิมหรือไม่? ไฟล์เดิมจะยังถูกเก็บไว้ในประวัติของรายการนี้'))) {
+    return;
+  }
+  _retroAttachLeaveId = id;
+  if (!_retroAttachInput) {
+    _retroAttachInput = document.createElement('input');
+    _retroAttachInput.type = 'file';
+    _retroAttachInput.accept = '.jpg,.jpeg,.png,.gif,.webp,.pdf,.doc,.docx,.xls,.xlsx';
+    _retroAttachInput.style.display = 'none';
+    _retroAttachInput.addEventListener('change', onRetroAttachFilePicked);
+    document.body.appendChild(_retroAttachInput);
+  }
+  _retroAttachInput.value = '';
+  _retroAttachInput.click();
+}
+
+async function onRetroAttachFilePicked() {
+  const file = _retroAttachInput.files[0];
+  const id = _retroAttachLeaveId;
+  if (!file || !id) return;
+  try {
+    if (file.size > 10 * 1024 * 1024) {
+      throw new Error(L('File must not exceed 10MB', 'ไฟล์ต้องไม่เกิน 10MB'));
+    }
+    const up = await apiFetch('/api/upload', {
+      method: 'POST',
+      headers: { 'Content-Type': file.type || 'application/octet-stream',
+                 'x-filename': encodeURIComponent(file.name) },
+      body: file,
+    });
+    const upData = await up.json();
+    if (!upData.success) throw new Error(upData.message || 'upload failed');
+    const res = await apiFetch(`/api/leaves/${id}/attachment`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ attachment: upData.filename, attachmentName: file.name }),
+    });
+    const data = await res.json();
+    if (!data.success) throw new Error(data.message || 'attach failed');
+    const i = DATA_LEAVES.findIndex(x => x.id === id);
+    if (i >= 0) DATA_LEAVES[i] = data.leave;
+    showToast(L('File attached', 'แนบไฟล์แล้ว'), 'success');
+    if (currentPage === 'leave') renderLeaveHistory();
+    if (currentPage === 'my-requests') renderMyRequests();
+    if (currentLeaveDetailId === id) showLeaveDetail(id);
+  } catch (e) {
+    showToast(e.message, 'error');
+  } finally {
+    _retroAttachLeaveId = null;
+  }
 }
 
 // 2026-11-02 (owner): after giving days back, the leave history shows the one request as TWO rows
@@ -25036,6 +25119,7 @@ function renderMyRequests() {
               </div>
               ${l.reason && l.reason !== '-' ? `<div style="font-size:13px;color:#64748b;margin-top:4px">📝 ${escapeHtml(l.reason)}</div>` : ''}
               ${l.attachment ? `<div style="font-size:13px;margin-top:4px">📎 ${buildAttachmentLinkHtml(l)}</div>` : ''}
+              ${retroAttachButtonHtml(l) ? `<div style="margin-top:6px">${retroAttachButtonHtml(l)}</div>` : ''}
             </div>
             ${actionRow}
           </div>

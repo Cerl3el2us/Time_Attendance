@@ -608,6 +608,11 @@ window.LANG_JA = {
   "🚌 This date is a Company Trip day — no extra allowances or OT can be claimed for it": "🚌 この日は社員旅行日です — 追加手当や残業は申請できません",
   "Only if pending for at least": "少なくとも保留が",
   "Open attachment": "添付ファイルを開く",
+  // 2026-12-08 แนบไฟล์ย้อนหลังในใบที่อนุมัติแล้ว ("File must not exceed 10MB" และ "No file attached" มีคีย์เดิมอยู่แล้ว)
+  "📎 Attach file": "📎 ファイルを添付",
+  "📎 Change file": "📎 ファイルを変更",
+  "Replace the existing file? The old file stays in the record history.": "既存のファイルを置き換えますか？古いファイルは記録の履歴に残ります。",
+  "File attached": "ファイルを添付しました",
   "Other": "その他",
   "Out": "出",
   "Out (latest)": "退（最新）",
