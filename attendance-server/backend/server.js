@@ -8348,6 +8348,43 @@ function retroAttachmentError(leave, live, body, env) {
   return null;
 }
 
+// สร้างใบ "ฉบับใหม่" โดยไม่แก้ใบเดิมในที่ -- คืนออบเจ็กต์ใหม่ให้ route เอาไปวางทับ leaves[idx]
+// แยกเป็นฟังก์ชันบริสุทธิ์เพื่อให้ยามพิสูจน์ข้อที่สำคัญที่สุดของงานนี้ได้จริง: **ไม่มีฟิลด์อื่น
+// เปลี่ยนเลย** (status / approvalRoute / approver / approvedAt / วันที่ / จำนวนวัน / ยอดเงิน)
+// โดยเทียบคีย์ทั้งหมดของใบก่อน-หลัง ไม่ใช่เทียบเฉพาะฟิลด์ที่คนเขียนเทสต์นึกออก
+//
+// 2026-12-08 (เจ้าของสั่ง "ทับของเดิมได้ เป็นการแก้ไข"): การทับแปลว่าหลักฐานที่ผู้อนุมัติเคยเห็น
+// เปลี่ยนได้ ⇒ ต้องมีร่องรอย ไม่ใช่เปลี่ยนแบบไม่มีใครรู้ · attachmentHistory ต่อท้ายทุกครั้งที่ทับ
+// และ **ไฟล์เดิมไม่ถูกลบ** (เจ้าของเลือกทางเก็บไว้) ⇒ ไฟล์นั้นจะไม่มีใบไหนชี้ถึงอีก และตัวกวาด
+// "Clear Old Attachments" (เดินจาก l.attachment เท่านั้น) จะมองไม่เห็นมันตลอดไป -- จดเป็นงาน
+// ตามเก็บไว้ใน STATUS.md แล้ว ห้ามแก้ด้วยการลบเงียบๆ นอกกลไกที่ MD อนุมัติ
+// ของเดิมพัง: PUT /api/leaves/:id ที่ใช้แก้ไฟล์แนบก่อนหน้านี้ดันสถานะกลับเป็น pending ⇒ ใบที่อนุมัติ
+// แล้วถูกยกเลิกการอนุมัติเงียบๆ บนเว็บจริง ทางนี้จึงห้ามแตะสถานะเด็ดขาด
+//
+// ฟิลด์ร่องรอยสามตัว (attachmentUpdatedAt / attachmentUpdatedBy / attachmentHistory) เป็นของที่
+// **เซิร์ฟเวอร์เขียนเองเท่านั้น** ห้ามอยู่ใน UNIVERSAL_LEAVE_FIELDS หรือ TYPE_SCOPED_LEAVE_FIELDS
+// ไม่งั้น client ปลอมประวัติได้ (ยาม: tests/retro-attachment.test.js ชุดที่ 4)
+function retroAttachmentPatch(leave, body, live, nowIso) {
+  const name = String(body.attachment);
+  const next = {
+    ...leave,
+    attachment: name,
+    attachmentName: String(body.attachmentName || name).slice(0, 255),
+    attachmentUpdatedAt: nowIso,
+    attachmentUpdatedBy: live.name,
+  };
+  if (leave.attachment) {
+    const prior = Array.isArray(leave.attachmentHistory) ? leave.attachmentHistory : [];
+    next.attachmentHistory = [...prior, {
+      attachment: leave.attachment,
+      attachmentName: leave.attachmentName || leave.attachment,
+      replacedAt: nowIso,
+      replacedBy: live.name,
+    }];
+  }
+  return next;
+}
+
 // Dual-sync with app.js computeLateDeductMinutes (annual-leave balance deduction, NOT the payslip
 // display one inside computePayslipExtras). Same exemptions: weekends, public holidays, company
 // trips, approved annual/sick/business leave days, drivers; approved checkIn time-corrections win.

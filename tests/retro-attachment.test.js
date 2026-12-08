@@ -209,4 +209,90 @@ test('body ที่ไม่มีหรือไม่มีชื่อไฟ
   }
 });
 
+// ---------- ชุดที่ 3: ใบฉบับใหม่ และข้อที่เป็นหัวใจของทั้งงาน ----------
+function makePatch() {
+  const ctx = {};
+  vm.createContext(ctx);
+  vm.runInContext(extractFunction(SERVER_SRC, 'retroAttachmentPatch'), ctx);
+  return ctx;
+}
+const NOW = '2026-12-08T03:30:00.000Z';
+// ใบที่อนุมัติแล้วแบบครบฟิลด์ -- ตั้งใจใส่ฟิลด์เงินและฟิลด์การอนุมัติให้ครบ เพราะข้อที่สำคัญสุด
+// ของทั้งไฟล์นี้คือ "ฟิลด์พวกนี้ต้องไม่ขยับ"
+const FULL = {
+  id: 42, userId: 1, type: 'ot', status: 'approved',
+  dateFrom: '2026-11-20', dateTo: '2026-11-20', days: 1,
+  hourlyStart: '18:00', hourlyEnd: '21:00',
+  reason: 'ปิดงบ', note: '',
+  approvalRoute: ['manager', 'accounting'], approver: 'MD Somsak',
+  approvedAt: '2026-11-21T04:00:00.000Z',
+  otAmount: 1125, otHours: 3, submittedAt: '2026-11-20T11:00:00.000Z',
+};
+
+console.log('\nใบฉบับใหม่');
+test('ใบที่ยังไม่มีไฟล์: ได้ไฟล์ใหม่ + ฟิลด์ร่องรอย และไม่มี attachmentHistory', () => {
+  const X = makePatch();
+  const out = X.retroAttachmentPatch(FULL, BODY_OK, OWNER, NOW);
+  assert.strictEqual(out.attachment, GOOD_FILE);
+  assert.strictEqual(out.attachmentName, 'ใบรับรองแพทย์.pdf');
+  assert.strictEqual(out.attachmentUpdatedAt, NOW);
+  assert.strictEqual(out.attachmentUpdatedBy, 'Somchai');
+  assert.strictEqual('attachmentHistory' in out, false, 'ยังไม่เคยมีไฟล์ จึงยังไม่มีประวัติ');
+});
+test('ทับไฟล์เดิม: ประวัติยาวขึ้น 1 และเก็บชื่อไฟล์เดิมไว้ครบ', () => {
+  const X = makePatch();
+  const had = { ...FULL, attachment: '1765100000000_old.jpg', attachmentName: 'เก่า.jpg' };
+  const out = X.retroAttachmentPatch(had, BODY_OK, OWNER, NOW);
+  assert.strictEqual(out.attachment, GOOD_FILE);
+  assert.strictEqual(out.attachmentHistory.length, 1);
+  // JSON round-trip: ออบเจ็กต์ที่สร้างใน vm context มี prototype คนละตัวกับของเทสต์ deepStrictEqual จึงเทียบข้ามไม่ได้
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(out.attachmentHistory[0])), {
+    attachment: '1765100000000_old.jpg',
+    attachmentName: 'เก่า.jpg',
+    replacedAt: NOW,
+    replacedBy: 'Somchai',
+  });
+});
+test('ทับรอบที่สอง: ประวัติต่อท้าย ไม่ทับของเดิม', () => {
+  const X = makePatch();
+  const had = {
+    ...FULL, attachment: '1765150000000_second.jpg', attachmentName: 'สอง.jpg',
+    attachmentHistory: [{ attachment: '1765100000000_old.jpg', attachmentName: 'เก่า.jpg',
+                          replacedAt: '2026-12-01T00:00:00.000Z', replacedBy: 'Somchai' }],
+  };
+  const out = X.retroAttachmentPatch(had, BODY_OK, OWNER, NOW);
+  assert.strictEqual(out.attachmentHistory.length, 2);
+  assert.strictEqual(out.attachmentHistory[0].attachment, '1765100000000_old.jpg');
+  assert.strictEqual(out.attachmentHistory[1].attachment, '1765150000000_second.jpg');
+});
+test('ใบเดิมไม่ถูกแก้ในที่ (ไม่ mutate) -- กันบั๊กที่เขียนทับ leaves[] ก่อนด่านอื่นจะได้ตรวจ', () => {
+  const X = makePatch();
+  const had = { ...FULL, attachment: '1765100000000_old.jpg', attachmentName: 'เก่า.jpg' };
+  const snapshot = JSON.stringify(had);
+  X.retroAttachmentPatch(had, BODY_OK, OWNER, NOW);
+  assert.strictEqual(JSON.stringify(had), snapshot, 'retroAttachmentPatch ต้องไม่แก้ใบที่ส่งเข้ามา');
+});
+test('หัวใจของทั้งงาน: ไม่มีฟิลด์อื่นเปลี่ยนเลยแม้แต่ตัวเดียว', () => {
+  const X = makePatch();
+  const had = { ...FULL, attachment: '1765100000000_old.jpg', attachmentName: 'เก่า.jpg' };
+  const out = X.retroAttachmentPatch(had, BODY_OK, OWNER, NOW);
+  const ALLOWED = new Set(['attachment', 'attachmentName', 'attachmentUpdatedAt',
+                           'attachmentUpdatedBy', 'attachmentHistory']);
+  const keys = new Set([...Object.keys(had), ...Object.keys(out)]);
+  for (const k of keys) {
+    if (ALLOWED.has(k)) continue;
+    assert.deepStrictEqual(out[k], had[k], `ฟิลด์ ${k} เปลี่ยนไป ซึ่งห้ามเด็ดขาด`);
+  }
+  // ระบุชัดอีกชั้นสำหรับฟิลด์ที่พังแล้วผู้ใช้เห็นทันที
+  for (const k of ['status', 'approvalRoute', 'approver', 'approvedAt', 'days',
+                   'dateFrom', 'dateTo', 'otAmount']) {
+    assert.deepStrictEqual(out[k], FULL[k], k);
+  }
+});
+test('ไม่ส่ง attachmentName มา: ใช้ชื่อไฟล์บนเซิร์ฟเวอร์แทน ไม่ปล่อยให้เป็น undefined', () => {
+  const X = makePatch();
+  const out = X.retroAttachmentPatch(FULL, { attachment: GOOD_FILE }, OWNER, NOW);
+  assert.strictEqual(out.attachmentName, GOOD_FILE);
+});
+
 console.log(`\n${passed} passed`);
