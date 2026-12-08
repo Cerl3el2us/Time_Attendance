@@ -172,7 +172,7 @@ test('ไฟล์ที่ไม่มีอยู่บนดิสก์ถ�
     { fileExists: () => false, uploadOwnerOf: () => 1 });
   assert.ok(err && err.status === 400 && err.code === 'attach-missing-file', JSON.stringify(err));
 });
-test('อ้างไฟล์ที่คนอื่นอัปโหลดไม่ได้ -- ช่องโหว่เดิมที่ server.js:9745 เขียนไว้เอง', () => {
+test('อ้างไฟล์ที่คนอื่นอัปโหลดไม่ได้ -- ช่องโหว่เดิมที่ GET /api/upload/:filename เขียนไว้เอง', () => {
   const X = makeGate();
   const err = X.retroAttachmentError(SICK_APPROVED, OWNER, BODY_OK,
     { fileExists: () => true, uploadOwnerOf: () => 2 });

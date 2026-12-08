@@ -8285,7 +8285,8 @@ function isShortenableApprovedLeave(leave, asOfYmd) {
 
 // 2026-12-08 (เจ้าของสั่ง): ประเภทที่ "รับไฟล์แนบ" มีเท่านี้ -- วัดจากช่องเลือกไฟล์ที่มีอยู่จริง
 // ในหน้าเว็บ ไม่ใช่จากฟิลด์ที่ backend ยอมเก็บ (UNIVERSAL_LEAVE_FIELDS ยอมให้ทุกประเภทมี
-// attachment ได้ จึงใช้เป็นเกณฑ์ไม่ได้): leave-medical-file โชว์เฉพาะ sick (app.js:19818) ·
+// attachment ได้ จึงใช้เป็นเกณฑ์ไม่ได้): leave-medical-file โชว์เฉพาะ sick (ค้นหา id นั้น
+// ใน app.js -- ไม่อ้างเลขบรรทัด เพราะมันเลื่อนทุกครั้งที่ไฟล์โต) ·
 // ot-file ใช้โดย submitOT และ submitDriverOT · holiday-work-file ใช้โดย submitHolidayWork
 // ลาพักร้อน/ลากิจ/ต่างจังหวัด/long-distance/personal-car/abroad/time-correction ไม่มีช่องแนบไฟล์
 // เลยตั้งแต่ตอนยื่น ⇒ อยู่นอกขอบเขตรอบนี้ (จะให้แนบย้อนหลังต้องเพิ่มช่องให้ฟอร์มมันก่อน)
@@ -8316,7 +8317,8 @@ function canAttachToApprovedLeave(leave) {
 // ⇒ ห้ามมีใครมาเติมให้ "เหมือน PUT" โดยไม่ถามเจ้าของก่อน
 function retroAttachmentError(leave, live, body, env) {
   if (!leave || !live) return { status: 403, code: 'attach-forbidden', message: 'Forbidden' };
-  // ปุ่มโชว์แค่บนใบของเจ้าตัว แต่ห้ามเชื่อแค่นั้น (เหตุผลเดียวกับ /shorten ที่ server.js:9475)
+  // ปุ่มโชว์แค่บนใบของเจ้าตัว แต่ห้ามเชื่อแค่นั้น -- เหตุผลเดียวกับด่าน code:'shorten-not-owner'
+  // ของ POST /api/leaves/:id/shorten ในไฟล์นี้ (ค้นด้วยชื่อ code ไม่อ้างเลขบรรทัด)
   if (leave.userId !== live.id) {
     return { status: 403, code: 'attach-not-owner', message: 'You can only attach a file to your own request' };
   }
@@ -8331,9 +8333,10 @@ function retroAttachmentError(leave, live, body, env) {
     return { status: 400, code: 'attach-missing-file', message: 'That uploaded file no longer exists' };
   }
   // ตัวชี้ขาดว่าใครอัปโหลดไฟล์นี้คือ uploadOwners.json ซึ่งเขียนจาก req.user.sub (JWT ที่ตรวจแล้ว)
-  // ไม่ใช่ฟิลด์ attachment ของใบ ซึ่งเป็นค่าที่ client เขียนมา -- ช่องโหว่เดิมที่คอมเมนต์ยาวๆ ที่
-  // server.js:9745 อธิบายไว้เองคือพนักงานยื่นใบของตัวเองแล้วใส่ชื่อไฟล์ใบรับรองแพทย์ของเพื่อน
-  // ร่วมงานลงไป แล้วผ่านด่านความเป็นเจ้าของได้ ⇒ ทางใหม่นี้ต้องไม่เปิดช่องนั้นขึ้นมาอีก
+  // ไม่ใช่ฟิลด์ attachment ของใบ ซึ่งเป็นค่าที่ client เขียนมา -- ช่องโหว่เดิมที่คอมเมนต์ยาวๆ ใน
+  // GET /api/upload/:filename ของไฟล์นี้อธิบายไว้เอง (ค้นด้วยข้อความ "a file they never uploaded")
+  // คือพนักงานยื่นใบของตัวเองแล้วใส่ชื่อไฟล์ใบรับรองแพทย์ของเพื่อนร่วมงานลงไป แล้วผ่านด่าน
+  // ความเป็นเจ้าของได้ ⇒ ทางใหม่นี้ต้องไม่เปิดช่องนั้นขึ้นมาอีก
   // ไฟล์ที่ไม่มีเจ้าของในทะเบียนเลยก็ไม่ผ่าน (ไม่มีข้อยกเว้นให้ไฟล์เก่าเหมือน GET /api/upload
   // เพราะทางนี้รับเฉพาะไฟล์ที่เพิ่งอัปโหลดในขั้นตอนเดียวกัน)
   if (env.uploadOwnerOf(name) !== live.id) {
