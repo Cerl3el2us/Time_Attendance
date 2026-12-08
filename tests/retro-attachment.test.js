@@ -353,23 +353,44 @@ function routeSource() {
 }
 
 console.log('\nroute');
-test('route มีอยู่ ครอบด้วย withLeavesLock และ fail-closed เมื่ออ่าน leaves.json ไม่ได้', () => {
+// ยามชุดนี้เคยจับแค่ "มีคำนี้อยู่ในช่วงนั้น" ซึ่งเขียวได้ทั้งที่โค้ดพัง (รีวิว task 4 2026-12-08
+// ไล่ให้ทีละข้อ) ⇒ ทุกข้อผูกกับรูปร่างของโค้ดที่ถ้าเขียนผิดจะไม่แมตช์
+test('handler ถูกครอบด้วย withLeavesLock จริง ไม่ใช่แค่มีคำนั้นอยู่', () => {
+  assert.ok(/app\.post\('\/api\/leaves\/:id\/attachment',\s*withLeavesLock\(/.test(routeSource()),
+    'ต้องเป็น app.post(path, withLeavesLock(handler)) -- การมีคำว่า withLeavesLock เฉยๆ ไม่พอ');
+});
+test('fail-closed 503 ผูกกับการอ่านที่ล้มเหลวจริง ทั้ง leaves.json และ uploadOwners.json', () => {
   const src = routeSource();
-  assert.ok(/withLeavesLock\(/.test(src), 'ต้องครอบด้วย withLeavesLock');
-  assert.ok(/leaves === null/.test(src) && /503/.test(src), 'ต้อง fail-closed 503');
+  assert.ok(/leaves === null\)\s*return res\.status\(503\)/.test(src),
+    'อ่าน leaves.json ไม่ได้ ต้อง 503 ไม่ใช่เดินต่อด้วยรายการว่าง');
+  assert.ok(/owners === null\)\s*return res\.status\(503\)/.test(src),
+    'อ่าน uploadOwners.json ไม่ได้ ต้อง 503 -- ไม่งั้นด่านเจ้าของไฟล์ตัดสินด้วยทะเบียนว่าง');
 });
 test('route เรียกด่านตรวจและตัวสร้างใบฉบับใหม่ ไม่ตัดสินใจเองซ้ำ', () => {
   const src = routeSource();
-  assert.ok(/retroAttachmentError\(/.test(src), 'ต้องเรียก retroAttachmentError');
-  assert.ok(/retroAttachmentPatch\(/.test(src), 'ต้องเรียก retroAttachmentPatch');
+  assert.ok(/const err = retroAttachmentError\(/.test(src) && /if \(err\) return res\.status\(err\.status\)/.test(src),
+    'ต้องเรียก retroAttachmentError แล้วตอบกลับตาม status/code ที่มันคืนมา');
+  assert.ok(/leaves\[idx\] = retroAttachmentPatch\(/.test(src),
+    'ใบฉบับใหม่ต้องมาจาก retroAttachmentPatch() เท่านั้น');
 });
-test('route ไม่มีการเขียนทับสถานะหรือฟิลด์การอนุมัติเลย', () => {
+test('route ไม่มีทางเขียนทับสถานะหรือฟิลด์การอนุมัติเลย', () => {
   const src = routeSource();
+  // 1) ห้ามเขียนชื่อฟิลด์ที่ห้ามแตะลงไปตรงๆ (เพิ่ม rejectReason ที่ฉบับแรกลืม)
   for (const forbidden of [/\bstatus\s*:/, /\bapprover\s*:/, /\bapprovedAt\s*:/,
-                           /\bapprovalRoute\s*:/, /\.status\s*=/]) {
+                           /\bapprovalRoute\s*:/, /\brejectReason\s*:/,
+                           /\.status\s*=/, /\['status'\]/, /\["status"\]/]) {
     assert.ok(!forbidden.test(src),
       `route ไม่ควรมี ${forbidden} -- การแนบไฟล์ต้องไม่เปลี่ยนสถานะใบ`);
   }
+  // 2) และห้ามมีทางอ้อม: ไม่ว่าจะ Object.assign หรือกระจาย body ลงใบ
+  for (const sneaky of [/Object\.assign\s*\(\s*leave/, /\{\s*\.\.\.leave\s*,\s*\.\.\.body/,
+                        /\.\.\.body\b/]) {
+    assert.ok(!sneaky.test(src),
+      `route ไม่ควรมี ${sneaky} -- การกระจาย body ลงใบเปิดทางให้ client เขียนฟิลด์ใดก็ได้`);
+  }
+  // 3) การเขียนลง leaves[idx] ต้องมีที่เดียว และมาจาก retroAttachmentPatch() เท่านั้น
+  const writes = src.match(/leaves\[idx\]\s*=/g) || [];
+  assert.strictEqual(writes.length, 1, `พบการเขียนลง leaves[idx] ${writes.length} จุด ต้องมีจุดเดียว`);
 });
 test('route ไม่ส่งอีเมลและไม่ส่ง push ตามที่เจ้าของสั่ง', () => {
   const src = routeSource();
@@ -378,8 +399,20 @@ test('route ไม่ส่งอีเมลและไม่ส่ง push �
 // ข้อนี้ตรวจ **เฉพาะฝั่ง server** โดยเจตนา · handler ฝั่ง app.js เป็นงานของ Task 6 และยามที่
 // พินว่าชื่อ type ตรงกันสองฝั่งอยู่ในชุดที่ 6 -- ถ้าเอามารวมไว้ที่นี่ เทสต์จะแดงค้างตั้งแต่
 // จบ Task 4 ถึงจบ Task 6 ซึ่งทำให้ reviewer ของ Task 5 อ่านผลเทสต์ไม่ได้ว่าอะไรพังจริง
-test('route ยิง WebSocket บอกแท็บอื่น', () => {
-  assert.ok(/LEAVE_ATTACHMENT_UPDATED/.test(routeSource()), 'route ต้อง broadcast');
+test('ข้อความ WebSocket ต้องไม่พาใบไปด้วย -- broadcast() ไม่ย่อตามสิทธิ์ของใคร', () => {
+  const src = routeSource();
+  const m = /broadcast\(\{[^}]*\}\)/.exec(src);
+  assert.ok(m, 'route ต้อง broadcast');
+  assert.ok(m[0].includes("type: 'LEAVE_ATTACHMENT_UPDATED'"), `ได้: ${m[0]}`);
+  // กฎของเจ้าของ 2026-08-13: reason / note / ชื่อไฟล์แนบ ห้ามไปถึงเพื่อนร่วมงาน ·
+  // broadcast() ส่งก้อนเดียวกันให้ทุก client ⇒ ใส่ใบลงไปคือรั่วทันที
+  assert.ok(!/\bleave\s*:/.test(m[0]),
+    `ห้ามใส่ใบลงในข้อความ broadcast -- ได้: ${m[0]}`);
+  for (const f of ['attachment', 'attachmentName', 'attachmentHistory', 'reason', 'note']) {
+    assert.ok(!m[0].includes(f), `ห้ามมี ${f} ในข้อความ broadcast -- ได้: ${m[0]}`);
+  }
+  // ที่ส่งได้คือ id กับ userId ซึ่งอยู่ใน PUBLIC_LEAVE_FIELDS อยู่แล้ว
+  assert.ok(/\buserId\b/.test(m[0]), 'ต้องมี userId เพื่อให้ฝั่งหน้าเว็บรู้ว่าต้องดึงของจริงมั้ย');
 });
 test('ฟิลด์ร่องรอยสามตัวต้องไม่อยู่ในรายการที่ client เขียนได้', () => {
   const from = SERVER_SRC.indexOf('const TYPE_SCOPED_LEAVE_FIELDS');

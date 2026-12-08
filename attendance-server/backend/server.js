@@ -9926,7 +9926,21 @@ app.post('/api/leaves/:id/attachment', withLeavesLock((req, res) => {
     // บอกแท็บอื่นที่เปิดค้างอยู่ · handler ฝั่ง app.js เป็นงานของ Task 6 และยามชุดที่ 6 พินว่า
     // ชื่อ type ตรงกันสองฝั่ง -- การยิงข้อความที่ไม่มีใครรับคือกับดักที่คอมเมนต์เหนือ
     // LEAVES_ATTACHMENTS_CLEARED (ค้นชื่อนั้นในไฟล์นี้) เขียนเตือนไว้เอง
-    broadcast({ type: 'LEAVE_ATTACHMENT_UPDATED', id, leave: leaves[idx] });
+    //
+    // 2026-12-08 (รีวิวจับได้ · กฎเดิมเป็นของเจ้าของ 2026-08-13): **ห้ามใส่ใบลงในข้อความนี้**
+    // broadcast() ส่ง JSON ก้อนเดียวกันให้ทุก client ที่ต่ออยู่ ไม่มีการย่อตามสิทธิ์ ⇒ การส่ง
+    // leaves[idx] ไปทั้งใบคือการยิง reason / note / approver / ชื่อไฟล์แนบ / attachmentHistory
+    // ของเพื่อนร่วมงานให้ทุกคน ซึ่งเป็นบั๊กคลาสเดียวกับที่คอมเมนต์เหนือ PUBLIC_LEAVE_FIELDS
+    // บอกว่าเคยแก้ไปแล้วสองรอบ (ชื่อไฟล์แนบถูกระบุชื่อไว้ตรงๆ ว่าห้ามไปถึงเพื่อนร่วมงาน)
+    //
+    // ทำไมไม่ใช้ broadcastLeaveUpdated(): มันส่งฉบับย่อ (PUBLIC_LEAVE_FIELDS) ให้ทุกคนรวมทั้ง
+    // เจ้าของใบ และ handler ฝั่งหน้าเว็บ merge ไม่ replace ⇒ แท็บที่สองของเจ้าตัวจะค้างชื่อไฟล์
+    // เดิมเพราะฉบับย่อไม่มีฟิลด์ attachment เลย · ข้อความนี้จึงพาแค่ id กับ userId แล้วให้ฝั่ง
+    // หน้าเว็บของคนที่มีสิทธิ์เห็นไปดึงของจริงเอง -- วิธีเดียวกับที่สาขา isWithdrawnLeaveStatus
+    // ใน handler LEAVE_UPDATED ของ app.js ใช้อยู่แล้วด้วยเหตุผลเดียวกันเป๊ะ
+    // (id กับ userId ไม่ใช่ข้อมูลใหม่สำหรับใคร: ใบที่ทางนี้แตะได้มีแต่ใบที่ approved ซึ่งไม่เคย
+    //  ถูกซ่อนจากเพื่อนร่วมงาน และสองฟิลด์นั้นอยู่ใน PUBLIC_LEAVE_FIELDS อยู่แล้ว)
+    broadcast({ type: 'LEAVE_ATTACHMENT_UPDATED', id, userId: leaves[idx].userId });
     res.json({ success:true, leave: leaves[idx] });
   } catch (e) {
     console.error('[ATTACH] retro attachment failed', e && e.message);

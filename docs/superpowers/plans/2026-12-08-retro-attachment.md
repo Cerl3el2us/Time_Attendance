@@ -1101,12 +1101,18 @@ test('ชื่อ type ที่ server ยิง กับที่ app.js ร
   assert.ok(APP_SRC.includes("data.type === 'LEAVE_ATTACHMENT_UPDATED'"),
     'app.js ยังไม่มี handler ของ LEAVE_ATTACHMENT_UPDATED');
 });
-test('handler แทนที่ทั้งใบ และวาดซ้ำทุกหน้าที่โชว์ใบนั้นได้', () => {
+test('handler ดึงของจริงมาใหม่ ไม่เชื่อค่าในข้อความ และวาดซ้ำทุกหน้าที่โชว์ใบนั้นได้', () => {
   const i = APP_SRC.indexOf("data.type === 'LEAVE_ATTACHMENT_UPDATED'");
   assert.notStrictEqual(i, -1);
-  const block = APP_SRC.slice(i, i + 700);
-  assert.ok(/DATA_LEAVES\[i\] = data\.leave/.test(block),
-    'ต้องแทนที่ทั้งใบ ไม่ใช่เติมเฉพาะฟิลด์ไฟล์แนบ -- ฟิลด์ร่องรอยต้องมาถึงหน้าจอด้วย');
+  const block = APP_SRC.slice(i, i + 900);
+  // ข้อความนี้ไม่พาใบมา (กฎความเป็นส่วนตัวของเจ้าของ 2026-08-13) ⇒ handler ต้องไปดึงของจริง
+  assert.ok(/loadLeavesFromBackend\(\)/.test(block),
+    'ต้องดึงใบจาก GET /api/leaves ที่ผ่าน auth แล้ว ไม่ใช่อ่านจาก data.leave');
+  assert.ok(!/data\.leave/.test(block),
+    'ห้ามอ่าน data.leave -- ข้อความนี้ไม่มีใบ และถ้ามีก็แปลว่าฝั่ง server รั่วข้อมูลแล้ว');
+  // ต้องกรองว่าใครมีสิทธิ์เห็นใบเต็มใบ ไม่ใช่ให้ทุกคนยิง GET /api/leaves ทุกครั้งที่มีใครแนบไฟล์
+  assert.ok(/data\.userId === currentUser\.id/.test(block) && /isMdAccountingView\(\)/.test(block),
+    'ต้องดึงเฉพาะเจ้าของใบและคนที่เห็นทุกใบเต็มใบ');
   for (const fn of ['renderLeaveHistory', 'renderMyRequests', 'renderApprovals', 'showLeaveDetail']) {
     assert.ok(block.includes(`${fn}(`), `handler ยังไม่วาดซ้ำ ${fn}`);
   }
@@ -1126,17 +1132,32 @@ Expected: ชุด 6 แดงที่ข้อ `app.js ยังไม่ม�
       // 2026-12-08: เจ้าของใบแนบไฟล์ย้อนหลังจากแท็บหนึ่ง แท็บอื่นที่เปิดหน้าเดิมค้างอยู่ต้องเห็น
       // ด้วย ไม่ใช่รอรีโหลด -- บทเรียนเดียวกับที่คอมเมนต์เหนือ LEAVES_ATTACHMENTS_CLEARED
       // เขียนไว้เองว่า backend ยิงข้อความที่ไม่มี handler ฝั่งนี้เลยมาก่อน
-      // ส่ง leave มาทั้งใบ จึงแทนที่ทั้งรายการ ไม่ใช่เติมเฉพาะฟิลด์ไฟล์แนบ -- ฟิลด์ร่องรอย
-      // (attachmentUpdatedAt/By, attachmentHistory) ต้องมาถึงหน้าจอด้วย
+      //
+      // ข้อความนี้ **ไม่พาใบมาด้วย** มีแค่ id กับ userId เพราะ broadcast() ฝั่งเซิร์ฟเวอร์ส่งก้อน
+      // เดียวกันให้ทุก client ไม่ย่อตามสิทธิ์ ⇒ ใส่ใบลงไปคือยิง reason/note/ชื่อไฟล์แนบของเพื่อน
+      // ร่วมงานให้ทุกคน ซึ่งกฎของเจ้าของ 2026-08-13 (คอมเมนต์เหนือ PUBLIC_LEAVE_FIELDS) ห้ามไว้
+      // ⇒ คนที่มีสิทธิ์เห็นไปดึงของจริงจาก GET /api/leaves ที่ผ่าน auth แล้วเอง · วิธีเดียวกับ
+      // สาขา isWithdrawnLeaveStatus ใน handler LEAVE_UPDATED ข้างบนที่ทำอย่างนี้ด้วยเหตุผลเดียวกัน
+      //
+      // ใครต้องดึง: เจ้าของใบ (เห็นใบตัวเองเต็มใบ) และ md/accounting/manager (เห็นทุกใบเต็มใบ)
+      // ส่วนพนักงานคนอื่นไม่ต้องทำอะไรเลย เพราะฉบับที่เขาถืออยู่ไม่มีฟิลด์ไฟล์แนบตั้งแต่ต้น
       if (data.type === 'LEAVE_ATTACHMENT_UPDATED') {
-        const i = DATA_LEAVES.findIndex(x => x.id === data.id);
-        if (i >= 0 && data.leave) DATA_LEAVES[i] = data.leave;
-        if (currentPage === 'leave') renderLeaveHistory();
-        if (currentPage === 'my-requests') renderMyRequests();
-        if (currentPage === 'approval') renderApprovals();
-        if (currentLeaveDetailId === data.id) showLeaveDetail(data.id);
+        const seesFullRecord = !!currentUser &&
+          (data.userId === currentUser.id || isMdAccountingView() || actingRoles().includes('manager'));
+        if (seesFullRecord) {
+          loadLeavesFromBackend().then(() => {
+            if (currentPage === 'leave') renderLeaveHistory();
+            if (currentPage === 'my-requests') renderMyRequests();
+            if (currentPage === 'approval') renderApprovals();
+            if (currentLeaveDetailId === data.id) showLeaveDetail(data.id);
+          });
+        }
       }
 ```
+
+**ตรวจแล้ว 2026-12-08 ว่าสามตัวนี้มีจริงใน `app.js`:** `isMdAccountingView()` · `actingRoles()` ·
+`loadLeavesFromBackend()` — ทั้งสามถูกใช้ใน handler `LEAVE_UPDATED` ที่อยู่เหนือจุดนี้อยู่แล้ว
+(ค้นคำว่า `seesAllLeaves` ในไฟล์) ⇒ ใช้ชุดเดียวกัน ไม่ต้องเขียนเกณฑ์สิทธิ์ขึ้นใหม่
 
 - [ ] **Step 4: บัมพ์เครื่องหมายแคช (task นี้แก้ `app.js`)**
 
