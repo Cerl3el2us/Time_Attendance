@@ -184,5 +184,29 @@ test('ไฟล์ที่ไม่มีเจ้าของในทะเ�
     { fileExists: () => true, uploadOwnerOf: () => undefined });
   assert.ok(err && err.status === 403 && err.code === 'attach-not-uploader', JSON.stringify(err));
 });
+// ลำดับของสองด่านสุดท้ายถูกพินไว้ เพราะ Task 7 ยิง route จริงแล้วเทียบ code ที่ได้ -- ถ้าวันหน้า
+// มีใครสลับให้ตรวจเจ้าของไฟล์ก่อนตรวจว่าไฟล์มีอยู่ ผู้ใช้ที่อ้างไฟล์ผีจะได้ 403 "ไม่ใช่คนอัปโหลด"
+// ซึ่งเป็นคำตอบที่ทั้งผิดและชี้ทางผิด (ปัญหาจริงคือไฟล์ไม่มีอยู่)
+test('ไฟล์ผีที่เป็นของคนอื่นด้วย ต้องได้ attach-missing-file ไม่ใช่ attach-not-uploader', () => {
+  const X = makeGate();
+  const err = X.retroAttachmentError(SICK_APPROVED, OWNER, BODY_OK,
+    { fileExists: () => false, uploadOwnerOf: () => 2 });
+  assert.ok(err && err.status === 400 && err.code === 'attach-missing-file', JSON.stringify(err));
+});
+test('ไม่มีใบ หรือไม่รู้ว่าใครกำลังยิง ⇒ 403 ไม่ใช่ขึ้น exception', () => {
+  const X = makeGate();
+  for (const [leave, live] of [[null, OWNER], [SICK_APPROVED, null], [undefined, undefined]]) {
+    const err = X.retroAttachmentError(leave, live, BODY_OK, ENV_OK);
+    assert.ok(err && err.status === 403 && err.code === 'attach-forbidden', JSON.stringify(err));
+  }
+});
+test('body ที่ไม่มีหรือไม่มีชื่อไฟล์ ⇒ attach-bad-filename ไม่ใช่ขึ้น exception', () => {
+  const X = makeGate();
+  for (const body of [null, undefined, {}, { attachment: null }, { attachment: 12345 }]) {
+    const err = X.retroAttachmentError(SICK_APPROVED, OWNER, body, ENV_OK);
+    assert.ok(err && err.status === 400 && err.code === 'attach-bad-filename',
+      `body=${JSON.stringify(body)} ⇒ ${JSON.stringify(err)}`);
+  }
+});
 
 console.log(`\n${passed} passed`);
