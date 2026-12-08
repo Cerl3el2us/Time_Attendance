@@ -790,11 +790,45 @@ git commit -m "feat(attachment): route POST /api/leaves/:id/attachment แนบ
 
 ```javascript
 // ---------- ชุดที่ 5: ฝั่งหน้าเว็บ ----------
-console.log('\nฝั่งหน้าเว็บ');
-test('ตัวช่วยปุ่มใช้ predicate ตัวเดียวกับฝั่งเซิร์ฟเวอร์ และตรวจว่าเป็นใบของคนที่กำลังดู', () => {
-  const fn = extractFunction(APP_SRC, 'retroAttachButtonHtml');
-  assert.ok(/canAttachToApprovedLeave\(/.test(fn), 'ต้องใช้ predicate ร่วม ไม่เขียนเงื่อนไขเอง');
-  assert.ok(/currentUser/.test(fn) && /userId/.test(fn), 'ต้องตรวจว่าเป็นใบของเจ้าตัว');
+// **รันตัวช่วยปุ่มจริง** ไม่ใช่จับข้อความในฟังก์ชัน -- เพราะ `/canAttachToApprovedLeave\(/.test(fn)`
+// เขียวได้ทั้งที่เงื่อนไขกลับหัว หรือผลลัพธ์ถูกทิ้ง · ส่วนที่รันไม่ได้จริงๆ คือจุดเสียบสามจุด
+// (อยู่ในฟังก์ชันที่แตะ DOM) ซึ่งยังต้องจับข้อความ และเทสต์ถัดไปทำหน้าที่นั้น
+function makeButton(viewerId) {
+  const ctx = {
+    currentLang: 'en',
+    window: {},
+    currentUser: viewerId == null ? null : { id: viewerId, name: 'Somchai', role: 'user' },
+  };
+  vm.createContext(ctx);
+  vm.runInContext([
+    extractConstLine(APP_SRC, 'ATTACHABLE_LEAVE_TYPES', 'attendance/js/app.js'),
+    extractFunction(APP_SRC, 'L'),
+    extractFunction(APP_SRC, 'canAttachToApprovedLeave'),
+    extractFunction(APP_SRC, 'retroAttachButtonHtml'),
+  ].join('\n'), ctx);
+  return ctx.retroAttachButtonHtml;
+}
+const OWN_SICK = { id: 7, userId: 1, type: 'sick', status: 'approved' };
+test('ใบลาป่วยที่อนุมัติแล้วของเจ้าตัว ได้ปุ่มที่เรียก attachToApprovedLeave พร้อม id', () => {
+  const html = makeButton(1)(OWN_SICK);
+  assert.ok(/<button/.test(html), 'ต้องได้ปุ่ม');
+  assert.ok(html.includes('attachToApprovedLeave(7)'), 'onclick ต้องส่ง id ของใบนั้น');
+  assert.ok(html.includes('Attach file'), 'ยังไม่มีไฟล์ ⇒ ข้อความต้องเป็น Attach ไม่ใช่ Change');
+});
+test('ใบที่มีไฟล์แล้ว ปุ่มต้องเปลี่ยนเป็น Change file (ผู้ใช้ต้องรู้ว่ากำลังทับ)', () => {
+  const html = makeButton(1)({ ...OWN_SICK, attachment: '1765200000000_a.pdf' });
+  assert.ok(html.includes('Change file'), `ได้: ${html}`);
+});
+test('ใบของคนอื่น ไม่มีปุ่มเลย -- บัญชี md/accounting ก็ไม่มี (เจ้าของสั่ง 2026-12-08)', () => {
+  assert.strictEqual(makeButton(2)(OWN_SICK), '');
+  assert.strictEqual(makeButton(null)(OWN_SICK), '');
+});
+test('ใบที่ยังไม่อนุมัติ หรือเป็นประเภทที่ไม่รับไฟล์แนบ ไม่มีปุ่ม', () => {
+  const btn = makeButton(1);
+  assert.strictEqual(btn({ ...OWN_SICK, status: 'pending' }), '');
+  assert.strictEqual(btn({ ...OWN_SICK, status: 'revoked' }), '');
+  assert.strictEqual(btn({ ...OWN_SICK, type: 'annual' }), '');
+  assert.strictEqual(btn({ ...OWN_SICK, type: 'business' }), '');
 });
 test('ปุ่มถูกเสียบครบทั้งสามจุดที่เจ้าของใบเห็นใบของตัวเอง', () => {
   // ตารางประวัติการลา (ครอบ sick) -- การ์ด My Requests (ครอบ ot/driver-ot/holiday-work)
@@ -1043,7 +1077,41 @@ git commit -m "feat(attachment): ปุ่มแนบ/เปลี่ยนไ�
 - Consumes: `broadcast({ type: 'LEAVE_ATTACHMENT_UPDATED', id, leave })` จาก Task 4
 - Produces: ไม่มี
 
-- [ ] **Step 1: เขียน handler** — วางต่อท้ายบล็อก `LEAVES_ATTACHMENTS_CLEARED` (หลังบรรทัด 25941)
+- [ ] **Step 1: เขียนยามที่ยังแดง** — ต่อท้ายไฟล์เทสต์
+
+```javascript
+// ---------- ชุดที่ 6: ข้อความ WebSocket ----------
+// ยามชุดนี้จับข้อความ **โดยเจตนา** เพราะ handler อยู่ในคลอเชอร์ของ onmessage ที่แตะ DOM
+// ดึงมารันเดี่ยวไม่ได้ · แต่ข้อที่สำคัญที่สุดรันเทียบได้จริง: ชื่อ type ต้องตรงกันสองฝั่ง
+// (บั๊กที่คอมเมนต์เหนือ LEAVES_ATTACHMENTS_CLEARED ใน app.js บอกว่าเคยเกิดจริง คือ
+//  backend ยิงข้อความที่ฝั่งหน้าเว็บไม่มี handler เลย -- เงียบ ไม่มีใครรู้)
+console.log('\nข้อความ WebSocket');
+test('ชื่อ type ที่ server ยิง กับที่ app.js รับ ต้องเป็นสตริงเดียวกัน', () => {
+  assert.ok(SERVER_SRC.includes("type: 'LEAVE_ATTACHMENT_UPDATED'"),
+    'server.js ยังไม่ broadcast LEAVE_ATTACHMENT_UPDATED (Task 4)');
+  assert.ok(APP_SRC.includes("data.type === 'LEAVE_ATTACHMENT_UPDATED'"),
+    'app.js ยังไม่มี handler ของ LEAVE_ATTACHMENT_UPDATED');
+});
+test('handler แทนที่ทั้งใบ และวาดซ้ำทุกหน้าที่โชว์ใบนั้นได้', () => {
+  const i = APP_SRC.indexOf("data.type === 'LEAVE_ATTACHMENT_UPDATED'");
+  assert.notStrictEqual(i, -1);
+  const block = APP_SRC.slice(i, i + 700);
+  assert.ok(/DATA_LEAVES\[i\] = data\.leave/.test(block),
+    'ต้องแทนที่ทั้งใบ ไม่ใช่เติมเฉพาะฟิลด์ไฟล์แนบ -- ฟิลด์ร่องรอยต้องมาถึงหน้าจอด้วย');
+  for (const fn of ['renderLeaveHistory', 'renderMyRequests', 'renderApprovals', 'showLeaveDetail']) {
+    assert.ok(block.includes(`${fn}(`), `handler ยังไม่วาดซ้ำ ${fn}`);
+  }
+});
+```
+
+- [ ] **Step 2: รันให้เห็นว่าแดง**
+
+Run: `node tests/retro-attachment.test.js`
+Expected: ชุด 6 แดงที่ข้อ `app.js ยังไม่มี handler ของ LEAVE_ATTACHMENT_UPDATED`
+(ข้อฝั่ง server ต้องเขียวอยู่แล้วเพราะ Task 4 ใส่ `broadcast` ไปแล้ว — ถ้าข้อนั้นแดงด้วย
+แปลว่า Task 4 ไม่ครบ ให้หยุดและรายงาน ไม่ใช่ไปแก้ `server.js` เอง)
+
+- [ ] **Step 3: เขียน handler** — วางต่อท้ายบล็อก `LEAVES_ATTACHMENTS_CLEARED` (หลังบรรทัด 25941)
 
 ```javascript
       // 2026-12-08: เจ้าของใบแนบไฟล์ย้อนหลังจากแท็บหนึ่ง แท็บอื่นที่เปิดหน้าเดิมค้างอยู่ต้องเห็น
@@ -1061,22 +1129,22 @@ git commit -m "feat(attachment): ปุ่มแนบ/เปลี่ยนไ�
       }
 ```
 
-- [ ] **Step 2: บัมพ์เครื่องหมายแคช (task นี้แก้ `app.js`)**
+- [ ] **Step 4: บัมพ์เครื่องหมายแคช (task นี้แก้ `app.js`)**
 
 ขยับ `const APP_BUILD = N;` (`app.js:73`) บวกหนึ่ง และขยับ `js/app.js?v=` (`index.html:2886`)
 ให้ต่างจากค่าเดิม · ยืนยันด้วย `node tests/cache-buster-bump.test.js` → `12 passed, 0 failed`
 
-- [ ] **Step 3: ตรวจไวยากรณ์แล้วรันยามทั้งไฟล์**
+- [ ] **Step 5: ตรวจไวยากรณ์แล้วรันยามทั้งไฟล์**
 
 Run: `node --check attendance/js/app.js && node tests/retro-attachment.test.js`
 Expected: เขียวครบทุกข้อ ไม่มี FAIL เหลือ
 
-- [ ] **Step 4: รันยามเดิมทั้งชุด**
+- [ ] **Step 6: รันยามเดิมทั้งชุด**
 
 Run: `npm run check`
 Expected: lint `0 errors` และจบด้วย `80/80 test files passed`
 
-- [ ] **Step 5: commit**
+- [ ] **Step 7: commit**
 
 ```bash
 git add attendance/js/app.js attendance/index.html
@@ -1088,8 +1156,13 @@ git commit -m "feat(attachment): handler WS ให้แท็บอื่นเ
 ## Task 7: พิสูจน์ในของจริง แล้วจดสถานะ
 
 **Files:**
-- Modify: `Z:\Time_Attendance\STATUS.md` — **เฉพาะขั้นที่ระบุไว้ท้าย task นี้เท่านั้น**
-  (ไฟล์นี้อยู่บนเว็บจริง แก้ผ่าน worktree แล้ว merge ตามปกติ ห้ามเซฟตรง)
+- Modify: `C:\Users\tairo\ta-work\STATUS.md` — **เฉพาะขั้นที่ระบุไว้ท้าย task นี้เท่านั้น**
+  (ไฟล์เดียวกันนี้บนเว็บจริงคือ `Z:\Time_Attendance\STATUS.md` · **ห้ามเปิดแก้ที่ `Z:` เด็ดขาด**
+  แก้ในworktree แล้วให้เจ้าของสั่ง merge ตามปกติ)
+
+**Task นี้ผู้ควบคุมทำเอง ห้ามส่ง subagent** — มันต้องเขียนข้อมูลลงระบบจริงและลบข้อมูลทดสอบทิ้ง
+ซึ่งเป็นสองเรื่องที่กฎของเจ้าของสั่งให้ "หยุดถามก่อน" · ลำดับที่ถูกคือ ทำขั้นที่อ่านอย่างเดียว
+ให้ครบก่อน (ขั้น 1, 2, 4.1) แล้ว **หยุดขออนุญาตเจ้าของ** ก่อนขั้นที่สร้าง/ลบใบทดสอบ (ขั้น 3, 5)
 
 - [ ] **Step 1: ยืนยันว่าเว็บจริงยังสุขภาพดีก่อนแตะอะไร**
 
