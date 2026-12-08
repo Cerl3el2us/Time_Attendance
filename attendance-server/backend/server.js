@@ -6850,6 +6850,11 @@ function abroadSubmitBlockReason(user) {
   }
   return null;
 }
+// 2026-12-08: รูปแบบชื่อไฟล์ที่ POST /api/upload สร้างขึ้น (timestamp_ชื่อที่ถูกล้างแล้ว) -- เดิม
+// regex ตัวนี้เขียน inline อยู่ใน validateLeaveFreeFields() ที่เดียว ตอนนี้ด่านของ
+// POST /api/leaves/:id/attachment ต้องใช้ตัวเดียวกัน ⇒ ยกออกมาเป็น const เพื่อให้มีนิยามเดียว
+// (ถ้าปล่อยให้มีสองสำเนา วันที่รูปแบบชื่อไฟล์เปลี่ยน จะมีด่านหนึ่งผ่านและอีกด่านไม่ผ่าน)
+const ATTACHMENT_FILENAME_RE = /^\d{10,15}_[A-Za-z0-9.\-_]{1,80}$/;
 function validateLeaveFreeFields(body) {
   if (body.lateOutTime !== undefined && body.lateOutTime !== '' && !HHMM_RE.test(body.lateOutTime)) {
     return 'lateOutTime must be in HH:MM format';
@@ -6923,7 +6928,7 @@ function validateLeaveFreeFields(body) {
   // always sends back exactly what POST /api/upload returned (`${Date.now()}_${sanitizedOriginal}`),
   // so anything else is already a lie about a real upload having happened.
   if (body.attachment !== undefined && body.attachment !== null &&
-      (typeof body.attachment !== 'string' || !/^\d{10,15}_[A-Za-z0-9.\-_]{1,80}$/.test(body.attachment))) {
+      (typeof body.attachment !== 'string' || !ATTACHMENT_FILENAME_RE.test(body.attachment))) {
     return 'attachment must be a valid uploaded filename';
   }
   if (typeof body.attachmentName === 'string' && body.attachmentName.length > 150) {
@@ -8296,6 +8301,45 @@ const ATTACHABLE_LEAVE_TYPES = new Set(['sick', 'ot', 'driver-ot', 'holiday-work
 function canAttachToApprovedLeave(leave) {
   if (!leave || leave.status !== 'approved') return false;
   return ATTACHABLE_LEAVE_TYPES.has(leave.type);
+}
+
+// ด่านตรวจของ POST /api/leaves/:id/attachment ทั้งหมด แยกออกมาเป็นฟังก์ชันบริสุทธิ์ด้วยเหตุผล
+// เดียว: ยามในรีโปต้องรันของจริงได้ (tests/retro-attachment.test.js) -- route ของ express
+// ทดสอบด้วยการดึงมารันไม่ได้ และ "จับข้อความในไฟล์" ไม่เคยพิสูจน์ว่าด่านทำงานถูก
+//
+// env แยก I/O ออกจากการตัดสินใจ: { fileExists(name), uploadOwnerOf(name) }
+// คืน null = ผ่าน · คืน { status, code, message } = ปฏิเสธ
+//
+// 2026-12-08 (เจ้าของสั่ง): **ไม่มีด่านงวดล็อก/ภาษียืนยันแล้วโดยเจตนา** ต่างจาก PUT /api/leaves/:id
+// และ /shorten ที่มีทั้ง lockedPeriodInRange() และ accountingConfirmedInRange() -- สองด่านนั้น
+// มีไว้กันการแก้ *จำนวนเงิน/จำนวนวัน* ของงวดที่แช่แข็งแล้ว ส่วนไฟล์แนบไม่แตะยอดเงินใดๆ
+// ⇒ ห้ามมีใครมาเติมให้ "เหมือน PUT" โดยไม่ถามเจ้าของก่อน
+function retroAttachmentError(leave, live, body, env) {
+  if (!leave || !live) return { status: 403, code: 'attach-forbidden', message: 'Forbidden' };
+  // ปุ่มโชว์แค่บนใบของเจ้าตัว แต่ห้ามเชื่อแค่นั้น (เหตุผลเดียวกับ /shorten ที่ server.js:9475)
+  if (leave.userId !== live.id) {
+    return { status: 403, code: 'attach-not-owner', message: 'You can only attach a file to your own request' };
+  }
+  if (!canAttachToApprovedLeave(leave)) {
+    return { status: 400, code: 'attach-not-eligible', message: 'This request cannot take an attachment' };
+  }
+  const name = body && typeof body.attachment === 'string' ? body.attachment : '';
+  if (!ATTACHMENT_FILENAME_RE.test(name)) {
+    return { status: 400, code: 'attach-bad-filename', message: 'attachment must be a filename returned by /api/upload' };
+  }
+  if (!env.fileExists(name)) {
+    return { status: 400, code: 'attach-missing-file', message: 'That uploaded file no longer exists' };
+  }
+  // ตัวชี้ขาดว่าใครอัปโหลดไฟล์นี้คือ uploadOwners.json ซึ่งเขียนจาก req.user.sub (JWT ที่ตรวจแล้ว)
+  // ไม่ใช่ฟิลด์ attachment ของใบ ซึ่งเป็นค่าที่ client เขียนมา -- ช่องโหว่เดิมที่คอมเมนต์ยาวๆ ที่
+  // server.js:9745 อธิบายไว้เองคือพนักงานยื่นใบของตัวเองแล้วใส่ชื่อไฟล์ใบรับรองแพทย์ของเพื่อน
+  // ร่วมงานลงไป แล้วผ่านด่านความเป็นเจ้าของได้ ⇒ ทางใหม่นี้ต้องไม่เปิดช่องนั้นขึ้นมาอีก
+  // ไฟล์ที่ไม่มีเจ้าของในทะเบียนเลยก็ไม่ผ่าน (ไม่มีข้อยกเว้นให้ไฟล์เก่าเหมือน GET /api/upload
+  // เพราะทางนี้รับเฉพาะไฟล์ที่เพิ่งอัปโหลดในขั้นตอนเดียวกัน)
+  if (env.uploadOwnerOf(name) !== live.id) {
+    return { status: 403, code: 'attach-not-uploader', message: 'You can only attach a file you uploaded yourself' };
+  }
+  return null;
 }
 
 // Dual-sync with app.js computeLateDeductMinutes (annual-leave balance deduction, NOT the payslip

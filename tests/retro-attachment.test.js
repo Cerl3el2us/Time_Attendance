@@ -47,7 +47,7 @@ function test(name, fn) {
 // ดึงบรรทัดประกาศ `const NAME = new Set([...]);` จริงจากซอร์ส เพื่อให้เทสต์รันชุดที่ไฟล์นั้นประกาศเอง
 // (ไม่ใช่สำเนาที่เทสต์เตรียมให้ ซึ่งทำให้ถ้ามีใครเพิ่ม 'annual' หรือถอด 'driver-ot' ฝั่งเดียว เทสต์ก็ยังเขียวอยู่)
 function extractConstLine(src, name, label) {
-  const re = new RegExp(`^const ${name} = new Set\\(\\[.*\\]\\);$`, 'm');
+  const re = new RegExp(`^const ${name} = .+;$`, 'm');
   const m = re.exec(src);
   if (!m) throw new Error(`const ${name} declaration not found in ${label}`);
   return m[0];
@@ -113,6 +113,76 @@ test('สำเนาทั้งสองฝั่งมีคอมเมน�
     }
     assert.ok(/DUAL-SYNC/.test(block), `${name} ไม่มีคอมเมนต์ DUAL-SYNC เหนือ canAttachToApprovedLeave`);
   }
+});
+
+// ---------- ชุดที่ 2: ด่านตรวจ 6 ชั้น ----------
+// ค่าคอนสแตนต์สองตัวนี้ **ต้องดึงบรรทัดจริงจาก server.js มารัน** ห้ามให้เทสต์ประกาศสำเนาเอง
+// (รีวิว task 1 2026-12-08 จับได้ว่าถ้าเทสต์ป้อนค่าให้เอง ค่าจริงในไฟล์จะไม่เคยถูกรัน
+//  ⇒ ถ้าวันหน้ามีใครเพิ่ม 'annual' หรือแก้ regex ให้หลวมลง เทสต์จะยังเขียวทั้งหมด
+//  ซึ่งคือ drift ที่ยามตัวนี้ตั้งใจจะจับพอดี)
+function makeGate() {
+  const ctx = {};
+  vm.createContext(ctx);
+  vm.runInContext([
+    extractConstLine(SERVER_SRC, 'ATTACHABLE_LEAVE_TYPES', 'attendance-server/backend/server.js'),
+    extractConstLine(SERVER_SRC, 'ATTACHMENT_FILENAME_RE', 'attendance-server/backend/server.js'),
+    extractFunction(SERVER_SRC, 'canAttachToApprovedLeave'),
+    extractFunction(SERVER_SRC, 'retroAttachmentError'),
+  ].join('\n'), ctx);
+  return ctx;
+}
+const GOOD_FILE = '1765200000000_cert.pdf';
+const OWNER = { id: 1, name: 'Somchai', role: 'user' };
+const ENV_OK = { fileExists: () => true, uploadOwnerOf: () => 1 };
+const BODY_OK = { attachment: GOOD_FILE, attachmentName: 'ใบรับรองแพทย์.pdf' };
+
+console.log('\nด่านตรวจของ route');
+test('ผู้ยื่นแนบใบที่อนุมัติแล้วของตัวเอง ผ่านทุกด่าน', () => {
+  const X = makeGate();
+  assert.strictEqual(X.retroAttachmentError(SICK_APPROVED, OWNER, BODY_OK, ENV_OK), null);
+});
+test('คนอื่นแนบใบของผู้อื่นไม่ได้ -- รวม md และ accounting', () => {
+  const X = makeGate();
+  for (const role of ['user', 'manager', 'accounting', 'md']) {
+    const other = { id: 2, name: 'Someone', role };
+    const err = X.retroAttachmentError(SICK_APPROVED, other, BODY_OK, ENV_OK);
+    assert.ok(err && err.status === 403, `${role} ต้องได้ 403 แต่ได้ ${JSON.stringify(err)}`);
+    assert.strictEqual(err.code, 'attach-not-owner', role);
+  }
+});
+test('ประเภทนอกรายการ และใบที่ยัง pending ถูกปฏิเสธด้วย 400', () => {
+  const X = makeGate();
+  const a = X.retroAttachmentError({ ...SICK_APPROVED, type: 'annual' }, OWNER, BODY_OK, ENV_OK);
+  assert.ok(a && a.status === 400 && a.code === 'attach-not-eligible', JSON.stringify(a));
+  const b = X.retroAttachmentError({ ...SICK_APPROVED, status: 'pending' }, OWNER, BODY_OK, ENV_OK);
+  assert.ok(b && b.status === 400 && b.code === 'attach-not-eligible', JSON.stringify(b));
+});
+test('ชื่อไฟล์ผิดรูปแบบถูกปฏิเสธ (กัน path traversal และชื่อที่ไม่ได้มาจาก /api/upload)', () => {
+  const X = makeGate();
+  for (const bad of ['', '../../etc/passwd', 'cert.pdf', '123_cert.pdf',
+                     '1765200000000_' + 'x'.repeat(81), '1765200000000_ก.pdf']) {
+    const err = X.retroAttachmentError(SICK_APPROVED, OWNER, { attachment: bad }, ENV_OK);
+    assert.ok(err && err.status === 400 && err.code === 'attach-bad-filename',
+      `"${bad}" ต้องถูกปฏิเสธ แต่ได้ ${JSON.stringify(err)}`);
+  }
+});
+test('ไฟล์ที่ไม่มีอยู่บนดิสก์ถูกปฏิเสธ -- กันใบชี้ไปไฟล์ผีที่จะ 404 ตอนกดเปิด', () => {
+  const X = makeGate();
+  const err = X.retroAttachmentError(SICK_APPROVED, OWNER, BODY_OK,
+    { fileExists: () => false, uploadOwnerOf: () => 1 });
+  assert.ok(err && err.status === 400 && err.code === 'attach-missing-file', JSON.stringify(err));
+});
+test('อ้างไฟล์ที่คนอื่นอัปโหลดไม่ได้ -- ช่องโหว่เดิมที่ server.js:9745 เขียนไว้เอง', () => {
+  const X = makeGate();
+  const err = X.retroAttachmentError(SICK_APPROVED, OWNER, BODY_OK,
+    { fileExists: () => true, uploadOwnerOf: () => 2 });
+  assert.ok(err && err.status === 403 && err.code === 'attach-not-uploader', JSON.stringify(err));
+});
+test('ไฟล์ที่ไม่มีเจ้าของในทะเบียนเลย ก็ไม่ผ่าน (ไม่มีข้อยกเว้นให้ไฟล์เก่า)', () => {
+  const X = makeGate();
+  const err = X.retroAttachmentError(SICK_APPROVED, OWNER, BODY_OK,
+    { fileExists: () => true, uploadOwnerOf: () => undefined });
+  assert.ok(err && err.status === 403 && err.code === 'attach-not-uploader', JSON.stringify(err));
 });
 
 console.log(`\n${passed} passed`);
