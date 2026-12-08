@@ -44,11 +44,20 @@ function test(name, fn) {
 }
 
 // ---------- ชุดที่ 1: predicate ต้องตอบเหมือนกันทั้งสองฝั่ง ----------
+// ดึงบรรทัดประกาศ `const NAME = new Set([...]);` จริงจากซอร์ส เพื่อให้เทสต์รันชุดที่ไฟล์นั้นประกาศเอง
+// (ไม่ใช่สำเนาที่เทสต์เตรียมให้ ซึ่งทำให้ถ้ามีใครเพิ่ม 'annual' หรือถอด 'driver-ot' ฝั่งเดียว เทสต์ก็ยังเขียวอยู่)
+function extractConstLine(src, name, label) {
+  const re = new RegExp(`^const ${name} = new Set\\(\\[.*\\]\\);$`, 'm');
+  const m = re.exec(src);
+  if (!m) throw new Error(`const ${name} declaration not found in ${label}`);
+  return m[0];
+}
 function makePredicate(src) {
-  const ctx = {
-    ATTACHABLE_LEAVE_TYPES: new Set(['sick', 'ot', 'driver-ot', 'holiday-work']),
-  };
+  const label = src === APP_SRC ? 'attendance/js/app.js'
+    : src === SERVER_SRC ? 'attendance-server/backend/server.js' : 'unknown source';
+  const ctx = {};
   vm.createContext(ctx);
+  vm.runInContext(extractConstLine(src, 'ATTACHABLE_LEAVE_TYPES', label), ctx);
   vm.runInContext(extractFunction(src, 'canAttachToApprovedLeave'), ctx);
   return ctx;
 }
