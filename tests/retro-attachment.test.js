@@ -334,4 +334,58 @@ test('attachmentName ถูกตัดที่เพดานเดียว�
   assert.strictEqual(out.attachmentName.length, CAP, `ได้ ${out.attachmentName.length} ตัว`);
 });
 
+// ---------- ชุดที่ 4: route ต้องเดินผ่านสองฟังก์ชันนั้น และต้องไม่มีทางแตะสถานะ ----------
+// ชุดนี้จับข้อความโดยเจตนา เพราะ route ของ express ดึงมารันใน vm ไม่ได้ -- แต่จับในสิ่งที่
+// "ถ้าเขียนผิดจะพังจริง" ไม่ใช่จับว่ามีคำนั้นอยู่ในไฟล์
+function routeSource() {
+  const start = SERVER_SRC.indexOf("app.post('/api/leaves/:id/attachment'");
+  assert.notStrictEqual(start, -1, "ไม่พบ route POST /api/leaves/:id/attachment");
+  // อ่านถึง route ตัวถัดไป หรือ 8000 อักขระ แล้วแต่อะไรมาก่อน
+  const nextRoute = SERVER_SRC.indexOf('\napp.', start + 10);
+  return SERVER_SRC.slice(start, nextRoute === -1 ? start + 8000 : nextRoute);
+}
+
+console.log('\nroute');
+test('route มีอยู่ ครอบด้วย withLeavesLock และ fail-closed เมื่ออ่าน leaves.json ไม่ได้', () => {
+  const src = routeSource();
+  assert.ok(/withLeavesLock\(/.test(src), 'ต้องครอบด้วย withLeavesLock');
+  assert.ok(/leaves === null/.test(src) && /503/.test(src), 'ต้อง fail-closed 503');
+});
+test('route เรียกด่านตรวจและตัวสร้างใบฉบับใหม่ ไม่ตัดสินใจเองซ้ำ', () => {
+  const src = routeSource();
+  assert.ok(/retroAttachmentError\(/.test(src), 'ต้องเรียก retroAttachmentError');
+  assert.ok(/retroAttachmentPatch\(/.test(src), 'ต้องเรียก retroAttachmentPatch');
+});
+test('route ไม่มีการเขียนทับสถานะหรือฟิลด์การอนุมัติเลย', () => {
+  const src = routeSource();
+  for (const forbidden of [/\bstatus\s*:/, /\bapprover\s*:/, /\bapprovedAt\s*:/,
+                           /\bapprovalRoute\s*:/, /\.status\s*=/]) {
+    assert.ok(!forbidden.test(src),
+      `route ไม่ควรมี ${forbidden} -- การแนบไฟล์ต้องไม่เปลี่ยนสถานะใบ`);
+  }
+});
+test('route ไม่ส่งอีเมลและไม่ส่ง push ตามที่เจ้าของสั่ง', () => {
+  const src = routeSource();
+  assert.ok(!/sendMail|sendPush|notifyApprov/i.test(src), 'ต้องไม่แจ้งเตือนใคร');
+});
+// ข้อนี้ตรวจ **เฉพาะฝั่ง server** โดยเจตนา · handler ฝั่ง app.js เป็นงานของ Task 6 และยามที่
+// พินว่าชื่อ type ตรงกันสองฝั่งอยู่ในชุดที่ 6 -- ถ้าเอามารวมไว้ที่นี่ เทสต์จะแดงค้างตั้งแต่
+// จบ Task 4 ถึงจบ Task 6 ซึ่งทำให้ reviewer ของ Task 5 อ่านผลเทสต์ไม่ได้ว่าอะไรพังจริง
+test('route ยิง WebSocket บอกแท็บอื่น', () => {
+  assert.ok(/LEAVE_ATTACHMENT_UPDATED/.test(routeSource()), 'route ต้อง broadcast');
+});
+test('ฟิลด์ร่องรอยสามตัวต้องไม่อยู่ในรายการที่ client เขียนได้', () => {
+  const from = SERVER_SRC.indexOf('const TYPE_SCOPED_LEAVE_FIELDS');
+  const to = SERVER_SRC.indexOf('const VALID_LEAVE_TYPES');
+  assert.ok(from !== -1 && to > from, 'ไม่พบรายการฟิลด์ตามลำดับที่คาด -- ยามข้อนี้จะกลายเป็นข้อว่าง');
+  const lists = SERVER_SRC.slice(from, to);
+  // ยืนยันว่าตัดมาได้ช่วงที่ถูกจริง ไม่ใช่สตริงว่างที่ทำให้ assertion ข้างล่างผ่านฟรี
+  assert.ok(lists.includes("'attachment'") && lists.includes("'attachmentName'"),
+    'ช่วงที่ตัดมาต้องมีฟิลด์ไฟล์แนบที่ client เขียนได้จริงอยู่ด้วย');
+  for (const f of ['attachmentUpdatedAt', 'attachmentUpdatedBy', 'attachmentHistory']) {
+    assert.ok(!lists.includes(`'${f}'`),
+      `${f} ต้องไม่อยู่ในรายการฟิลด์ที่รับจาก client -- ไม่งั้นปลอมประวัติได้`);
+  }
+});
+
 console.log(`\n${passed} passed`);

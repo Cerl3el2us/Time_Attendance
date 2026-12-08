@@ -9885,6 +9885,55 @@ app.get('/api/upload/:filename', (req, res) => {
   }
 });
 
+// 2026-12-08 (เจ้าของสั่ง): "การลาป่วยที่ยื่นไปแล้วและได้รับการอนุมัติแล้ว อยากให้สามารถไปแนบไฟล์
+// ใบรับรองแพทย์ย้อนหลังได้ ในกรณีที่ไม่ได้แนบไว้ เพื่อให้เป็น reccord ไว้ดูย้อนหลังได้" และตอบ
+// เกณฑ์เพิ่มว่า "ใช้กับทุกประเภทที่รับไฟล์แนบ ไม่ต้องแจ้งใคร คนที่แนบได้คือเจ้าของคำขอที่เป็นผู้ยื่น"
+// กับ "ทับของเดิมได้ เป็นการแก้ไข"
+//
+// ทำไมเป็น route ของตัวเองแทนที่จะเพิ่มรูปแบบที่สามให้ PUT /api/leaves/:id (ผู้เขียนโค้ดตัดสินเอง
+// 2026-12-08): ฝั่งเจ้าของใบของ PUT มีด่าน "Only pending requests can be edited" **และ** รีเซ็ต
+// สถานะอนุมัติทั้งชุดกลับไปรออนุมัติใหม่โดยเจตนา (ดูคอมเมนต์ของบล็อกรีเซ็ตใน PUT นั้น) ⇒ การทำให้
+// แนบไฟล์ผ่านทางนั้นได้ ต้องข้ามสองจุดพร้อมกัน และเขียนพลาดนิดเดียวแปลว่าใบที่อนุมัติแล้วเด้งกลับ
+// เป็นรออนุมัติ ซึ่งผู้ใช้เห็นทันที · route นี้เดินตามแบบ POST /api/leaves/:id/revoke และ
+// POST /api/leaves/:id/shorten · ตรรกะทั้งหมดอยู่ใน retroAttachmentError() และ
+// retroAttachmentPatch() เพื่อให้ยามรันของจริงได้ -- route นี้ห้ามตัดสินเรื่องสิทธิ์เองซ้ำ
+app.post('/api/leaves/:id/attachment', withLeavesLock((req, res) => {
+  try {
+    const id = parseInt(req.params.id);
+    const body = parseBody(req) || {};
+    const leaves = readLeaves();
+    if (leaves === null) return res.status(503).json({ success:false, message:'Service temporarily unavailable' });
+    const idx = leaves.findIndex(l => l.id === id);
+    if (idx < 0) return res.status(404).json({ success:false, message:'Not found' });
+    const leave = leaves[idx];
+    const users = readUsers() || [];
+    const live = users.find(u => u.id === req.user.sub);
+    if (!live) return res.status(403).json({ success:false, message:'Forbidden' });
+
+    const owners = readJSON('uploadOwners.json', {});
+    if (owners === null) return res.status(503).json({ success:false, message:'Service temporarily unavailable' });
+    const env = {
+      // path.basename() ตัดส่วนที่เป็นไดเรกทอรีทิ้ง -- ด่านรูปแบบชื่อไฟล์ปฏิเสธ `/` และ `..`
+      // ไปแล้วชั้นหนึ่ง นี่เป็นชั้นที่สองแบบเดียวกับ GET /api/upload/:filename
+      fileExists: (name) => fs.existsSync(path.join(UPLOADS_DIR, path.basename(name))),
+      uploadOwnerOf: (name) => owners[path.basename(name)],
+    };
+    const err = retroAttachmentError(leave, live, body, env);
+    if (err) return res.status(err.status).json({ success:false, code:err.code, message:err.message });
+
+    leaves[idx] = retroAttachmentPatch(leave, body, live, new Date().toISOString());
+    saveLeaves(leaves);
+    // บอกแท็บอื่นที่เปิดค้างอยู่ · handler ฝั่ง app.js เป็นงานของ Task 6 และยามชุดที่ 6 พินว่า
+    // ชื่อ type ตรงกันสองฝั่ง -- การยิงข้อความที่ไม่มีใครรับคือกับดักที่คอมเมนต์เหนือ
+    // LEAVES_ATTACHMENTS_CLEARED (ค้นชื่อนั้นในไฟล์นี้) เขียนเตือนไว้เอง
+    broadcast({ type: 'LEAVE_ATTACHMENT_UPDATED', id, leave: leaves[idx] });
+    res.json({ success:true, leave: leaves[idx] });
+  } catch (e) {
+    console.error('[ATTACH] retro attachment failed', e && e.message);
+    res.status(500).json({ success:false, message:'Server error' });
+  }
+}));
+
 // ===== ATTACHMENT CLEANUP ("Clear Old Attachments" feature) =====
 // Batch size/existence lookup for the review-checklist preview table. Widened to include
 // 'manager' (not just md/accounting per the original plan) -- the "Clear Old Attachments" button
