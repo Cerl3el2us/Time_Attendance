@@ -8369,7 +8369,12 @@ function retroAttachmentPatch(leave, body, live, nowIso) {
   const next = {
     ...leave,
     attachment: name,
-    attachmentName: String(body.attachmentName || name).slice(0, 255),
+    // 150 คือเพดานเดียวกับที่ validateLeaveFreeFields() บังคับกับทุกเส้นทางเขียนอื่น (ค้นข้อความ
+    // "attachmentName must be 150 characters or fewer") -- ฉบับแรกของงานนี้เขียน 255 ไว้ ซึ่งจะทำให้
+    // ชื่อยาว 200 ตัวเข้าได้ทางนี้แต่เข้าไม่ได้ทางอื่น · ที่นี่ "ตัด" ไม่ใช่ "ปฏิเสธ" โดยเจตนา
+    // เพราะ attachmentName เป็นชื่อสำหรับแสดงเท่านั้น ตัวไฟล์จริงอยู่ในฟิลด์ attachment ⇒ การบล็อก
+    // การแนบทั้งใบเพราะชื่อไฟล์ยาวเป็นการลงโทษผู้ใช้เกินเหตุ ห้ามเปลี่ยนเป็นปฏิเสธโดยไม่ถามเจ้าของ
+    attachmentName: String(body.attachmentName || name).slice(0, 150),
     attachmentUpdatedAt: nowIso,
     attachmentUpdatedBy: live.name,
   };

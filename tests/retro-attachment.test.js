@@ -294,5 +294,15 @@ test('ไม่ส่ง attachmentName มา: ใช้ชื่อไฟล�
   const out = X.retroAttachmentPatch(FULL, { attachment: GOOD_FILE }, OWNER, NOW);
   assert.strictEqual(out.attachmentName, GOOD_FILE);
 });
+// เพดานความยาวต้องเป็นตัวเดียวกับที่ validateLeaveFreeFields() บังคับกับเส้นทางเขียนอื่น
+// (ค้นข้อความ "attachmentName must be 150 characters or fewer" ใน server.js) -- ไม่งั้นชื่อยาว
+// เข้าได้ทางนี้แต่เข้าไม่ได้ทางอื่น และยามข้อนี้จะจับทันทีถ้าใครขยับเลขใดเลขหนึ่งข้างเดียว
+test('attachmentName ถูกตัดที่เพดานเดียวกับเส้นทางเขียนอื่น (150)', () => {
+  const CAP = Number(/attachmentName\.length > (\d+)/.exec(SERVER_SRC)[1]);
+  assert.strictEqual(CAP, 150, 'เพดานใน validateLeaveFreeFields เปลี่ยนไป ให้ขยับทั้งสองที่พร้อมกัน');
+  const X = makePatch();
+  const out = X.retroAttachmentPatch(FULL, { attachment: GOOD_FILE, attachmentName: 'ก'.repeat(400) }, OWNER, NOW);
+  assert.strictEqual(out.attachmentName.length, CAP, `ได้ ${out.attachmentName.length} ตัว`);
+});
 
 console.log(`\n${passed} passed`);

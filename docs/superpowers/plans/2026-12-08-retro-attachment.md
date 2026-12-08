@@ -590,7 +590,7 @@ function retroAttachmentPatch(leave, body, live, nowIso) {
   const next = {
     ...leave,
     attachment: name,
-    attachmentName: String(body.attachmentName || name).slice(0, 255),
+    attachmentName: String(body.attachmentName || name).slice(0, 150),
     attachmentUpdatedAt: nowIso,
     attachmentUpdatedBy: live.name,
   };
