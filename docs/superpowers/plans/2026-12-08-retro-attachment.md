@@ -31,7 +31,18 @@
   และมียามพินว่าสองฝั่งตอบเหมือนกัน — แก้ข้างเดียวแล้วหน้าจอจะโกหกทันที
 - ข้อความใหม่ทุกตัวต้องมี **TH/EN/JA** พร้อมกัน: `L(en, th)` ใน `app.js` + คีย์ภาษาอังกฤษตัวเดียวกัน
   ใน `attendance/lang/ja.js`
-- `node --check` ทุกครั้งหลังแก้ `.js` ก่อนเชื่อว่าใช้ได้ (eslint จับ TDZ ไม่ได้ — `server.js:7730`)
+- **ทุก task ที่แก้ `attendance/js/app.js` ต้องบัมพ์เครื่องหมายแคชสองจุดใน task เดียวกัน**
+  คือ `const APP_BUILD = N;` (`app.js:73`) และ `js/app.js?v=` (`index.html:2886`) ·
+  ยาม `tests/cache-buster-bump.test.js` จะแดงทันทีถ้าไม่บัมพ์ และมันยอมให้ยังไม่ commit ก็เขียวได้
+  ⇒ **แก้แล้วบัมพ์เลย ห้ามเลื่อนไปท้ายงาน** (ฉบับแรกของแผนนี้เลื่อนไปไว้ที่ task 5 ซึ่งทำให้
+  `npm test` แดงข้ามหลาย task และ task review ของ task อื่นจะอ่านผลเทสต์ไม่ได้ · เจอตอน task 1
+  2026-12-08) · ยามตัวนี้มีเพราะแคชเก่าเคยทำให้เสียเวลาไล่บั๊กที่ไม่มีอยู่จริงไปหนึ่งรอบ (2026-07-23)
+- `node --check` หลังแก้ `.js` ก่อนเชื่อว่าใช้ได้ (eslint จับ TDZ ไม่ได้ — `server.js:7730`)
+  · **ข้อยกเว้นที่วัดแล้ว 2026-12-08:** `node --check attendance-server/backend/server.js`
+  **ถูกปลั๊กอินความเป็นส่วนตัวปฏิเสธ** เพราะไฟล์นั้นมีอีเมลของบริษัทฝังอยู่ (ค่า SMTP) มันจึงตีว่า
+  เป็นการสั่งโปรแกรมให้อ่านไฟล์ที่ถืออีเมลของเจ้าของ · ใช้ `npm run lint` แทน — eslint พาร์สไฟล์
+  ทั้งไฟล์ จึงจับ syntax error ได้เหมือนกัน (ที่มันจับไม่ได้คือ TDZ ซึ่ง `node --check` ก็จับไม่ได้)
+  · `node --check attendance/js/app.js` และ `attendance/lang/ja.js` ใช้ได้ปกติ
 - คอมเมนต์ทุกกฎที่ฝังในโค้ด: ลงวันที่ `2026-12-08` + บอกว่าเจ้าของตัดสิน + ของเดิมพังตรงไหน
 - commit ท้ายทุก task · ลงท้ายข้อความ commit ด้วย
   `Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>`
@@ -227,8 +238,10 @@ function canAttachToApprovedLeave(leave) {
 
 - [ ] **Step 5: ตรวจไวยากรณ์ทั้งสองไฟล์**
 
-Run: `node --check attendance-server/backend/server.js && node --check attendance/js/app.js`
-Expected: ไม่มี output (เงียบ = ผ่าน)
+Run: `node --check attendance/js/app.js && npm run lint`
+Expected: `node --check` เงียบ · lint จบด้วย `0 errors` (มี warning เดิมค้างอยู่ 1 ตัวที่
+`no-new-func` บรรทัด 54 ซึ่งไม่ใช่ของงานนี้) · **ห้ามใช้ `node --check` กับ `server.js`** —
+ปลั๊กอินความเป็นส่วนตัวปฏิเสธ ดูเหตุผลใน Global Constraints
 
 - [ ] **Step 6: รันยามให้เขียว**
 
@@ -402,8 +415,9 @@ function retroAttachmentError(leave, live, body, env) {
 
 - [ ] **Step 5: ตรวจไวยากรณ์**
 
-Run: `node --check attendance-server/backend/server.js`
-Expected: เงียบ
+Run: `npm run lint`
+Expected: `0 errors` (warning เดิม 1 ตัวที่บรรทัด 54 ไม่ใช่ของงานนี้) · **ห้ามใช้ `node --check`
+กับ `server.js`** ปลั๊กอินความเป็นส่วนตัวปฏิเสธ ดูเหตุผลใน Global Constraints
 
 - [ ] **Step 6: รันยามให้เขียว**
 
@@ -568,8 +582,8 @@ function retroAttachmentPatch(leave, body, live, nowIso) {
 
 - [ ] **Step 4: ตรวจไวยากรณ์แล้วรันยาม**
 
-Run: `node --check attendance-server/backend/server.js && node tests/retro-attachment.test.js`
-Expected: `18 passed`
+Run: `npm run lint && node tests/retro-attachment.test.js`
+Expected: lint `0 errors` แล้วยาม `18 passed` · **ห้ามใช้ `node --check` กับ `server.js`**
 
 - [ ] **Step 5: commit**
 
@@ -717,8 +731,8 @@ Expected: บรรทัดของ `UPLOADS_DIR` ต้องมีเลข 
 
 - [ ] **Step 5: ตรวจไวยากรณ์แล้วรันยาม**
 
-Run: `node --check attendance-server/backend/server.js && node tests/retro-attachment.test.js`
-Expected: ชุด 1–4 เขียว ยกเว้นข้อ "ฝั่งหน้าเว็บมี handler จริง" ที่ยังแดง
+Run: `npm run lint && node tests/retro-attachment.test.js`
+Expected: lint `0 errors` · ชุด 1–4 เขียว ยกเว้นข้อ "ฝั่งหน้าเว็บมี handler จริง" ที่ยังแดง
 (จะเขียวใน Task 6) · ให้ปล่อยแดงไว้ข้อเดียวนี้และเดินต่อ
 
 - [ ] **Step 6: commit**
@@ -961,9 +975,17 @@ async function onRetroAttachFilePicked() {
 **หมายเหตุ:** ถ้า `"File must not exceed 10MB"` มีคีย์อยู่แล้ว **ห้ามใส่ซ้ำ** ตรวจก่อนด้วย
 `grep -n "must not exceed 10MB" attendance/lang/ja.js`
 
-- [ ] **Step 8: บัมพ์ cache-buster** — `attendance/index.html`
-บรรทัด 2882 `lang/ja.js?v=20261203a` → `lang/ja.js?v=20261208a`
-บรรทัด 2886 `js/app.js?v=20261203b` → `js/app.js?v=20261208a`
+- [ ] **Step 8: บัมพ์เครื่องหมายแคชของ task นี้**
+
+task นี้แก้ทั้ง `app.js` และ `lang/ja.js` ⇒ ต้องขยับเครื่องหมายของทั้งสองไฟล์
+- `attendance/index.html` บรรทัด ~2882: `lang/ja.js?v=...` → `lang/ja.js?v=20261208a`
+- `const APP_BUILD = N;` ใน `attendance/js/app.js:73` → บวกหนึ่งจากค่าที่เห็น
+- `attendance/index.html` บรรทัด ~2886: `js/app.js?v=...` → ขยับตัวอักษรท้าย (เช่น
+  `20261208a` → `20261208b`) ให้ต่างจากค่าเดิมที่เห็น
+
+**หมายเหตุ 2026-12-08:** task 1 บัมพ์ `APP_BUILD` เป็น 192 และ `js/app.js?v=20261208a` ไปแล้ว
+⇒ task นี้ต้องขยับ**ต่อจากค่านั้น** ไม่ใช่ตั้งค่าเดิมซ้ำ · ยืนยันด้วย
+`node tests/cache-buster-bump.test.js` ต้องได้ `12 passed, 0 failed`
 
 - [ ] **Step 9: ตรวจไวยากรณ์และ lint**
 
@@ -1012,20 +1034,25 @@ git commit -m "feat(attachment): ปุ่มแนบ/เปลี่ยนไ�
       }
 ```
 
-- [ ] **Step 2: ตรวจไวยากรณ์แล้วรันยามทั้งไฟล์**
+- [ ] **Step 2: บัมพ์เครื่องหมายแคช (task นี้แก้ `app.js`)**
+
+ขยับ `const APP_BUILD = N;` (`app.js:73`) บวกหนึ่ง และขยับ `js/app.js?v=` (`index.html:2886`)
+ให้ต่างจากค่าเดิม · ยืนยันด้วย `node tests/cache-buster-bump.test.js` → `12 passed, 0 failed`
+
+- [ ] **Step 3: ตรวจไวยากรณ์แล้วรันยามทั้งไฟล์**
 
 Run: `node --check attendance/js/app.js && node tests/retro-attachment.test.js`
 Expected: เขียวครบทุกข้อ ไม่มี FAIL เหลือ
 
-- [ ] **Step 3: รันยามเดิมทั้งชุด**
+- [ ] **Step 4: รันยามเดิมทั้งชุด**
 
 Run: `npm run check`
-Expected: lint ผ่าน และจบด้วย `80/80 test files passed`
+Expected: lint `0 errors` และจบด้วย `80/80 test files passed`
 
-- [ ] **Step 4: commit**
+- [ ] **Step 5: commit**
 
 ```bash
-git add attendance/js/app.js
+git add attendance/js/app.js attendance/index.html
 git commit -m "feat(attachment): handler WS ให้แท็บอื่นเห็นไฟล์ที่แนบย้อนหลังทันที"
 ```
 
