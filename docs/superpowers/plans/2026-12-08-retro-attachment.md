@@ -868,9 +868,11 @@ test('ขั้นตอนแนบไฟล์ใช้ /api/upload เดิ�
   assert.ok(/10 \* 1024 \* 1024/.test(fn), 'ต้องจำกัดขนาดเหมือน uploadOTAttachment');
   assert.ok(/apiFetch\(/.test(fn), 'ต้องยิงผ่าน apiFetch -- ด่านเขียนของระบบอยู่ในนั้น');
 });
+// รายการนี้ต้องครบทุกข้อความใหม่ที่ส่งผ่าน L() ในงานนี้ · 'No file attached' ขาดไปในฉบับแรก
+// ของแผน ซึ่งเป็นรอยเดิมของโปรเจกต์: ข้อความขึ้นไทย/อังกฤษแต่ญี่ปุ่นได้อังกฤษกลับมา
 test('ข้อความใหม่ทุกตัวมีคีย์ภาษาญี่ปุ่นครบ', () => {
   const JA_SRC = fs.readFileSync(path.join(ROOT, 'attendance/lang/ja.js'), 'utf8');
-  for (const key of ['📎 Attach file', '📎 Change file',
+  for (const key of ['📎 Attach file', '📎 Change file', 'No file attached',
                      'Replace the existing file? The old file stays in the record history.',
                      'File attached', 'File must not exceed 10MB']) {
     assert.ok(JA_SRC.includes(JSON.stringify(key)) || JA_SRC.includes(`"${key}"`),
