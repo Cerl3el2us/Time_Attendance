@@ -9906,7 +9906,12 @@ app.post('/api/leaves/:id/attachment', withLeavesLock((req, res) => {
     const idx = leaves.findIndex(l => l.id === id);
     if (idx < 0) return res.status(404).json({ success:false, message:'Not found' });
     const leave = leaves[idx];
-    const users = readUsers() || [];
+    // 2026-12-08 (รีวิวชี้ · ผมตัดสินเอง ไม่ใช่เจ้าของ): เดิมเขียน `readUsers() || []` ⇒ ถ้าอ่าน
+    // users.json พลาดชั่วคราว จะได้รายการว่าง ⇒ หาเจ้าตัวไม่เจอ ⇒ ตอบ 403 "ไม่มีสิทธิ์" ทั้งที่
+    // ความจริงคือระบบอ่านไฟล์ไม่ได้ · fail-closed เหมือนกันแต่บอกผิดเรื่อง (ผู้ใช้จะคิดว่าตัวเอง
+    // หมดสิทธิ์) และไม่ตรงกับอีกสองการอ่านใน route เดียวกันที่ตอบ 503 · GET /api/leaves ก็ตอบ 503
+    const users = readUsers();
+    if (users === null) return res.status(503).json({ success:false, message:'Service temporarily unavailable' });
     const live = users.find(u => u.id === req.user.sub);
     if (!live) return res.status(403).json({ success:false, message:'Forbidden' });
 

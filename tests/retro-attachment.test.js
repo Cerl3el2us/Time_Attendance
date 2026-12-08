@@ -399,20 +399,20 @@ test('route ไม่ส่งอีเมลและไม่ส่ง push �
 // ข้อนี้ตรวจ **เฉพาะฝั่ง server** โดยเจตนา · handler ฝั่ง app.js เป็นงานของ Task 6 และยามที่
 // พินว่าชื่อ type ตรงกันสองฝั่งอยู่ในชุดที่ 6 -- ถ้าเอามารวมไว้ที่นี่ เทสต์จะแดงค้างตั้งแต่
 // จบ Task 4 ถึงจบ Task 6 ซึ่งทำให้ reviewer ของ Task 5 อ่านผลเทสต์ไม่ได้ว่าอะไรพังจริง
-test('ข้อความ WebSocket ต้องไม่พาใบไปด้วย -- broadcast() ไม่ย่อตามสิทธิ์ของใคร', () => {
+// ยามข้อนี้เป็น **บัญชีขาว** ล็อกรูปของข้อความทั้งก้อน ไม่ใช่บัญชีดำที่ไล่แบน `leave:` กับชื่อ
+// ฟิลด์ทีละตัว · รีวิวรอบสอง (2026-12-08) ชี้ว่าบัญชีดำรอดได้ง่ายเกินไป: `...leaves[idx]`,
+// `payload: leaves[idx]`, `data: leave` ผ่านหมด ทั้งที่รั่วเท่ากัน ⇒ อนุญาตรูปเดียวเท่านั้น
+// ถ้าวันหน้าต้องส่งฟิลด์เพิ่ม ต้องมาแก้ยามข้อนี้ด้วยมือ ซึ่งเป็นจุดที่คนแก้จะได้อ่านว่าทำไม
+// (`[^}]*` ด้านล่างไม่แมตช์ถ้ามีออบเจ็กต์ซ้อนอยู่ในข้อความ ⇒ แดงที่ข้อ "route ต้อง broadcast"
+//  ซึ่งเป็นพฤติกรรมที่ตั้งใจ: รูปที่ยามนี้ไม่รู้จัก ต้องไม่ผ่านเงียบๆ ห้ามไป "แก้" ให้มันหลวมลง)
+test('ข้อความ WebSocket ต้องเป็นรูปที่อนุญาตเท่านั้น -- broadcast() ไม่ย่อตามสิทธิ์ของใคร', () => {
   const src = routeSource();
   const m = /broadcast\(\{[^}]*\}\)/.exec(src);
-  assert.ok(m, 'route ต้อง broadcast');
-  assert.ok(m[0].includes("type: 'LEAVE_ATTACHMENT_UPDATED'"), `ได้: ${m[0]}`);
-  // กฎของเจ้าของ 2026-08-13: reason / note / ชื่อไฟล์แนบ ห้ามไปถึงเพื่อนร่วมงาน ·
-  // broadcast() ส่งก้อนเดียวกันให้ทุก client ⇒ ใส่ใบลงไปคือรั่วทันที
-  assert.ok(!/\bleave\s*:/.test(m[0]),
-    `ห้ามใส่ใบลงในข้อความ broadcast -- ได้: ${m[0]}`);
-  for (const f of ['attachment', 'attachmentName', 'attachmentHistory', 'reason', 'note']) {
-    assert.ok(!m[0].includes(f), `ห้ามมี ${f} ในข้อความ broadcast -- ได้: ${m[0]}`);
-  }
-  // ที่ส่งได้คือ id กับ userId ซึ่งอยู่ใน PUBLIC_LEAVE_FIELDS อยู่แล้ว
-  assert.ok(/\buserId\b/.test(m[0]), 'ต้องมี userId เพื่อให้ฝั่งหน้าเว็บรู้ว่าต้องดึงของจริงมั้ย');
+  assert.ok(m, 'route ต้อง broadcast ด้วยออบเจ็กต์ชั้นเดียวที่ยามข้อนี้รู้จัก');
+  const ALLOWED = /^broadcast\(\{\s*type:\s*'LEAVE_ATTACHMENT_UPDATED',\s*id,\s*userId:\s*leaves\[idx\]\.userId\s*\}\)$/;
+  assert.ok(ALLOWED.test(m[0]),
+    `ข้อความ broadcast ต้องมีแค่ type/id/userId · กฎของเจ้าของ 2026-08-13 ห้าม reason / note / ` +
+    `ชื่อไฟล์แนบ ไปถึงเพื่อนร่วมงาน และ broadcast() ส่งก้อนเดียวกันให้ทุกคน ⇒ ได้: ${m[0]}`);
 });
 test('ฟิลด์ร่องรอยสามตัวต้องไม่อยู่ในรายการที่ client เขียนได้', () => {
   const from = SERVER_SRC.indexOf('const TYPE_SCOPED_LEAVE_FIELDS');
