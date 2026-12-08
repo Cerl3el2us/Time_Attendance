@@ -29,6 +29,10 @@
 - **ไม่ลบไฟล์เดิมตอนทับ** (เจ้าของเลือกทางเก็บไว้)
 - ฟังก์ชันที่มีสำเนาสองฝั่ง (`canAttachToApprovedLeave`) **ต้องมีคอมเมนต์ `DUAL-SYNC` กำกับทั้งคู่**
   และมียามพินว่าสองฝั่งตอบเหมือนกัน — แก้ข้างเดียวแล้วหน้าจอจะโกหกทันที
+- **ยามในไฟล์นี้ห้ามประกาศสำเนาคอนสแตนต์ของตัวเอง** ค่าอย่าง `ATTACHABLE_LEAVE_TYPES` และ
+  `ATTACHMENT_FILENAME_RE` ต้องดึงบรรทัดจริงจากซอร์สด้วย `extractConstLine()` มารันใน vm ·
+  ถ้าเทสต์ป้อนค่าให้เอง ค่าจริงในไฟล์จะไม่เคยถูกรัน ⇒ แก้ค่าในไฟล์ข้างเดียวแล้วเทสต์ยังเขียว
+  ซึ่งคือ drift ที่ยามชุดนี้ตั้งใจจะจับพอดี (รีวิว task 1 จับได้ 2026-12-08)
 - ข้อความใหม่ทุกตัวต้องมี **TH/EN/JA** พร้อมกัน: `L(en, th)` ใน `app.js` + คีย์ภาษาอังกฤษตัวเดียวกัน
   ใน `attendance/lang/ja.js`
 - **ทุก task ที่แก้ `attendance/js/app.js` ต้องบัมพ์เครื่องหมายแคชสองจุดใน task เดียวกัน**
@@ -126,11 +130,21 @@ function test(name, fn) {
 }
 
 // ---------- ชุดที่ 1: predicate ต้องตอบเหมือนกันทั้งสองฝั่ง ----------
+// ดึงบรรทัดประกาศ `const NAME = ...;` จริงจากซอร์ส เพื่อให้เทสต์รันชุดที่ไฟล์นั้นประกาศเอง
+// (ไม่ใช่สำเนาที่เทสต์เตรียมให้ ซึ่งทำให้ถ้ามีใครเพิ่ม 'annual' หรือถอด 'driver-ot' ฝั่งเดียว
+//  เทสต์ก็ยังเขียวอยู่ -- รีวิว task 1 2026-12-08 จับจุดนี้ได้)
+function extractConstLine(src, name, label) {
+  const re = new RegExp(`^const ${name} = .+;$`, 'm');
+  const m = re.exec(src);
+  if (!m) throw new Error(`const ${name} declaration not found in ${label}`);
+  return m[0];
+}
 function makePredicate(src) {
-  const ctx = {
-    ATTACHABLE_LEAVE_TYPES: new Set(['sick', 'ot', 'driver-ot', 'holiday-work']),
-  };
+  const label = src === APP_SRC ? 'attendance/js/app.js'
+    : src === SERVER_SRC ? 'attendance-server/backend/server.js' : 'unknown source';
+  const ctx = {};
   vm.createContext(ctx);
+  vm.runInContext(extractConstLine(src, 'ATTACHABLE_LEAVE_TYPES', label), ctx);
   vm.runInContext(extractFunction(src, 'canAttachToApprovedLeave'), ctx);
   return ctx;
 }
@@ -273,15 +287,28 @@ git commit -m "feat(attachment): predicate ว่าใบไหนแนบไ�
 - [ ] **Step 1: เขียนยามที่ยังแดง** — ต่อท้าย `tests/retro-attachment.test.js` ก่อนบรรทัด
 `console.log(\`\n${passed} passed\`)`
 
+**ก่อนอื่น ขยาย `extractConstLine()` ที่มีอยู่แล้วจาก task 1 ให้รับคอนสแตนต์รูปอื่นได้ด้วย**
+(ของเดิมล็อกไว้แค่ `new Set([...])` ซึ่งใช้กับ `ATTACHMENT_FILENAME_RE` ที่เป็น RegExp ไม่ได้) —
+แก้บรรทัด `const re = ...` ในฟังก์ชันนั้นเป็น:
+
+```javascript
+  const re = new RegExp(`^const ${name} = .+;$`, 'm');
+```
+
+แล้วต่อท้ายไฟล์ ก่อนบรรทัด `console.log(\`\n${passed} passed\`)`:
+
 ```javascript
 // ---------- ชุดที่ 2: ด่านตรวจ 6 ชั้น ----------
+// ค่าคอนสแตนต์สองตัวนี้ **ต้องดึงบรรทัดจริงจาก server.js มารัน** ห้ามให้เทสต์ประกาศสำเนาเอง
+// (รีวิว task 1 2026-12-08 จับได้ว่าถ้าเทสต์ป้อนค่าให้เอง ค่าจริงในไฟล์จะไม่เคยถูกรัน
+//  ⇒ ถ้าวันหน้ามีใครเพิ่ม 'annual' หรือแก้ regex ให้หลวมลง เทสต์จะยังเขียวทั้งหมด
+//  ซึ่งคือ drift ที่ยามตัวนี้ตั้งใจจะจับพอดี)
 function makeGate() {
-  const ctx = {
-    ATTACHABLE_LEAVE_TYPES: new Set(['sick', 'ot', 'driver-ot', 'holiday-work']),
-    ATTACHMENT_FILENAME_RE: /^\d{10,15}_[A-Za-z0-9.\-_]{1,80}$/,
-  };
+  const ctx = {};
   vm.createContext(ctx);
   vm.runInContext([
+    extractConstLine(SERVER_SRC, 'ATTACHABLE_LEAVE_TYPES', 'attendance-server/backend/server.js'),
+    extractConstLine(SERVER_SRC, 'ATTACHMENT_FILENAME_RE', 'attendance-server/backend/server.js'),
     extractFunction(SERVER_SRC, 'canAttachToApprovedLeave'),
     extractFunction(SERVER_SRC, 'retroAttachmentError'),
   ].join('\n'), ctx);
