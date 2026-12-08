@@ -748,7 +748,7 @@ app.post('/api/leaves/:id/attachment', withLeavesLock((req, res) => {
     // บอกแท็บอื่นที่เปิดค้างอยู่ · handler ฝั่ง app.js เป็นงานของ Task 6 และยามชุดที่ 6 พินว่า
     // ชื่อ type ตรงกันสองฝั่ง -- การยิงข้อความที่ไม่มีใครรับคือกับดักที่คอมเมนต์เหนือ
     // LEAVES_ATTACHMENTS_CLEARED (ค้นชื่อนั้นในไฟล์นี้) เขียนเตือนไว้เอง
-    broadcast({ type: 'LEAVE_ATTACHMENT_UPDATED', id, leave: leaves[idx] });
+    broadcast({ type: 'LEAVE_ATTACHMENT_UPDATED', id, userId: leaves[idx].userId });
     res.json({ success:true, leave: leaves[idx] });
   } catch (e) {
     console.error('[ATTACH] retro attachment failed', e && e.message);
@@ -1083,7 +1083,7 @@ git commit -m "feat(attachment): ปุ่มแนบ/เปลี่ยนไ�
   (บรรทัด 25933–25941)
 
 **Interfaces:**
-- Consumes: `broadcast({ type: 'LEAVE_ATTACHMENT_UPDATED', id, leave })` จาก Task 4
+- Consumes: `broadcast({ type: 'LEAVE_ATTACHMENT_UPDATED', id, userId })` จาก Task 4 — **ข้อความนี้ไม่พาใบมาด้วย**
 - Produces: ไม่มี
 
 - [ ] **Step 1: เขียนยามที่ยังแดง** — ต่อท้ายไฟล์เทสต์
