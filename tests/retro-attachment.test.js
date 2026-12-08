@@ -489,27 +489,51 @@ test('modal รายละเอียดต้องโชว์แถวไ�
   assert.ok(/canAttachToApprovedLeave\(|retroAttachButtonHtml\(/.test(block),
     'แถวไฟล์แนบต้องโชว์เมื่อแนบย้อนหลังได้ ไม่ใช่โชว์เฉพาะเมื่อ l.attachment มีค่า');
 });
-test('ตอนทับไฟล์เดิมต้องถามยืนยันก่อน', () => {
+test('ตอนทับไฟล์เดิมต้องถามยืนยันก่อน และถามเฉพาะเมื่อมีไฟล์เดิม', () => {
   const fn = extractFunction(APP_SRC, 'attachToApprovedLeave');
-  assert.ok(/confirm/i.test(fn), 'ต้องถามยืนยันก่อนทับไฟล์เดิม');
+  // ผูกกับรูป `if (l.attachment && !confirm(` -- คำว่า confirm ที่โผล่ในคอมเมนต์ก็ทำให้ /confirm/i
+  // ผ่านได้ และการถามยืนยันกับใบที่ยังไม่มีไฟล์เลยคือการถามเรื่องที่ไม่ได้เกิด (รีวิว task 5)
+  assert.ok(/if \(l\.attachment && !confirm\(/.test(fn),
+    'ต้องถามยืนยันเมื่อ l.attachment มีค่าเท่านั้น -- ไม่ใช่ถามทุกครั้ง');
 });
-test('ขั้นตอนแนบไฟล์ใช้ /api/upload เดิมแล้วจึงเรียก route ใหม่ และจำกัดขนาด 10MB', () => {
+test('ลำดับขั้นตอนแนบไฟล์: ตรวจขนาด -> /api/upload -> route ใหม่', () => {
   // อัปโหลดอยู่ใน onRetroAttachFilePicked (ต่อจากการเลือกไฟล์) ไม่ใช่ใน attachToApprovedLeave
   const fn = extractFunction(APP_SRC, 'onRetroAttachFilePicked');
-  assert.ok(/\/api\/upload/.test(fn), 'ต้องอัปโหลดผ่าน /api/upload ตัวเดิม');
-  assert.ok(/\/attachment/.test(fn), 'ต้องเรียก route ใหม่');
-  assert.ok(/10 \* 1024 \* 1024/.test(fn), 'ต้องจำกัดขนาดเหมือน uploadOTAttachment');
+  const iSize = fn.indexOf('10 * 1024 * 1024');
+  const iUpload = fn.indexOf("'/api/upload'");
+  const iAttach = fn.indexOf('/attachment`');
+  assert.ok(iSize !== -1, 'ต้องจำกัดขนาดเหมือน uploadOTAttachment');
+  assert.ok(iUpload !== -1, 'ต้องอัปโหลดผ่าน /api/upload ตัวเดิม');
+  assert.ok(iAttach !== -1, 'ต้องเรียก route ใหม่');
+  // ลำดับสำคัญจริง: ถ้าอัปโหลดก่อนตรวจขนาด ไฟล์ 50MB จะถูกส่งขึ้นไปแล้วค่อยถูกปฏิเสธ และถ้า
+  // เรียก route ก่อนอัปโหลดเสร็จ ชื่อไฟล์ที่ส่งไปจะยังไม่มีอยู่บนดิสก์ ⇒ ได้ attach-missing-file
+  assert.ok(iSize < iUpload, 'ต้องตรวจขนาดก่อนอัปโหลด');
+  assert.ok(iUpload < iAttach, 'ต้องอัปโหลดเสร็จก่อนเรียก route ใหม่');
   assert.ok(/apiFetch\(/.test(fn), 'ต้องยิงผ่าน apiFetch -- ด่านเขียนของระบบอยู่ในนั้น');
+  // ข้อความล้มเหลวต้องใช้ type ที่ showToast รู้จัก (success/danger/warning/info)
+  assert.ok(/showToast\([^)]*'danger'\)/.test(fn),
+    "ข้อความล้มเหลวต้องเป็น 'danger' -- 'error' ให้ border-left: solid undefined");
 });
 // รายการนี้ต้องครบทุกข้อความใหม่ที่ส่งผ่าน L() ในงานนี้ · 'No file attached' ขาดไปในฉบับแรก
 // ของแผน ซึ่งเป็นรอยเดิมของโปรเจกต์: ข้อความขึ้นไทย/อังกฤษแต่ญี่ปุ่นได้อังกฤษกลับมา
-test('ข้อความใหม่ทุกตัวมีคีย์ภาษาญี่ปุ่นครบ', () => {
-  const JA_SRC = fs.readFileSync(path.join(ROOT, 'attendance/lang/ja.js'), 'utf8');
+//
+// **รันไฟล์จริงแล้วอ่านค่าจากออบเจ็กต์** ไม่ใช่จับข้อความ · รีวิว task 5 (2026-12-08) จับได้ว่า
+// การเช็ก JA_SRC.includes('"คีย์"') ผ่านได้จาก **คอมเมนต์** ที่เอ่ยชื่อคีย์นั้น ⇒ สองคีย์ที่
+// task นี้ไม่ได้เพิ่ม (มีอยู่ก่อนแล้ว) จะผ่านฟรีจากคอมเมนต์ และถ้าวันหน้าใครลบคีย์จริงออกไป
+// ยามจะไม่จับ · การรันไฟล์ยังพิสูจน์ด้วยว่าค่าที่ได้ไม่ใช่สตริงว่างและไม่ใช่อังกฤษซ้ำคีย์
+test('ข้อความใหม่ทุกตัวมีคีย์ภาษาญี่ปุ่นครบ และมีคำแปลจริง', () => {
+  const ctx = { window: {} };
+  vm.createContext(ctx);
+  vm.runInContext(fs.readFileSync(path.join(ROOT, 'attendance/lang/ja.js'), 'utf8'), ctx);
+  const JA = ctx.window.LANG_JA;
+  assert.ok(JA && typeof JA === 'object', 'ja.js ต้องตั้งค่า window.LANG_JA');
   for (const key of ['📎 Attach file', '📎 Change file', 'No file attached',
                      'Replace the existing file? The old file stays in the record history.',
-                     'File attached', 'File must not exceed 10MB']) {
-    assert.ok(JA_SRC.includes(JSON.stringify(key)) || JA_SRC.includes(`"${key}"`),
-      `ja.js ขาดคีย์: ${key}`);
+                     'File attached', 'File must not exceed 10MB',
+                     'Could not attach the file. Please try again.']) {
+    const ja = JA[key];
+    assert.ok(typeof ja === 'string' && ja.trim() !== '', `ja.js ขาดคีย์: ${key}`);
+    assert.notStrictEqual(ja, key, `ja.js คีย์ ${key} ยังเป็นอังกฤษตัวเดิม ไม่ใช่คำแปล`);
   }
 });
 test('cache-buster ของ app.js และ ja.js ถูกบัมพ์เป็นวันที่ 2026-12-08 ขึ้นไป', () => {

@@ -70,7 +70,7 @@
 // is already bumped on every deploy that touches the front-end -- so this is the deploy round,
 // not a semantic version. The old code set a hardcoded 'v1.0.0' into `.sidebar-footer > div`,
 // an element that does not exist in index.html, so no version was ever actually displayed.
-const APP_BUILD = 193;
+const APP_BUILD = 194;
 function renderBuildLabel() {
   const el = document.getElementById('sidebar-build');
   if (el) el.textContent = 'Build ' + APP_BUILD;
@@ -23502,10 +23502,17 @@ async function attachToApprovedLeave(id) {
   _retroAttachInput.click();
 }
 
+// กันการกดซ้ำระหว่างที่ยังอัปโหลดไม่เสร็จ -- การกดรอบสองจะเริ่มรันขนานกัน แล้ว finally ของรอบแรก
+// จะล้าง _retroAttachLeaveId ทิ้งกลางทางของรอบสอง · และทุกการอัปโหลดที่ไม่ได้ถูกแนบสำเร็จจะทิ้ง
+// ไฟล์กำพร้าไว้บนดิสก์ ซึ่งตัวกวาดมองไม่เห็น (เหตุผลเดียวกับที่จดใน STATUS.md)
+let _retroAttachBusy = false;
+
 async function onRetroAttachFilePicked() {
   const file = _retroAttachInput.files[0];
   const id = _retroAttachLeaveId;
   if (!file || !id) return;
+  if (_retroAttachBusy) return;
+  _retroAttachBusy = true;
   try {
     if (file.size > 10 * 1024 * 1024) {
       throw new Error(L('File must not exceed 10MB', 'ไฟล์ต้องไม่เกิน 10MB'));
@@ -23516,14 +23523,19 @@ async function onRetroAttachFilePicked() {
                  'x-filename': encodeURIComponent(file.name) },
       body: file,
     });
-    const upData = await up.json();
-    if (!upData.success) throw new Error(upData.message || 'upload failed');
+    // 2026-12-08 (รีวิวชี้ · ผมตัดสินเอง): ข้อความสำรองต้องผ่าน L() ด้วย -- ถ้าเซิร์ฟเวอร์ไม่ส่ง
+    // message มา หรือตอบด้วยอะไรที่ไม่ใช่ JSON (พร็อกซีตอบ 413/502) ผู้ใช้ภาษาญี่ปุ่นจะได้
+    // ข้อความอังกฤษหรือ SyntaxError ดิบๆ บน toast ซึ่งเป็นรอยเดิมที่กฎ 3 ภาษามีไว้กัน
+    const FAILED = () => L('Could not attach the file. Please try again.',
+      'แนบไฟล์ไม่สำเร็จ กรุณาลองใหม่');
+    const upData = await up.json().catch(() => ({ success: false }));
+    if (!upData.success) throw new Error(upData.message || FAILED());
     const res = await apiFetch(`/api/leaves/${id}/attachment`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ attachment: upData.filename, attachmentName: file.name }),
     });
-    const data = await res.json();
-    if (!data.success) throw new Error(data.message || 'attach failed');
+    const data = await res.json().catch(() => ({ success: false }));
+    if (!data.success) throw new Error(data.message || FAILED());
     const i = DATA_LEAVES.findIndex(x => x.id === id);
     if (i >= 0) DATA_LEAVES[i] = data.leave;
     showToast(L('File attached', 'แนบไฟล์แล้ว'), 'success');
@@ -23531,8 +23543,16 @@ async function onRetroAttachFilePicked() {
     if (currentPage === 'my-requests') renderMyRequests();
     if (currentLeaveDetailId === id) showLeaveDetail(id);
   } catch (e) {
-    showToast(e.message, 'error');
+    // 2026-12-08 (รีวิวชี้ · ผมตัดสินเอง): 'danger' ไม่ใช่ 'error' -- showToast() รู้จักแค่
+    // success / danger / warning / info (ดู colors ในตัวมันเอง) ⇒ 'error' ให้
+    // `border-left: 4px solid undefined` ⇒ ข้อความล้มเหลวจะไม่มีขอบแดง ดูเหมือนข้อความธรรมดา
+    // หมายเหตุ: ในไฟล์นี้มีที่เรียกด้วย 'error' อยู่ก่อนแล้ว 14 จุด เป็นรอยเดิมของโปรเจกต์
+    // ไม่ใช่ของงานนี้ (12 จุดใส่ ❌ นำหน้าข้อความ จึงยังสื่อว่าผิดพลาดแม้ขอบแดงจะหาย -- นั่นคือ
+    // เหตุที่ไม่มีใครเห็น ส่วนบรรทัด 4920 กับ 20569 ไม่มี ❌ จึงดูเป็นแจ้งเตือนธรรมดา)
+    // ⇒ จดเป็นงานตามเก็บใน STATUS.md ไม่แก้เงียบๆ นอกขอบเขตที่เจ้าของสั่ง
+    showToast(e.message, 'danger');
   } finally {
+    _retroAttachBusy = false;
     _retroAttachLeaveId = null;
   }
 }
