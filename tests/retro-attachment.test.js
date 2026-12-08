@@ -530,7 +530,8 @@ test('ข้อความใหม่ทุกตัวมีคีย์ภ�
   for (const key of ['📎 Attach file', '📎 Change file', 'No file attached',
                      'Replace the existing file? The old file stays in the record history.',
                      'File attached', 'File must not exceed 10MB',
-                     'Could not attach the file. Please try again.']) {
+                     'Could not attach the file. Please try again.',
+                     'Still uploading the previous file — please wait']) {
     const ja = JA[key];
     assert.ok(typeof ja === 'string' && ja.trim() !== '', `ja.js ขาดคีย์: ${key}`);
     assert.notStrictEqual(ja, key, `ja.js คีย์ ${key} ยังเป็นอังกฤษตัวเดิม ไม่ใช่คำแปล`);
@@ -542,6 +543,39 @@ test('cache-buster ของ app.js และ ja.js ถูกบัมพ์เ�
     const m = new RegExp(`${file.replace('/', '\\/')}\\?v=(\\d{8})`).exec(HTML);
     assert.ok(m, `ไม่พบ cache-buster ของ ${file}`);
     assert.ok(Number(m[1]) >= 20261208, `${file} ยังเป็น ${m[1]} ต้องบัมพ์เป็น 20261208 ขึ้นไป`);
+  }
+});
+
+// 2026-12-08 (รีวิว Task 5 รอบสอง): สองยามนี้จับรูปหน้าตาของโค้ด เพราะ attachToApprovedLeave()
+// อยู่ในขอบเขตที่ต้องมี document / showToast / DATA_LEAVES จริง ดึงมารันเดี่ยวไม่ได้ — การรันของจริง
+// เป็นงานของ Task 7 (เปิดเบราว์เซอร์จริง) · สิ่งที่ยามสองข้อนี้ห้ามคือ การหายไปของสองด่าน
+// ที่รีวิวสั่งให้ใส่ ไม่ใช่การพิสูจน์ว่ามันทำงานถูก
+test('attachToApprovedLeave ดัก observer เป็นอย่างแรก เหมือน shortenLeave()', () => {
+  const fn = extractFunction(APP_SRC, 'attachToApprovedLeave');
+  const body = fn.slice(fn.indexOf('{') + 1);
+  const iObserver = body.indexOf('blockIfObserver()');
+  assert.notStrictEqual(iObserver, -1,
+    'attachToApprovedLeave ต้องเรียก blockIfObserver() -- บัญชี observer ยังเห็นปุ่มของใบตัวเอง ' +
+    'แต่ middleware กลางตอบ 403 อังกฤษดิบ');
+  for (const later of ['confirm(', 'DATA_LEAVES', '.click()']) {
+    const iLater = body.indexOf(later);
+    assert.notStrictEqual(iLater, -1, `ไม่พบ ${later} ใน attachToApprovedLeave`);
+    assert.ok(iObserver < iLater,
+      `blockIfObserver() ต้องมาก่อน ${later} -- ไม่ใช่หลังจากที่ผู้ใช้เสียเวลาไปแล้ว`);
+  }
+});
+test('ยาม busy อยู่ทั้งตอนเริ่มกดและตอนไฟล์ถูกเลือก', () => {
+  for (const name of ['attachToApprovedLeave', 'onRetroAttachFilePicked']) {
+    const fn = extractFunction(APP_SRC, name);
+    assert.ok(/_retroAttachBusy/.test(fn), `${name} ยังไม่ดู _retroAttachBusy`);
+  }
+  // ตัวแปรต้องประกาศก่อนฟังก์ชันทั้งสอง ไม่ใช่หลัง (let ไม่ถูก hoist — lint จับ TDZ ไม่ได้)
+  const iDecl = APP_SRC.indexOf('let _retroAttachBusy');
+  assert.notStrictEqual(iDecl, -1, 'ไม่พบจุดประกาศ _retroAttachBusy');
+  for (const name of ['async function attachToApprovedLeave', 'async function onRetroAttachFilePicked']) {
+    const iFn = APP_SRC.indexOf(name);
+    assert.notStrictEqual(iFn, -1, `ไม่พบ ${name}`);
+    assert.ok(iDecl < iFn, `let _retroAttachBusy ต้องอยู่ก่อน ${name}`);
   }
 });
 

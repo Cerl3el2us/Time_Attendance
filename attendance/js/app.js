@@ -70,7 +70,7 @@
 // is already bumped on every deploy that touches the front-end -- so this is the deploy round,
 // not a semantic version. The old code set a hardcoded 'v1.0.0' into `.sidebar-footer > div`,
 // an element that does not exist in index.html, so no version was ever actually displayed.
-const APP_BUILD = 194;
+const APP_BUILD = 195;
 function renderBuildLabel() {
   const el = document.getElementById('sidebar-build');
   if (el) el.textContent = 'Build ' + APP_BUILD;
@@ -23476,11 +23476,28 @@ function retroAttachButtonHtml(l) {
 // ใช้ input ซ่อนตัวเดียวสร้างครั้งเดียว -- สร้างใหม่ทุกครั้งที่กดจะทิ้ง element ค้างใน DOM
 let _retroAttachInput = null;
 let _retroAttachLeaveId = null;
+// กันการกดซ้ำระหว่างที่ยังอัปโหลดไม่เสร็จ -- การกดรอบสองจะเริ่มรันขนานกัน แล้ว finally ของรอบแรก
+// จะล้าง _retroAttachLeaveId ทิ้งกลางทางของรอบสอง · และทุกการอัปโหลดที่ไม่ได้ถูกแนบสำเร็จจะทิ้ง
+// ไฟล์กำพร้าไว้บนดิสก์ ซึ่งตัวกวาดมองไม่เห็น (เหตุผลเดียวกับที่จดใน STATUS.md)
+let _retroAttachBusy = false;
 
 // 2026-12-08: ขั้นตอนคือ เลือกไฟล์ -> อัปโหลดผ่าน /api/upload ตัวเดิม -> เรียก route ใหม่
 // ไม่สร้างทางอัปโหลดใหม่ เพราะ /api/upload เป็นที่เดียวที่บันทึกว่าใครอัปโหลดไฟล์นี้ลง
 // uploadOwners.json จาก JWT ที่ตรวจแล้ว ซึ่งเป็นสิ่งที่ด่านฝั่งเซิร์ฟเวอร์ใช้ตรวจ
 async function attachToApprovedLeave(id) {
+  // 2026-12-08 (รีวิว Task 5 จับได้): ด่านนี้ต้องมาก่อนทุกอย่าง เหมือน shortenLeave() ที่เป็น
+  // ฟีเจอร์พี่น้องกัน · บัญชี observer ยังล็อกอินได้และยังเห็นปุ่ม 📎 ของใบตัวเอง แต่ middleware
+  // กลางฝั่งเซิร์ฟเวอร์ปฏิเสธทุก method ที่ไม่ใช่ GET ด้วย 403 'Observer accounts are read-only'
+  // ⇒ ถ้าไม่ดักที่นี่ ผู้ใช้จะเลือกไฟล์เสร็จแล้วเจอข้อความอังกฤษดิบบน UI ภาษาไทย/ญี่ปุ่น
+  if (blockIfObserver()) return;
+  // กันกดใบที่สองระหว่างที่ใบแรกยังอัปโหลดไม่เสร็จ -- ถ้าปล่อยผ่าน _retroAttachLeaveId จะถูก
+  // เขียนทับเป็นใบที่สอง แล้ว onRetroAttachFilePicked ของรอบสองจะถูกตัดทิ้งเงียบๆ ที่ยาม busy
+  // ทำให้ผู้ใช้เพิ่งเลือกไฟล์ให้ใบที่สอง แต่เห็นข้อความ "แนบไฟล์แล้ว" ของใบแรก
+  if (_retroAttachBusy) {
+    showToast(L('Still uploading the previous file — please wait',
+      'ยังอัปโหลดไฟล์ก่อนหน้าไม่เสร็จ กรุณารอสักครู่'), 'warning');
+    return;
+  }
   const l = DATA_LEAVES.find(x => x.id === id);
   if (!l || !canAttachToApprovedLeave(l)) return;
   if (!currentUser || l.userId !== currentUser.id) return;
@@ -23501,11 +23518,6 @@ async function attachToApprovedLeave(id) {
   _retroAttachInput.value = '';
   _retroAttachInput.click();
 }
-
-// กันการกดซ้ำระหว่างที่ยังอัปโหลดไม่เสร็จ -- การกดรอบสองจะเริ่มรันขนานกัน แล้ว finally ของรอบแรก
-// จะล้าง _retroAttachLeaveId ทิ้งกลางทางของรอบสอง · และทุกการอัปโหลดที่ไม่ได้ถูกแนบสำเร็จจะทิ้ง
-// ไฟล์กำพร้าไว้บนดิสก์ ซึ่งตัวกวาดมองไม่เห็น (เหตุผลเดียวกับที่จดใน STATUS.md)
-let _retroAttachBusy = false;
 
 async function onRetroAttachFilePicked() {
   const file = _retroAttachInput.files[0];

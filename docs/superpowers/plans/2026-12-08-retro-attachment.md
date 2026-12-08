@@ -1080,7 +1080,8 @@ git commit -m "feat(attachment): ปุ่มแนบ/เปลี่ยนไ�
 
 **Files:**
 - Modify: `attendance/js/app.js` — เพิ่ม handler ต่อท้ายบล็อก `LEAVES_ATTACHMENTS_CLEARED`
-  (บรรทัด 25933–25941)
+  (วัดหลัง Task 5 คือบรรทัด 26048–26055 — เลขขยับได้เรื่อยๆ
+  ให้ค้นคำว่า `LEAVES_ATTACHMENTS_CLEARED` เอา อย่าเชื่อเลขบรรทัด)
 
 **Interfaces:**
 - Consumes: `broadcast({ type: 'LEAVE_ATTACHMENT_UPDATED', id, userId })` จาก Task 4 — **ข้อความนี้ไม่พาใบมาด้วย**

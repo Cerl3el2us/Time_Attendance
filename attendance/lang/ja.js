@@ -614,6 +614,7 @@ window.LANG_JA = {
   "Replace the existing file? The old file stays in the record history.": "既存のファイルを置き換えますか？古いファイルは記録の履歴に残ります。",
   "File attached": "ファイルを添付しました",
   "Could not attach the file. Please try again.": "ファイルを添付できませんでした。もう一度お試しください。",
+  "Still uploading the previous file — please wait": "前のファイルをアップロード中です — 少々お待ちください",
   "Other": "その他",
   "Out": "出",
   "Out (latest)": "退（最新）",
