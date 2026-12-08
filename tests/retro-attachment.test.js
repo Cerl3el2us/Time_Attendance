@@ -340,9 +340,16 @@ test('attachmentName ถูกตัดที่เพดานเดียว�
 function routeSource() {
   const start = SERVER_SRC.indexOf("app.post('/api/leaves/:id/attachment'");
   assert.notStrictEqual(start, -1, "ไม่พบ route POST /api/leaves/:id/attachment");
-  // อ่านถึง route ตัวถัดไป หรือ 8000 อักขระ แล้วแต่อะไรมาก่อน
-  const nextRoute = SERVER_SRC.indexOf('\napp.', start + 10);
-  return SERVER_SRC.slice(start, nextRoute === -1 ? start + 8000 : nextRoute);
+  // ตัดถึง `}));` ที่ต้นบรรทัดตัวแรก ซึ่งคือจุดปิดของตัว route เอง -- ฉบับแรกตัดถึง `\napp.`
+  // ตัวถัดไป ซึ่งกลืนคอมเมนต์และโค้ดของย่านถัดไปเข้ามาด้วย ⇒ ยามข้อ "ห้ามมี status:" จะแดงหรือ
+  // เขียวด้วยเนื้อของ route อื่นโดยไม่มีใครรู้ · ด่านสองข้อล่างยืนยันว่าตัดมาได้ช่วงที่ถูกจริง
+  const end = SERVER_SRC.indexOf('\n}));', start);
+  assert.notStrictEqual(end, -1, 'ไม่พบจุดปิดของ route');
+  const src = SERVER_SRC.slice(start, end);
+  assert.ok(!/\napp\.(get|post|put|delete|use)\(/.test(src),
+    'ช่วงที่ตัดมากลืน route อื่นเข้ามาด้วย -- ยามข้ออื่นจะตัดสินด้วยโค้ดที่ไม่เกี่ยว');
+  assert.ok(src.includes('retroAttachmentPatch('), 'ช่วงที่ตัดมาสั้นเกินไป ไม่ถึงเนื้อของ route');
+  return src;
 }
 
 console.log('\nroute');
