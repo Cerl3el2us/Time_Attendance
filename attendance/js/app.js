@@ -4551,6 +4551,18 @@ function isShortenableApprovedLeave(l, asOfYmd) {
   return l.dateTo > earliest;
 }
 
+// 2026-12-08 (เจ้าของสั่ง): สำเนาของรายการประเภทที่รับไฟล์แนบ -- ที่มาและเหตุผลเต็มอยู่ใน
+// server.js เหนือ const ชื่อเดียวกัน
+const ATTACHABLE_LEAVE_TYPES = new Set(['sick', 'ot', 'driver-ot', 'holiday-work']);
+
+// DUAL-SYNC กับสำเนาใน server.js -- ตัวนี้คุมว่าปุ่ม "แนบไฟล์/เปลี่ยนไฟล์" จะโชว์ไหม และฝั่งนั้น
+// ใช้ตัวเดียวกันเป็นด่านจริง ⇒ แก้ข้างเดียวแล้วหน้าจอจะโกหก
+// ยาม: tests/retro-attachment.test.js
+function canAttachToApprovedLeave(leave) {
+  if (!leave || leave.status !== 'approved') return false;
+  return ATTACHABLE_LEAVE_TYPES.has(leave.type);
+}
+
 async function savePeriodLocks() {
   await apiFetch(`/api/settings`, {
     method: 'PUT', headers: { 'Content-Type': 'application/json' },

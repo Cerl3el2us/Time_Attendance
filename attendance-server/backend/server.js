@@ -8278,6 +8278,26 @@ function isShortenableApprovedLeave(leave, asOfYmd) {
   return leave.dateTo > earliest;
 }
 
+// 2026-12-08 (เจ้าของสั่ง): ประเภทที่ "รับไฟล์แนบ" มีเท่านี้ -- วัดจากช่องเลือกไฟล์ที่มีอยู่จริง
+// ในหน้าเว็บ ไม่ใช่จากฟิลด์ที่ backend ยอมเก็บ (UNIVERSAL_LEAVE_FIELDS ยอมให้ทุกประเภทมี
+// attachment ได้ จึงใช้เป็นเกณฑ์ไม่ได้): leave-medical-file โชว์เฉพาะ sick (app.js:19818) ·
+// ot-file ใช้โดย submitOT และ submitDriverOT · holiday-work-file ใช้โดย submitHolidayWork
+// ลาพักร้อน/ลากิจ/ต่างจังหวัด/long-distance/personal-car/abroad/time-correction ไม่มีช่องแนบไฟล์
+// เลยตั้งแต่ตอนยื่น ⇒ อยู่นอกขอบเขตรอบนี้ (จะให้แนบย้อนหลังต้องเพิ่มช่องให้ฟอร์มมันก่อน)
+const ATTACHABLE_LEAVE_TYPES = new Set(['sick', 'ot', 'driver-ot', 'holiday-work']);
+
+// DUAL-SYNC กับสำเนาใน app.js -- ฝั่งหน้าเว็บใช้ตัวนี้ตัดสินว่าจะโชว์ปุ่ม "แนบไฟล์" ไหม และฝั่ง
+// เซิร์ฟเวอร์ใช้ตัวเดียวกันเป็นด่าน ⇒ ถ้าสองสำเนาไม่ตรงกัน หน้าจอจะโกหกทันที (ปุ่มขึ้นแล้วกดไม่ได้
+// หรือกดได้แต่ปุ่มไม่โชว์) ยาม: tests/retro-attachment.test.js รันสำเนาทั้งสองกับเคสชุดเดียวกัน
+//
+// 2026-12-08 (เจ้าของสั่ง): เฉพาะใบที่ "อนุมัติแล้ว" -- ใบที่ยัง pending ใช้ทางแก้ใบเดิมได้อยู่แล้ว
+// (saveLeaveEdit -> PUT /api/leaves/:id) การเปิดทางที่สองให้ใบเดียวกันคือการมีสองเส้นทางที่เขียน
+// ฟิลด์เดียวกันด้วยกฎไม่เหมือนกัน · ใบที่ถูกปฏิเสธ/ถอน/ยกเลิกไม่ใช่ record ที่ต้องเก็บหลักฐาน
+function canAttachToApprovedLeave(leave) {
+  if (!leave || leave.status !== 'approved') return false;
+  return ATTACHABLE_LEAVE_TYPES.has(leave.type);
+}
+
 // Dual-sync with app.js computeLateDeductMinutes (annual-leave balance deduction, NOT the payslip
 // display one inside computePayslipExtras). Same exemptions: weekends, public holidays, company
 // trips, approved annual/sick/business leave days, drivers; approved checkIn time-corrections win.
