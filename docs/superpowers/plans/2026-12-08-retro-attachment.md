@@ -678,14 +678,20 @@ test('route ไม่ส่งอีเมลและไม่ส่ง push �
   const src = routeSource();
   assert.ok(!/sendMail|sendPush|notifyApprov/i.test(src), 'ต้องไม่แจ้งเตือนใคร');
 });
-test('route ยิง WebSocket บอกแท็บอื่น และฝั่งหน้าเว็บมี handler จริง', () => {
+// ข้อนี้ตรวจ **เฉพาะฝั่ง server** โดยเจตนา · handler ฝั่ง app.js เป็นงานของ Task 6 และยามที่
+// พินว่าชื่อ type ตรงกันสองฝั่งอยู่ในชุดที่ 6 -- ถ้าเอามารวมไว้ที่นี่ เทสต์จะแดงค้างตั้งแต่
+// จบ Task 4 ถึงจบ Task 6 ซึ่งทำให้ reviewer ของ Task 5 อ่านผลเทสต์ไม่ได้ว่าอะไรพังจริง
+test('route ยิง WebSocket บอกแท็บอื่น', () => {
   assert.ok(/LEAVE_ATTACHMENT_UPDATED/.test(routeSource()), 'route ต้อง broadcast');
-  assert.ok(/data\.type === 'LEAVE_ATTACHMENT_UPDATED'/.test(APP_SRC),
-    'app.js ต้องมี handler -- การยิงข้อความที่ไม่มีใครรับคือกับดักที่ server.js:9897 เขียนไว้เอง');
 });
 test('ฟิลด์ร่องรอยสามตัวต้องไม่อยู่ในรายการที่ client เขียนได้', () => {
-  const lists = SERVER_SRC.slice(SERVER_SRC.indexOf('const TYPE_SCOPED_LEAVE_FIELDS'),
-                                 SERVER_SRC.indexOf('const VALID_LEAVE_TYPES'));
+  const from = SERVER_SRC.indexOf('const TYPE_SCOPED_LEAVE_FIELDS');
+  const to = SERVER_SRC.indexOf('const VALID_LEAVE_TYPES');
+  assert.ok(from !== -1 && to > from, 'ไม่พบรายการฟิลด์ตามลำดับที่คาด -- ยามข้อนี้จะกลายเป็นข้อว่าง');
+  const lists = SERVER_SRC.slice(from, to);
+  // ยืนยันว่าตัดมาได้ช่วงที่ถูกจริง ไม่ใช่สตริงว่างที่ทำให้ assertion ข้างล่างผ่านฟรี
+  assert.ok(lists.includes("'attachment'") && lists.includes("'attachmentName'"),
+    'ช่วงที่ตัดมาต้องมีฟิลด์ไฟล์แนบที่ client เขียนได้จริงอยู่ด้วย');
   for (const f of ['attachmentUpdatedAt', 'attachmentUpdatedBy', 'attachmentHistory']) {
     assert.ok(!lists.includes(`'${f}'`),
       `${f} ต้องไม่อยู่ในรายการฟิลด์ที่รับจาก client -- ไม่งั้นปลอมประวัติได้`);
@@ -739,8 +745,9 @@ app.post('/api/leaves/:id/attachment', withLeavesLock((req, res) => {
 
     leaves[idx] = retroAttachmentPatch(leave, body, live, new Date().toISOString());
     saveLeaves(leaves);
-    // บอกแท็บอื่นที่เปิดค้างอยู่ -- app.js มี handler ของข้อความนี้จริง (ยามชุดที่ 4 พินไว้)
-    // การยิงข้อความที่ไม่มีใครรับคือกับดักที่คอมเมนต์ที่ server.js:9897 เขียนเตือนไว้เอง
+    // บอกแท็บอื่นที่เปิดค้างอยู่ · handler ฝั่ง app.js เป็นงานของ Task 6 และยามชุดที่ 6 พินว่า
+    // ชื่อ type ตรงกันสองฝั่ง -- การยิงข้อความที่ไม่มีใครรับคือกับดักที่คอมเมนต์เหนือ
+    // LEAVES_ATTACHMENTS_CLEARED (ค้นชื่อนั้นในไฟล์นี้) เขียนเตือนไว้เอง
     broadcast({ type: 'LEAVE_ATTACHMENT_UPDATED', id, leave: leaves[idx] });
     res.json({ success:true, leave: leaves[idx] });
   } catch (e) {
