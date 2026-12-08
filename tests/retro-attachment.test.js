@@ -265,12 +265,36 @@ test('ทับรอบที่สอง: ประวัติต่อท้
   assert.strictEqual(out.attachmentHistory[0].attachment, '1765100000000_old.jpg');
   assert.strictEqual(out.attachmentHistory[1].attachment, '1765150000000_second.jpg');
 });
-test('ใบเดิมไม่ถูกแก้ในที่ (ไม่ mutate) -- กันบั๊กที่เขียนทับ leaves[] ก่อนด่านอื่นจะได้ตรวจ', () => {
+// ใช้ใบที่ **มีประวัติอยู่แล้ว** โดยเจตนา: ถ้าใช้ใบที่ยังไม่มี attachmentHistory ยามข้อนี้จะจับ
+// `leave.attachmentHistory.push(...)` ไม่ได้เลย เพราะไม่มีอาเรย์ให้ push ตั้งแต่ต้น
+test('ใบเดิมไม่ถูกแก้ในที่ (ไม่ mutate) รวมถึงอาเรย์ประวัติที่มีอยู่แล้ว', () => {
+  const X = makePatch();
+  const had = {
+    ...FULL, attachment: '1765150000000_second.jpg', attachmentName: 'สอง.jpg',
+    attachmentHistory: [{ attachment: '1765100000000_old.jpg', attachmentName: 'เก่า.jpg',
+                          replacedAt: '2026-12-01T00:00:00.000Z', replacedBy: 'Somchai' }],
+  };
+  const snapshot = JSON.stringify(had);
+  const out = X.retroAttachmentPatch(had, BODY_OK, OWNER, NOW);
+  assert.strictEqual(JSON.stringify(had), snapshot, 'retroAttachmentPatch ต้องไม่แก้ใบที่ส่งเข้ามา');
+  assert.strictEqual(had.attachmentHistory.length, 1, 'อาเรย์ประวัติของใบเดิมต้องไม่ยาวขึ้น');
+  assert.notStrictEqual(out.attachmentHistory, had.attachmentHistory, 'ต้องเป็นอาเรย์ตัวใหม่ ไม่ใช่ตัวเดิม');
+});
+// ฟิลด์ร่องรอยสามตัวต้องมาจากเซิร์ฟเวอร์เท่านั้น -- ยามชุดที่ 4 กันไม่ให้มันอยู่ในรายการฟิลด์ที่
+// client เขียนได้ ส่วนข้อนี้พินที่ตัวฟังก์ชันเอง: ส่งค่าปลอมมาใน body แล้วต้องไม่มีผลใดๆ
+test('ค่าปลอมของฟิลด์ร่องรอยที่ส่งมาใน body ต้องถูกเมินทั้งหมด', () => {
   const X = makePatch();
   const had = { ...FULL, attachment: '1765100000000_old.jpg', attachmentName: 'เก่า.jpg' };
-  const snapshot = JSON.stringify(had);
-  X.retroAttachmentPatch(had, BODY_OK, OWNER, NOW);
-  assert.strictEqual(JSON.stringify(had), snapshot, 'retroAttachmentPatch ต้องไม่แก้ใบที่ส่งเข้ามา');
+  const out = X.retroAttachmentPatch(had, {
+    ...BODY_OK,
+    attachmentUpdatedAt: '1999-01-01T00:00:00.000Z',
+    attachmentUpdatedBy: 'MD Somsak',
+    attachmentHistory: [{ attachment: 'ปลอม.pdf' }],
+  }, OWNER, NOW);
+  assert.strictEqual(out.attachmentUpdatedAt, NOW, 'เวลาต้องมาจากเซิร์ฟเวอร์');
+  assert.strictEqual(out.attachmentUpdatedBy, 'Somchai', 'ชื่อต้องมาจาก live ไม่ใช่จาก body');
+  assert.strictEqual(out.attachmentHistory.length, 1);
+  assert.strictEqual(out.attachmentHistory[0].attachment, '1765100000000_old.jpg');
 });
 test('หัวใจของทั้งงาน: ไม่มีฟิลด์อื่นเปลี่ยนเลยแม้แต่ตัวเดียว', () => {
   const X = makePatch();
@@ -298,7 +322,12 @@ test('ไม่ส่ง attachmentName มา: ใช้ชื่อไฟล�
 // (ค้นข้อความ "attachmentName must be 150 characters or fewer" ใน server.js) -- ไม่งั้นชื่อยาว
 // เข้าได้ทางนี้แต่เข้าไม่ได้ทางอื่น และยามข้อนี้จะจับทันทีถ้าใครขยับเลขใดเลขหนึ่งข้างเดียว
 test('attachmentName ถูกตัดที่เพดานเดียวกับเส้นทางเขียนอื่น (150)', () => {
-  const CAP = Number(/attachmentName\.length > (\d+)/.exec(SERVER_SRC)[1]);
+  // ผูกกับ "ด่านที่คืนข้อความนั้น" ไม่ใช่กับ `attachmentName.length > N` ตัวแรกที่เจอในไฟล์ --
+  // ถ้าวันหน้ามีด่านความยาวตัวอื่นเพิ่มมาก่อนหน้านี้ ยามจะไปอ่านเลขของตัวที่ไม่เกี่ยวโดยไม่มีใครรู้
+  const capBlock = /attachmentName\.length > (\d+)\)[\s\S]{0,200}?attachmentName must be \1 characters or fewer/
+    .exec(SERVER_SRC);
+  assert.ok(capBlock, 'ไม่พบด่านความยาว attachmentName ที่คู่กับข้อความแจ้งเตือนของมัน');
+  const CAP = Number(capBlock[1]);
   assert.strictEqual(CAP, 150, 'เพดานใน validateLeaveFreeFields เปลี่ยนไป ให้ขยับทั้งสองที่พร้อมกัน');
   const X = makePatch();
   const out = X.retroAttachmentPatch(FULL, { attachment: GOOD_FILE, attachmentName: 'ก'.repeat(400) }, OWNER, NOW);
