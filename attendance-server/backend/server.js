@@ -6854,7 +6854,22 @@ function abroadSubmitBlockReason(user) {
 // regex ตัวนี้เขียน inline อยู่ใน validateLeaveFreeFields() ที่เดียว ตอนนี้ด่านของ
 // POST /api/leaves/:id/attachment ต้องใช้ตัวเดียวกัน ⇒ ยกออกมาเป็น const เพื่อให้มีนิยามเดียว
 // (ถ้าปล่อยให้มีสองสำเนา วันที่รูปแบบชื่อไฟล์เปลี่ยน จะมีด่านหนึ่งผ่านและอีกด่านไม่ผ่าน)
-const ATTACHMENT_FILENAME_RE = /^\d{10,15}_[A-Za-z0-9.\-_]{1,80}$/;
+//
+// 2026-12-11 (เจ้าของสั่ง "แก้เลย"): เพดานความยาวเดิมคือ 80 ซึ่ง **แคบกว่าชื่อที่ POST /api/upload
+// สร้างได้เอง** -- ตัวสร้างคือ `${Date.now()}_${randomBytes(4).toString('hex')}_${stem.substring(0,75)}.${ext}`
+// ⇒ ส่วนที่อยู่หลังขีดล่างตัวแรกยาวได้ถึง 8+1+75+1+4 = 89 ตัวอักษร · ของเดิมพังตรงนี้: ชื่อไฟล์
+// ภาษาไทยผ่าน encodeURIComponent() แล้วอักษรหนึ่งตัวกลายเป็น 9 ตัว (`%E0%B9%83` → `_E0_B9_83`)
+// ⇒ `ใบรับรองแพทย์.pdf` ได้ 88 ตัว **อัปโหลดผ่าน 200 แล้วถูกด่านนี้ปฏิเสธ 400** พร้อมข้อความที่บอกว่า
+// ชื่อไฟล์ไม่ได้มาจาก /api/upload ซึ่งไม่จริง · อาการนี้มีมาตั้งแต่ 2026-08-13 ที่ regex ถูกเขียน
+// inline ใน validateLeaveFreeFields() จึงกั้นทั้ง POST/PUT /api/leaves และด่านแนบย้อนหลัง
+// ⇒ ไฟล์ชื่อไทยยาวๆ แนบไม่ได้ทุกเส้นทางมาตลอด (ไม่มีใครรายงานเพราะไฟล์จากมือถือชื่อ IMG_xxxx.jpg)
+// เพดาน 96 = 89 บวกที่เผื่อ 7 · **ความยาวตรงนี้ไม่ได้ทำหน้าที่ด้านความปลอดภัย**: `/` และ `..`
+// ถูกปฏิเสธด้วยตัวคลาสอักขระของ regex เองอยู่แล้ว และทุกจุดที่เอาชื่อไปใช้เรียก path.basename()
+// ซ้ำอีกชั้น ⇒ การขยายเพดานไม่เปิดช่อง path traversal
+// ยาม: tests/retro-attachment.test.js คำนวณค่าที่แย่ที่สุดจากตัวสร้างชื่อไฟล์เอง ไม่ได้พิมพ์เลข 96 ซ้ำ
+// ⇒ วันหน้าใครขยาย substring(0, 75) หรือเพิ่มนามสกุลที่ยาวกว่า เทสต์จะแดงเอง
+// รายละเอียดและสคริปต์ทำซ้ำ: docs/superpowers/notes/2026-12-11-attachment-filename-bound.md
+const ATTACHMENT_FILENAME_RE = /^\d{10,15}_[A-Za-z0-9.\-_]{1,96}$/;
 function validateLeaveFreeFields(body) {
   if (body.lateOutTime !== undefined && body.lateOutTime !== '' && !HHMM_RE.test(body.lateOutTime)) {
     return 'lateOutTime must be in HH:MM format';

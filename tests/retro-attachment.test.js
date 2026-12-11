@@ -159,8 +159,17 @@ test('ประเภทนอกรายการ และใบที่ย�
 });
 test('ชื่อไฟล์ผิดรูปแบบถูกปฏิเสธ (กัน path traversal และชื่อที่ไม่ได้มาจาก /api/upload)', () => {
   const X = makeGate();
+  // 2026-12-11: เดิมเคสนี้เขียน 'x'.repeat(81) ซึ่งผูกกับเพดาน 80 ตายตัว พอเจ้าของสั่งขยายเพดาน
+  // เป็น 96 ยามตัวนี้ก็แดงทั้งที่เจตนาเดิม ("ชื่อที่ยาวเกินเพดานต้องถูกปฏิเสธ") ไม่ได้เปลี่ยนเลย
+  // ⇒ อ่านเพดานจาก regex จริงแล้วบวกหนึ่ง เจตนาคงอยู่และไม่ต้องตามแก้ยามทุกครั้งที่เพดานขยับ
+  // (เรียก attachmentFilenameRe() ของชุดที่ 8 ตรงๆ ไม่ได้ เพราะ const SERVER_LABEL อยู่ท้ายไฟล์
+  //  ⇒ ตอนเทสต์ตัวนี้รัน มันยังอยู่ใน TDZ แล้วจะโยน ReferenceError ซึ่ง lint จับไม่ได้)
+  const capMatch = /\{1, *(\d+)\}/.exec(
+    extractConstLine(SERVER_SRC, 'ATTACHMENT_FILENAME_RE', 'attendance-server/backend/server.js'));
+  assert.ok(capMatch, 'อ่านเพดานความยาวจาก ATTACHMENT_FILENAME_RE ไม่ได้ ⇒ รูปแบบ regex เปลี่ยนไป');
+  const overCap = 'x'.repeat(Number(capMatch[1]) + 1);
   for (const bad of ['', '../../etc/passwd', 'cert.pdf', '123_cert.pdf',
-                     '1765200000000_' + 'x'.repeat(81), '1765200000000_ก.pdf']) {
+                     '1765200000000_' + overCap, '1765200000000_ก.pdf']) {
     const err = X.retroAttachmentError(SICK_APPROVED, OWNER, { attachment: bad }, ENV_OK);
     assert.ok(err && err.status === 400 && err.code === 'attach-bad-filename',
       `"${bad}" ต้องถูกปฏิเสธ แต่ได้ ${JSON.stringify(err)}`);
@@ -694,6 +703,113 @@ test('ข้อความทุกตัวในตัวแปลมีค�
   for (const k of keys) {
     assert.ok(typeof JA[k] === 'string' && JA[k].trim() !== '', `ja.js ขาดคีย์: ${k}`);
     assert.notStrictEqual(JA[k], k, `ja.js คีย์ "${k}" ยังเป็นอังกฤษตัวเดิม`);
+  }
+});
+
+// ===== ชุดที่ 8: เพดานความยาวของชื่อไฟล์แนบ (2026-12-11 เจ้าของสั่ง "แก้เลย") =====
+// ยามชุดนี้ **คำนวณค่าที่แย่ที่สุดจากตัวสร้างชื่อไฟล์ในซอร์สจริง** ไม่พิมพ์เลขเพดานซ้ำที่นี่
+// เพราะถ้าพิมพ์ซ้ำ วันหน้าใครขยาย substring(0, 75) หรือเพิ่มนามสกุลที่ยาวกว่า ยามจะยังเขียว
+// ทั้งที่เพดานกลับมาแคบเกินอีกรอบ -- ซึ่งคือบั๊กที่ชุดนี้เกิดมาเพื่อกัน
+const SERVER_LABEL = 'attendance-server/backend/server.js';
+
+function uploadRouteSource() {
+  const start = SERVER_SRC.indexOf("app.post('/api/upload'");
+  assert.notStrictEqual(start, -1, "หา route POST /api/upload ไม่เจอ");
+  const end = SERVER_SRC.indexOf('\napp.', start + 1);
+  const src = SERVER_SRC.slice(start, end === -1 ? SERVER_SRC.length : end);
+  // กันกรณีตัดสั้นเกิน: ชิ้นที่ได้ต้องมีบรรทัดที่ประกอบชื่อไฟล์อยู่จริง
+  assert.ok(src.includes('const filename = '),
+    'ชิ้นส่วนของ route ที่ตัดมาไม่มีบรรทัดที่ประกอบชื่อไฟล์ ⇒ ตัวจับขอบเขตพัง');
+  return src;
+}
+
+// ดึงตัวเลขของตัวสร้างชื่อไฟล์จากซอร์ส ไม่ใช่จากความจำ
+function uploadFilenameParts() {
+  const src = uploadRouteSource();
+  // ตัวล้างอักขระต้องเป็นตัวเดิม ไม่งั้นการทำซ้ำในยามข้างล่างจะไม่ตรงของจริง
+  assert.ok(src.includes("replace(/[^a-zA-Z0-9.\\-_]/g, '_')"),
+    'ตัวล้างอักขระของ /api/upload เปลี่ยนไป ⇒ ให้ปรับยามชุดนี้ตามก่อนเชื่อผล');
+  // อ่านเลขจาก "โค้ด" เท่านั้น ห้ามอ่านจากคอมเมนต์ -- ยามรุ่นแรกของผมใช้ /substring\(0, *(\d+)\)/
+  // แล้วไปจับเลข 80 ที่อยู่ในคอมเมนต์ของ route (เพดานเก่าที่เลิกใช้แล้ว) แทนเลขจริงที่เป็น 75
+  // ⇒ ทดลองขยาย substring จริงเป็น 120 แล้วยามยังเขียว (วัด 2026-12-11) ซึ่งคือยามหลอก
+  const code = src.split('\n').map((l) => l.replace(/\/\/.*$/, '')).join('\n');
+  const hexAll = [...code.matchAll(/randomBytes\((\d+)\)\.toString\('hex'\)/g)];
+  const stemAll = [...code.matchAll(/stem\.substring\(0, *(\d+)\)/g)];
+  // บังคับว่าต้องเจอตัวเดียว ถ้าวันหน้ามีหลายตัว ยามต้องแดงให้คนมาดู ไม่ใช่เดาเอาตัวแรก
+  assert.strictEqual(hexAll.length, 1,
+    `หาส่วนสุ่มของชื่อไฟล์ (randomBytes) ใน route ได้ ${hexAll.length} จุด ต้องได้ 1 จุด`);
+  assert.strictEqual(stemAll.length, 1,
+    `หาเพดานความยาวของส่วนชื่อ (stem.substring) ใน route ได้ ${stemAll.length} จุด ต้องได้ 1 จุด`);
+  return { hexLen: Number(hexAll[0][1]) * 2, stemCap: Number(stemAll[0][1]) };
+}
+
+function attachmentFilenameRe() {
+  const ctx = {};
+  vm.createContext(ctx);
+  vm.runInContext(extractConstLine(SERVER_SRC, 'ATTACHMENT_FILENAME_RE', SERVER_LABEL), ctx);
+  // const ที่รันใน vm ไปอยู่ใน global lexical env ของ realm ไม่ได้โผล่เป็น property ของ context
+  // (ต่างจาก function declaration ที่ makePredicate() อ่านได้) ⇒ ต้องอ่านค่าด้วยการรันชื่อเป็นนิพจน์
+  return vm.runInContext('ATTACHMENT_FILENAME_RE', ctx);
+}
+
+test('เพดานของ ATTACHMENT_FILENAME_RE ต้องครอบชื่อที่ยาวสุดที่ /api/upload สร้างได้เอง', () => {
+  const ctx = {};
+  vm.createContext(ctx);
+  vm.runInContext(extractConstLine(SERVER_SRC, 'UPLOAD_ALLOWED_EXT', SERVER_LABEL), ctx);
+  const exts = vm.runInContext('UPLOAD_ALLOWED_EXT', ctx);
+  const RE = attachmentFilenameRe();
+  const { hexLen, stemCap } = uploadFilenameParts();
+  const longestExt = exts.reduce((a, b) => (b.length > a.length ? b : a));
+  // Date.now() ยาว 13 หลักในยุคนี้ และ regex ยอม \d{10,15} อยู่แล้ว
+  const worst = '9'.repeat(13) + '_' + 'a'.repeat(hexLen) + '_' + 'x'.repeat(stemCap) + '.' + longestExt;
+  const tail = worst.slice(worst.indexOf('_') + 1).length;
+  assert.ok(RE.test(worst),
+    `ชื่อไฟล์ที่ยาวสุดที่ /api/upload สร้างได้ (ส่วนหลังขีดล่างตัวแรกยาว ${tail} ตัว ` +
+    `= ${hexLen} + 1 + ${stemCap} + 1 + ${longestExt.length}) ถูกด่านปฏิเสธ ` +
+    `⇒ ผู้ใช้จะอัปโหลดผ่านแล้วแนบไม่ผ่าน ต้องขยายเพดานของ ATTACHMENT_FILENAME_RE`);
+});
+
+test('ไฟล์ชื่อภาษาไทยและญี่ปุ่นที่ผู้ใช้แนบจริง ผ่านด่านชื่อไฟล์', () => {
+  const RE = attachmentFilenameRe();
+  const { hexLen, stemCap } = uploadFilenameParts();
+  // ทำซ้ำตัวสร้างชื่อไฟล์ของ /api/upload -- app.js ส่งหัว x-filename เป็น encodeURIComponent(ชื่อไฟล์)
+  // ซึ่งทำให้อักษรไทยหนึ่งตัวกลายเป็น 9 ตัวอักษร (%E0%B9%83 แล้ว % ถูกล้างเป็น _)
+  const generate = (name) => {
+    const raw = encodeURIComponent(name).replace(/[^a-zA-Z0-9.\-_]/g, '_');
+    const ext = (raw.split('.').pop() || '').toLowerCase();
+    const stem = raw.slice(0, raw.length - ext.length - 1);
+    return '9'.repeat(13) + '_' + 'a'.repeat(hexLen) + '_' + stem.substring(0, stemCap) + '.' + ext;
+  };
+  const cases = [
+    'ใบรับรองแพทย์.pdf',        // เหตุผลที่ฟีเจอร์นี้มีอยู่ -- เคยถูกปฏิเสธด้วยเพดาน 80
+    'ใบรับรองแพทย์ของพนักงาน.pdf',
+    '診断書.pdf',
+    'IMG_0421.jpg',
+    'medical-certificate.pdf',
+    'x'.repeat(120) + '.xlsx',    // ยาวเกินจนถูกตัด ก็ยังต้องผ่าน
+  ];
+  for (const name of cases) {
+    const made = generate(name);
+    assert.ok(RE.test(made),
+      `ไฟล์ชื่อ "${name}" ยังแนบไม่ได้: ชื่อที่ระบบสร้างคือความยาว ${made.length} ตัว ` +
+      `ส่วนหลังขีดล่างตัวแรก ${made.slice(made.indexOf('_') + 1).length} ตัว`);
+  }
+});
+
+test('การขยายเพดานไม่ได้เปิดช่องให้ชื่อไฟล์ที่ออกนอกโฟลเดอร์', () => {
+  const RE = attachmentFilenameRe();
+  // เหตุที่ความยาวไม่ใช่ด่านความปลอดภัย: ตัวคลาสอักขระปฏิเสธ / \ : และช่องว่างอยู่แล้ว
+  const bad = [
+    '1796962114738_../../etc/passwd',
+    '1796962114738_..\\..\\windows\\system32',
+    '1796962114738_a/b.pdf',
+    '1796962114738_a b.pdf',
+    '1796962114738_' + 'x'.repeat(200) + '.pdf',   // ยาวเกินเพดานใหม่ ต้องยังถูกปฏิเสธ
+    'abc_file.pdf',                                 // ไม่ได้ขึ้นต้นด้วย timestamp
+    '123_file.pdf',                                 // timestamp สั้นเกิน
+  ];
+  for (const name of bad) {
+    assert.ok(!RE.test(name), `ด่านยอมรับชื่อไฟล์ที่ไม่ควรยอมรับ: ${name}`);
   }
 });
 
