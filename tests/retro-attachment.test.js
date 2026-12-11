@@ -594,7 +594,12 @@ test('ชื่อ type ที่ server ยิง กับที่ app.js ร
 test('handler ดึงของจริงมาใหม่ ไม่เชื่อค่าในข้อความ และวาดซ้ำทุกหน้าที่โชว์ใบนั้นได้', () => {
   const i = APP_SRC.indexOf("data.type === 'LEAVE_ATTACHMENT_UPDATED'");
   assert.notStrictEqual(i, -1);
-  const block = APP_SRC.slice(i, i + 900);
+  // ขอบเขตของ handler ต้องผูกกับโค้ดจริง ไม่ใช่จำนวนตัวอักษรคงที่: handler จริงยาวราว 650 ตัวอักษร
+  // ถ้าใช้หน้าต่าง 900 ตัว จะกินเข้า handler FINALIZE_UPDATED ไปอีกราว 250 ตัว และถ้า handler นี้หดลง
+  // ยามจะไปยืมบรรทัดของ handler ข้างเคียงมาผ่านแทน จึงตัดที่ `if (data.type ===` ตัวถัดไปหลังจุดเริ่ม
+  // (ใช้ 900 ตัวเป็นทางสำรองเฉพาะกรณีหาตัวถัดไปไม่เจอ)
+  const nextHandler = APP_SRC.indexOf('if (data.type ===', i + 1);
+  const block = APP_SRC.slice(i, nextHandler !== -1 ? nextHandler : i + 900);
   // ข้อความนี้ไม่พาใบมา (กฎความเป็นส่วนตัวของเจ้าของ 2026-08-13) ⇒ handler ต้องไปดึงของจริง
   assert.ok(/loadLeavesFromBackend\(\)/.test(block),
     'ต้องดึงใบจาก GET /api/leaves ที่ผ่าน auth แล้ว ไม่ใช่อ่านจาก data.leave');
@@ -603,6 +608,17 @@ test('handler ดึงของจริงมาใหม่ ไม่เช�
   // ต้องกรองว่าใครมีสิทธิ์เห็นใบเต็มใบ ไม่ใช่ให้ทุกคนยิง GET /api/leaves ทุกครั้งที่มีใครแนบไฟล์
   assert.ok(/data\.userId === currentUser\.id/.test(block) && /isMdAccountingView\(\)/.test(block),
     'ต้องดึงเฉพาะเจ้าของใบและคนที่เห็นทุกใบเต็มใบ');
+  // ผู้จัดการต้องอยู่ในด่านด้วย ไม่งั้นผู้จัดการจะหยุดเห็นการอัปเดตสดโดยไม่มีเทสต์ไหนรู้
+  assert.ok(block.includes("actingRoles().includes('manager')"),
+    'ด่านต้องรวมผู้จัดการ (actingRoles().includes(\'manager\')) ไว้ด้วย');
+  // ลำดับต้องเป็น: ประกาศ seesFullRecord → เช็คด่าน → ค่อยดึงใหม่ ถ้าย้ายการดึงออกนอกด่าน
+  // ทุกแท็บที่เชื่อมต่ออยู่จะดึง GET /api/leaves ทุกครั้งที่มีใครแนบไฟล์ รวมคนที่ไม่มีสิทธิ์เห็นใบ
+  const iDecl = block.indexOf('const seesFullRecord');
+  const iGate = block.indexOf('if (seesFullRecord)');
+  const iFetch = block.indexOf('loadLeavesFromBackend');
+  assert.ok(iDecl !== -1, 'ไม่พบการประกาศ const seesFullRecord ใน handler');
+  assert.ok(iGate > iDecl, 'if (seesFullRecord) ต้องอยู่หลังการประกาศ seesFullRecord');
+  assert.ok(iFetch > iGate, 'loadLeavesFromBackend ต้องอยู่ภายในด่าน if (seesFullRecord) ไม่ใช่ก่อนหรือนอกด่าน');
   for (const fn of ['renderLeaveHistory', 'renderMyRequests', 'renderApprovals', 'showLeaveDetail']) {
     assert.ok(block.includes(`${fn}(`), `handler ยังไม่วาดซ้ำ ${fn}`);
   }
