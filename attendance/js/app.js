@@ -70,7 +70,7 @@
 // is already bumped on every deploy that touches the front-end -- so this is the deploy round,
 // not a semantic version. The old code set a hardcoded 'v1.0.0' into `.sidebar-footer > div`,
 // an element that does not exist in index.html, so no version was ever actually displayed.
-const APP_BUILD = 198;
+const APP_BUILD = 199;
 function renderBuildLabel() {
   const el = document.getElementById('sidebar-build');
   if (el) el.textContent = 'Build ' + APP_BUILD;
@@ -3539,10 +3539,25 @@ function existingOtBuckets(userId, dateStr, excludeId) {
 // The driver contract floor lifts the x1.5 bucket's TOTAL hours before it is paid, exactly as
 // computePayroll does -- which is why a driver already above their floor correctly previews +฿0
 // instead of a number they will never actually receive.
+// 2026-12-11 (เจ้าของสั่ง): โควตานับ "ชั่วโมง OT ทุกอัตรารวมกัน" ไม่ใช่เฉพาะ x1.5
+// ของเดิมเอาโควตาเป็นพื้นของ bucket x1.5 ตัวเดียว ⇒ ชั่วโมง x2/x3 (OT คนขับอัตราพิเศษ และ
+// ชั่วโมง x2/x3 จากใบทำงานวันหยุดโหมดรับเงิน) ไม่ถูกนับเข้าโควตาเลย แล้วถูกจ่ายทับบนโควตา
+// เต็มจำนวน · เจ้าของสั่ง 2026-12-11: "ผมต้องการให้ชั่วโมงของ x2 x3 มาหักด้วย และจะจ่ายแค่
+// ส่วนต่างเท่านั้น ... และเมื่อเกิน 100 ชั่วโมงแล้ว x1.5 x2 x3 จะจ่ายตามชั่วโมงจริง"
+// เขียนเป็นสูตรเดียว: เติม "ชั่วโมงที่ยังขาดจากโควตา" เข้า bucket x1.5
+// ซึ่งให้ผลเท่ากับ "จ่ายโควตาที่อัตรา x1.5 แล้ว x2/x3 ได้เฉพาะส่วนต่าง" ทุกบาท เพราะชั่วโมง x2
+// หนึ่งชั่วโมงจ่ายเพิ่มตามอัตราของมันแต่ลดชั่วโมงที่ต้องเติมลง 1 ชม. ⇒ สุทธิ = อัตรานั้น - อัตรา x1.5
+// (ฐาน 100 บาท/ชม.: x2 ได้ 50 · x3 ได้ 150 -- ตัวเลขที่เจ้าของยืนยันเอง) และเมื่อรวมเกินโควตา
+// ชั่วโมงที่ขาดเป็น 0 เอง ⇒ จ่ายตามจริงทุก bucket โดยไม่ต้องมีเงื่อนไขแยก และไม่มีรอยกระโดด
+// ตรงรอยต่อโควตา · ยาม: tests/payroll-rules.test.js หัวข้อ "การันตี OT คนขับ" (รันกับทั้งสองฝั่ง)
+// DUAL-SYNC: ฝาแฝดอยู่ใน server.js (computePayroll) ต้องเป็นตรรกะเดียวกันเสมอ
 function applyGuaranteedOtFloor(buckets, user, canOt) {
   const g = Number(user && user.guaranteedOT) || 0;
-  if (user && user.role === 'driver' && canOt && g > (buckets['1.5'] || 0)) {
-    buckets['1.5'] = round2HalfUp(g);
+  if (!user || user.role !== 'driver' || !canOt || g <= 0) return buckets;
+  const usedHours = Object.keys(buckets).reduce((s, k) => s + (Number(buckets[k]) || 0), 0);
+  const shortfallHours = round2HalfUp(g - usedHours);
+  if (shortfallHours > 0) {
+    buckets['1.5'] = round2HalfUp((Number(buckets['1.5']) || 0) + shortfallHours);
   }
   return buckets;
 }
@@ -16092,9 +16107,19 @@ function computePayroll(user, start, end, periodIndex) {
   // requires canOT so a driver removed from OT eligibility does not keep the top-up.
   // 2026-09-24 (owner, round 7): the floor lifts the x1.5 bucket's TOTAL hours, which is then paid
   // once like every bucket (no separately rounded top-up amount). Dual-sync.
+  // 2026-12-11 (เจ้าของสั่ง): โควตานับชั่วโมง OT ทุกอัตรารวมกัน ไม่ใช่เฉพาะ x1.5 ⇒ ชั่วโมง x2/x3
+  // ถูกหักออกจากโควตาด้วย และได้รับเฉพาะส่วนต่างจากอัตรา x1.5 · เมื่อรวมเกินโควตาแล้วชั่วโมงที่ขาด
+  // เป็น 0 เอง ⇒ จ่ายตามชั่วโมงจริงทุก bucket · เหตุผลเต็มและที่มาอยู่ที่ applyGuaranteedOtFloor()
+  // ในไฟล์นี้ · DUAL-SYNC: กฎนี้มีสามที่ (ที่นี่ · applyGuaranteedOtFloor ของพรีวิว · server.js
+  // computePayroll) ต้องเป็นตรรกะเดียวกันเสมอ ยามคือ tests/payroll-rules.test.js หัวข้อ
+  // "การันตี OT คนขับ" ซึ่งรันข้อเดียวกันกับทั้ง app.js และ server.js
   const guaranteedOT = Number(user.guaranteedOT) || 0;
-  if (user.role === 'driver' && canOT && guaranteedOT > (otHourBuckets['1.5'] || 0)) {
-    otHourBuckets['1.5'] = round2HalfUp(guaranteedOT);
+  if (user.role === 'driver' && canOT && guaranteedOT > 0) {
+    const usedOtHours = Object.keys(otHourBuckets).reduce((s, k) => s + (Number(otHourBuckets[k]) || 0), 0);
+    const shortfallOtHours = round2HalfUp(guaranteedOT - usedOtHours);
+    if (shortfallOtHours > 0) {
+      otHourBuckets['1.5'] = round2HalfUp((Number(otHourBuckets['1.5']) || 0) + shortfallOtHours);
+    }
   }
   const {
     otAmount, otTotalHours, ot15Amount, ot15Hours, ot20Amount, ot20Hours, ot30Amount, ot30Hours,

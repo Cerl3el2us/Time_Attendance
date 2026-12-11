@@ -619,4 +619,95 @@ test('50 Tawi: no whole-baht rounding left (xlsx cells, server totals, client pa
   assert.ok(/round2HalfUp\(x\) === x/.test(SERVER_SRC), 'server accepts 2 dp overrides');
 });
 
+
+// ---------------------------------------------------------------------------
+// 2026-12-11 (เจ้าของสั่ง): การันตี OT ของคนขับต้องนับชั่วโมง x2/x3 เข้าโควตาด้วย
+//
+// ของเดิม: โควตา (user.guaranteedOT) เป็นพื้นของ "ชั่วโมงใน bucket x1.5" เท่านั้น
+// => ชั่วโมง x2/x3 ไม่ถูกนับเข้าโควตา และถูกจ่ายทับบนโควตาเต็มจำนวน
+// ที่เจ้าของสั่ง 2026-12-11: "ต้องการให้ชั่วโมงของ x2 x3 มาหักด้วย และจะจ่ายแค่ส่วนต่างเท่านั้น
+// ... และเมื่อเกิน 100 ชั่วโมงแล้ว x1.5 x2 x3 จะจ่ายตามชั่วโมงจริง"
+// => กฎใหม่ยุบเป็นบรรทัดเดียว: ชั่วโมงที่ขาด = max(0, โควตา - (ชม.x1.5 + ชม.x2 + ชม.x3))
+//    แล้วบวกชั่วโมงที่ขาดนั้นเข้า bucket x1.5
+// ผลที่เจ้าของยืนยันเอง (ฐาน 100 บาท/ชม.): ชั่วโมง x2 ที่อยู่ในโควตาได้ส่วนต่าง 50 (200-150)
+// และ x3 ได้ส่วนต่าง 150 (300-150) ส่วนตอนรวมเกินโควตาแล้วจ่ายตามจริงทุก bucket
+// เงินเดือน 24000 => 24000/30/8 = 100 บาท/ชม. พอดี เลขในเคสจึงตรงกับตัวอย่างที่เจ้าของให้มา
+const GDRIVER = { id: 1, role: 'driver', salary: 24000, guaranteedOT: 100 };
+const GSTART = new Date('2026-11-21T12:00:00'), GEND = new Date('2026-12-20T12:00:00');
+// x1.5 มาจากใบ OT คนขับ ส่วน x2/x3 มาจากใบทำงานวันหยุดโหมดรับเงิน -- ต้องคนละวัน เพราะวันที่มี
+// ใบทำงานวันหยุดแบบรับเงินจะกลืน OT ออฟฟิศของวันนั้นไป (paidHolidayWorkDates)
+const gWorld = (h15, h20, h30, user = GDRIVER) => world({
+  user,
+  leaves: [
+    { id: 1, userId: 1, type: 'ot', isDriverOT: true, status: 'approved',
+      dateFrom: '2026-11-24', dateTo: '2026-11-24', otHours: h15, otMultiplier: 1.5 },
+    { id: 2, userId: 1, type: 'holiday-work', status: 'approved', compensationMode: 'paid',
+      dateFrom: '2026-11-25', dateTo: '2026-11-25', otHours20: h20, otHours30: h30 },
+  ],
+  pDays: [{ date: '2026-11-24', status: 'present', checkIn: '08:00', checkOut: '19:00' },
+          { date: '2026-11-25', status: 'holiday', checkIn: '08:00', checkOut: '19:00' }],
+});
+const gOt = (X, h15, h20, h30, user) => X.computePayroll(user || GDRIVER, GSTART, GEND, 1).otAmount;
+
+test('การันตี OT คนขับ: ชั่วโมง x2/x3 นับเข้าโควตา จ่ายเฉพาะส่วนต่าง (เจ้าของสั่ง 2026-12-11)', () => {
+  for (const [side, X] of both(gWorld(60, 20, 10))) {
+    // รวม 90 ชม. ขาดโควตา 10 ชม. => x1.5 เป็น 70, x2 = 20, x3 = 10
+    // 70*150 + 20*200 + 10*300 = 10500 + 4000 + 3000
+    assert.strictEqual(gOt(X, 60, 20, 10), 17500,
+      `${side} ขาดโควตา 10 ชม.: เติมที่อัตรา x1.5 ไม่ใช่ยก x1.5 เป็น 100 ชม.`);
+  }
+});
+
+test('การันตี OT คนขับ: ส่วนต่างของ x2 = 50 และ x3 = 150 ต่อชั่วโมง', () => {
+  for (const [side, X] of both(gWorld(60, 21, 10))) {
+    assert.strictEqual(gOt(X, 60, 21, 10), 17550, `${side} x2 เพิ่ม 1 ชม. ในโควตา = +50`);
+  }
+  for (const [side, X] of both(gWorld(60, 20, 11))) {
+    assert.strictEqual(gOt(X, 60, 20, 11), 17650, `${side} x3 เพิ่ม 1 ชม. ในโควตา = +150`);
+  }
+});
+
+test('การันตี OT คนขับ: รวมเกินโควตาแล้วจ่ายตามชั่วโมงจริงทุก bucket', () => {
+  for (const [side, X] of both(gWorld(80, 30, 10))) {
+    // รวม 120 ชม. => ไม่มีการเติม: 80*150 + 30*200 + 10*300 = 12000 + 6000 + 3000
+    assert.strictEqual(gOt(X, 80, 30, 10), 21000, `${side} เกินโควตา: ห้ามยก x1.5 ขึ้นไปถึง 100`);
+  }
+});
+
+test('การันตี OT คนขับ: รวมพอดี 100 ชม. จ่ายตามจริง ไม่มีรอยต่อ', () => {
+  for (const [side, X] of both(gWorld(50, 50, 0))) {
+    // 50*150 + 50*200 = 7500 + 10000
+    assert.strictEqual(gOt(X, 50, 50, 0), 17500, `${side} ที่ 100 ชม.พอดี เท่ากับจ่ายตามจริง`);
+  }
+});
+
+test('การันตี OT คนขับ: ไม่มี x2/x3 เลย ผลเท่าเดิมทุกบาท (กันพฤติกรรมเดิมพัง)', () => {
+  for (const [side, X] of both(gWorld(40, 0, 0))) {
+    // ยกเป็น 100 ชม. เหมือนเดิม: 100*150
+    assert.strictEqual(gOt(X, 40, 0, 0), 15000, `${side} โควตายังเป็นพื้นเมื่อมีแต่ x1.5`);
+  }
+});
+
+test('การันตี OT: ไม่ใช่คนขับ ไม่มีพื้นโควตา แม้ช่องจะมีเลขค้างอยู่', () => {
+  const nd = { id: 1, role: 'user', salary: 24000, guaranteedOT: 100 };
+  for (const [side, X] of both(gWorld(10, 0, 0, nd))) {
+    assert.strictEqual(gOt(X, 10, 0, 0, nd), 1500, `${side} 10 ชม. x1.5 = 1500 ไม่มีการเติม`);
+  }
+});
+
+// ยามของยาม (แบบเดียวกับที่ทำไว้ 2026-12-03 ตาม memory feedback_attendance_measurement_traps.md):
+// เอาซอร์สจริงมาทำให้กฎ "ถอยกลับ" ไปนับแต่ชั่วโมง x1.5 แล้วบังคับว่าต้องได้เลขเก่าที่จ่ายเกิน
+// ถ้าวันหลังมีใครถอยกฎนี้ เคส 17500 ข้างบนจะแดง และเคสนี้พิสูจน์ว่ามันแดงเพราะกฎ ไม่ใช่เพราะอย่างอื่น
+test('ยามการันตี OT มีเขี้ยว: กฎที่ถอยกลับไปนับแต่ x1.5 ต้องจ่าย 22000 ไม่ใช่ 17500', () => {
+  const OLD = "const usedOtHours = Object.keys(otHourBuckets).reduce((s, k) => s + (Number(otHourBuckets[k]) || 0), 0);";
+  const BACK = "const usedOtHours = Number(otHourBuckets['1.5']) || 0;";
+  [['client', makeClient, APP_SRC], ['server', makeServer, SERVER_SRC]].forEach(([side, make, src]) => {
+    assert.strictEqual(src.split(OLD).length - 1, 1,
+      `${side}: หาบรรทัดที่จะทำให้ถอยกลับไม่เจอ ⇒ ยามข้อนี้พิสูจน์อะไรไม่ได้ ต้องแก้ยามไม่ใช่ข้ามไป`);
+    const X = make(gWorld(60, 20, 10), src.replace(OLD, BACK));
+    assert.strictEqual(X.computePayroll(GDRIVER, GSTART, GEND, 1).otAmount, 22000,
+      `${side}: กฎเก่าจ่าย 22000 (เกิน 4500) ⇒ เคส 17500 ข้างบนแยกกฎใหม่ออกจากกฎเก่าได้จริง`);
+  });
+});
+
 console.log(`\n${passed} passed${process.exitCode ? ', some FAILED' : ', 0 failed'}`);

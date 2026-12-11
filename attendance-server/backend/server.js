@@ -11790,9 +11790,17 @@ function computePayroll(user, start, end, periodIndex) {
   // requires canOT so a driver removed from OT eligibility does not keep the top-up.
   // 2026-09-24 (owner, round 7): the floor lifts the x1.5 bucket's TOTAL hours, which is then paid
   // once like every bucket (no separately rounded top-up amount). Dual-sync.
+  // 2026-12-11 (เจ้าของสั่ง): โควตานับชั่วโมง OT ทุกอัตรารวมกัน ไม่ใช่เฉพาะ x1.5 ⇒ ชั่วโมง x2/x3
+  // ถูกหักออกจากโควตาด้วย และได้รับเฉพาะส่วนต่างจากอัตรา x1.5 · เมื่อรวมเกินโควตาแล้วชั่วโมงที่ขาด
+  // เป็น 0 เอง ⇒ จ่ายตามชั่วโมงจริงทุก bucket · เหตุผลเต็มและที่มาอยู่ที่ฝาแฝดใน app.js
+  // (applyGuaranteedOtFloor) ซึ่งต้องเป็นตรรกะเดียวกันเสมอตามกฎ DUAL-SYNC
   const guaranteedOT = Number(user.guaranteedOT) || 0;
-  if (user.role === 'driver' && canOT && guaranteedOT > (otHourBuckets['1.5'] || 0)) {
-    otHourBuckets['1.5'] = round2HalfUp(guaranteedOT);
+  if (user.role === 'driver' && canOT && guaranteedOT > 0) {
+    const usedOtHours = Object.keys(otHourBuckets).reduce((s, k) => s + (Number(otHourBuckets[k]) || 0), 0);
+    const shortfallOtHours = round2HalfUp(guaranteedOT - usedOtHours);
+    if (shortfallOtHours > 0) {
+      otHourBuckets['1.5'] = round2HalfUp((Number(otHourBuckets['1.5']) || 0) + shortfallOtHours);
+    }
   }
   const {
     otAmount, otTotalHours, ot15Amount, ot15Hours, ot20Amount, ot20Hours, ot30Amount, ot30Hours,
