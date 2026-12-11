@@ -70,7 +70,7 @@
 // is already bumped on every deploy that touches the front-end -- so this is the deploy round,
 // not a semantic version. The old code set a hardcoded 'v1.0.0' into `.sidebar-footer > div`,
 // an element that does not exist in index.html, so no version was ever actually displayed.
-const APP_BUILD = 197;
+const APP_BUILD = 198;
 function renderBuildLabel() {
   const el = document.getElementById('sidebar-build');
   if (el) el.textContent = 'Build ' + APP_BUILD;
@@ -4921,7 +4921,7 @@ async function saveCarryForwardFromUI(year, opts) {
   // the ✎ audit marks below them show what the SERVER stored (rounded to 3 dp), not what was typed.
   if (currentPage === 'settings') renderSettingsPage();
   if (failed.length) {
-    showToast(L(`Saved with errors: ${failed.join('; ')}`, `บันทึกแล้วแต่มีข้อผิดพลาด: ${failed.join('; ')}`), 'error');
+    showToast(L(`Saved with errors: ${failed.join('; ')}`, `บันทึกแล้วแต่มีข้อผิดพลาด: ${failed.join('; ')}`), 'danger');
   } else {
     showToast(L(`Carry-forward updated for ${changed.length} employee(s)`,
                 `อัปเดตวันยกยอด ${changed.length} คนแล้ว`), 'success');
@@ -5959,7 +5959,7 @@ async function download50TawiXlsx(year) {
     if (!res.ok) {
       let msg = L('Could not generate the Excel file', 'ไม่สามารถสร้างไฟล์ Excel ได้');
       try { const d = await res.json(); if (d.message) msg = d.message; } catch (e) {}
-      showToast(`❌ ${msg}`, 'error');
+      showToast(`❌ ${msg}`, 'danger');
       return;
     }
     const blob = await res.blob();
@@ -5972,7 +5972,7 @@ async function download50TawiXlsx(year) {
     document.body.appendChild(a); a.click(); a.remove();
     URL.revokeObjectURL(url);
   } catch (e) {
-    showToast(`❌ ${L('Could not generate the Excel file', 'ไม่สามารถสร้างไฟล์ Excel ได้')}`, 'error');
+    showToast(`❌ ${L('Could not generate the Excel file', 'ไม่สามารถสร้างไฟล์ Excel ได้')}`, 'danger');
   } finally {
     if (btn) btn.disabled = false;
   }
@@ -7868,8 +7868,8 @@ async function testEmailConfig() {
     });
     const d = await res.json();
     if (d.success) showToast(L('✅ Test email sent!', '✅ ส่งอีเมลทดสอบสำเร็จ!'), 'success');
-    else showToast(`❌ ${d.message}`, 'error');
-  } catch(e) { showToast(`❌ ${e.message}`, 'error'); }
+    else showToast(`❌ ${d.message}`, 'danger');
+  } catch(e) { showToast(`❌ ${e.message}`, 'danger'); }
 }
 
 // F-16 (2026-07-22): no longer computes the payslip numbers here and ships them to the
@@ -7886,7 +7886,7 @@ async function sendPayslipEmail(userId, periodIdx) {
     return;
   }
   if (APP_SETTINGS.payslipEmailEnabled === false) {
-    showToast(L('❌ Payslip email is currently disabled', '❌ การส่งสลิปทางอีเมลถูกปิดใช้งานอยู่'), 'error');
+    showToast(L('❌ Payslip email is currently disabled', '❌ การส่งสลิปทางอีเมลถูกปิดใช้งานอยู่'), 'danger');
     return;
   }
   const cfg = APP_SETTINGS.emailConfig || {};
@@ -7903,9 +7903,9 @@ async function sendPayslipEmail(userId, periodIdx) {
     });
     const d = await res.json();
     if (d.success) showToast(`✅ ${L('Payslip sent to','ส่งสลิปไปที่')} ${emp.email}`, 'success');
-    else if (d.code === 'PAYSLIP_EMAIL_DISABLED') showToast(L('❌ Payslip email is currently disabled', '❌ การส่งสลิปทางอีเมลถูกปิดใช้งานอยู่'), 'error');
-    else showToast(`❌ ${d.message}`, 'error');
-  } catch(e) { showToast(`❌ ${e.message}`, 'error'); }
+    else if (d.code === 'PAYSLIP_EMAIL_DISABLED') showToast(L('❌ Payslip email is currently disabled', '❌ การส่งสลิปทางอีเมลถูกปิดใช้งานอยู่'), 'danger');
+    else showToast(`❌ ${d.message}`, 'danger');
+  } catch(e) { showToast(`❌ ${e.message}`, 'danger'); }
 }
 
 async function saveApprovalRouting() {
@@ -20570,7 +20570,7 @@ async function submitPersonalCar() {
   }
   const date = document.getElementById('personalcar-date').value;
   const reason = document.getElementById('personalcar-reason').value.trim();
-  if (!date) { showToast(L('Please select a date', 'กรุณาระบุวันที่'), 'error'); return; }
+  if (!date) { showToast(L('Please select a date', 'กรุณาระบุวันที่'), 'danger'); return; }
   if (isApprovedFullDayPersonalLeaveDate(date)) {
     showToast(L('This date is full-day leave — daily allowances cannot be claimed',
       'วันนี้เป็นวันลาเต็มวัน — ยื่นเบี้ยรายวันไม่ได้'), 'warning');
@@ -24554,7 +24554,7 @@ async function downloadPayslipXlsx() {
     if (!res.ok) {
       let msg = L('Could not generate the Excel file', 'ไม่สามารถสร้างไฟล์ Excel ได้');
       try { const d = await res.json(); if (d.message) msg = d.message; } catch (e) {}
-      showToast(`❌ ${msg}`, 'error');
+      showToast(`❌ ${msg}`, 'danger');
       return;
     }
     const blob = await res.blob();
@@ -24567,7 +24567,7 @@ async function downloadPayslipXlsx() {
     document.body.appendChild(a); a.click(); a.remove();
     URL.revokeObjectURL(url);
   } catch (e) {
-    showToast(`❌ ${L('Could not generate the Excel file', 'ไม่สามารถสร้างไฟล์ Excel ได้')}`, 'error');
+    showToast(`❌ ${L('Could not generate the Excel file', 'ไม่สามารถสร้างไฟล์ Excel ได้')}`, 'danger');
   } finally {
     if (btn) btn.disabled = false;
   }
@@ -24583,7 +24583,7 @@ async function downloadAllPayslipsXlsx() {
     if (!res.ok) {
       let msg = L('Could not generate the Excel file', 'ไม่สามารถสร้างไฟล์ Excel ได้');
       try { const d = await res.json(); if (d.message) msg = d.message; } catch (e) {}
-      showToast(`❌ ${msg}`, 'error');
+      showToast(`❌ ${msg}`, 'danger');
       return;
     }
     const blob = await res.blob();
@@ -24596,7 +24596,7 @@ async function downloadAllPayslipsXlsx() {
     document.body.appendChild(a); a.click(); a.remove();
     URL.revokeObjectURL(url);
   } catch (e) {
-    showToast(`❌ ${L('Could not generate the Excel file', 'ไม่สามารถสร้างไฟล์ Excel ได้')}`, 'error');
+    showToast(`❌ ${L('Could not generate the Excel file', 'ไม่สามารถสร้างไฟล์ Excel ได้')}`, 'danger');
   } finally {
     if (btn) btn.disabled = false;
   }
