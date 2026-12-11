@@ -624,4 +624,77 @@ test('handler ดึงของจริงมาใหม่ ไม่เช�
   }
 });
 
+
+// ===== ชุดที่ 7: ตัวแปลข้อความปฏิเสธจากหลังบ้าน (2026-12-11 เจ้าของสั่ง) =====
+// ยามชุดนี้ **รันฟังก์ชันจริง** ไม่ใช่จับข้อความ และดึงรายการ code จาก server.js เอง
+// ⇒ เพิ่ม code ใหม่ที่หลังบ้านแล้วลืมแปล ยามแดงทันที (นี่คือดริฟต์ที่ชุดนี้ตั้งใจจับ)
+const ERR_FN_SRC = extractFunction(APP_SRC, 'retroAttachErrorText');
+
+function runErrText() {
+  const ctx = {
+    L: (en) => en,
+    _retroAttachInput: { accept: '.jpg,.jpeg,.png,.gif,.webp,.pdf,.doc,.docx,.xls,.xlsx' },
+  };
+  vm.createContext(ctx);
+  vm.runInContext(ERR_FN_SRC + '; globalThis.__f = retroAttachErrorText;', ctx);
+  return ctx.__f;
+}
+const FALLBACK = 'Could not attach the file. Please try again.';
+
+test('ทุก code ที่ route ส่งมา มีคำแปลเป็นของตัวเอง ไม่ตกไปที่ข้อความสำรอง', () => {
+  const codes = [...new Set([...SERVER_SRC.matchAll(/code: *'(attach-[a-z-]+)'/g)].map(m => m[1]))];
+  assert.ok(codes.length >= 6, `ควรเจอ code อย่างน้อย 6 ตัวใน server.js แต่เจอ ${codes.length}`);
+  const f = runErrText();
+  for (const c of codes) {
+    const out = f(400, c);
+    assert.ok(typeof out === 'string' && out.trim() !== '', `code ${c} ไม่ได้ข้อความกลับมา`);
+    assert.notStrictEqual(out, FALLBACK,
+      `code ${c} ตกไปที่ข้อความสำรอง -- หลังบ้านส่ง code นี้มาแต่ตัวแปลไม่รู้จัก`);
+  }
+});
+
+test('คำตอบที่ไม่มี code แปลตามรหัส HTTP และรหัสที่ไม่รู้จักตกไปที่ข้อความสำรอง', () => {
+  const f = runErrText();
+  for (const s of [401, 403, 404, 413, 429, 503]) {
+    assert.notStrictEqual(f(s, ''), FALLBACK, `HTTP ${s} ยังไม่มีคำแปลของตัวเอง`);
+  }
+  assert.strictEqual(f(500, ''), FALLBACK, 'HTTP 500 ควรใช้ข้อความสำรอง');
+  assert.strictEqual(f(418, 'something-new'), FALLBACK, 'code ที่ไม่รู้จักควรใช้ข้อความสำรอง');
+});
+
+test('ชนิดไฟล์ที่ไม่รองรับบอกรายการนามสกุล และดึงจาก accept ไม่ใช่สำเนาใหม่', () => {
+  const f = runErrText();
+  const out = f(400, 'upload-bad-type');
+  assert.ok(/PDF/.test(out) && /JPG/.test(out), `ต้องบอกนามสกุลที่รองรับ แต่ได้: ${out}`);
+  assert.ok(!/\./.test(out.split(': ')[1] || ''), 'ไม่ควรมีจุดนำหน้านามสกุล');
+  // ห้ามประกาศรายการนามสกุลเป็นสำเนาที่สามในฟังก์ชันนี้
+  assert.ok(/_retroAttachInput[\s\S]*accept/.test(ERR_FN_SRC),
+    'ต้องดึงรายการนามสกุลจาก accept ของช่องเลือกไฟล์ ไม่ใช่พิมพ์สำเนาใหม่');
+  assert.ok(!/'jpg'|"jpg"/.test(ERR_FN_SRC), 'เจอสำเนารายการนามสกุลในฟังก์ชัน');
+});
+
+test('เส้นทางล้มเหลวต้องแปลก่อนขึ้น toast ไม่ส่ง message ของหลังบ้านตรงๆ', () => {
+  const picked = extractFunction(APP_SRC, 'onRetroAttachFilePicked');
+  assert.ok(/retroAttachErrorText\(res\.status, data\.code\)/.test(picked),
+    'ต้องแปลด้วย code ที่ route ส่งมา');
+  assert.ok(/retroAttachErrorText\(up\.status,/.test(picked),
+    'ขั้นอัปโหลดก็ต้องแปล ไม่ใช่แปลแค่ขั้นแนบ');
+  assert.ok(!/data\.message/.test(picked),
+    'ยังมี data.message -- ข้อความอังกฤษของหลังบ้านจะขึ้น toast บนหน้าจอภาษาไทย/ญี่ปุ่น');
+  assert.ok(!/upData\.message/.test(picked), 'ยังมี upData.message');
+});
+
+test('ข้อความทุกตัวในตัวแปลมีคีย์ภาษาญี่ปุ่น', () => {
+  const ctx = { window: {} };
+  vm.createContext(ctx);
+  vm.runInContext(fs.readFileSync(path.join(ROOT, 'attendance/lang/ja.js'), 'utf8'), ctx);
+  const JA = ctx.window.LANG_JA;
+  const keys = [...ERR_FN_SRC.matchAll(/L\('((?:[^'\\]|\\.)*)'/g)].map(m => m[1]);
+  assert.ok(keys.length >= 12, `ควรเจอข้อความอย่างน้อย 12 ตัวในตัวแปล แต่เจอ ${keys.length}`);
+  for (const k of keys) {
+    assert.ok(typeof JA[k] === 'string' && JA[k].trim() !== '', `ja.js ขาดคีย์: ${k}`);
+    assert.notStrictEqual(JA[k], k, `ja.js คีย์ "${k}" ยังเป็นอังกฤษตัวเดิม`);
+  }
+});
+
 console.log(`\n${passed} passed`);

@@ -70,7 +70,7 @@
 // is already bumped on every deploy that touches the front-end -- so this is the deploy round,
 // not a semantic version. The old code set a hardcoded 'v1.0.0' into `.sidebar-footer > div`,
 // an element that does not exist in index.html, so no version was ever actually displayed.
-const APP_BUILD = 196;
+const APP_BUILD = 197;
 function renderBuildLabel() {
   const el = document.getElementById('sidebar-build');
   if (el) el.textContent = 'Build ' + APP_BUILD;
@@ -4555,6 +4555,10 @@ function isShortenableApprovedLeave(l, asOfYmd) {
 // server.js เหนือ const ชื่อเดียวกัน
 const ATTACHABLE_LEAVE_TYPES = new Set(['sick', 'ot', 'driver-ot', 'holiday-work']);
 
+// 2026-12-08 (เจ้าของสั่ง): แนบไฟล์ย้อนหลังได้เฉพาะใบที่ `approved` แล้ว -- ใบที่ยัง pending
+// แก้ไฟล์แนบได้อยู่แล้วผ่าน saveLeaveEdit() จึงไม่ต้องมีทางที่สอง · ของเดิมพังตรงที่ไม่มีทาง
+// แนบย้อนหลังเลย: พนักงานที่ใบอนุมัติไปแล้วต้องไปขอให้ฝ่ายบัญชีแก้ให้ ซึ่งไม่มีร่องรอยว่าใครแก้
+// (เหตุผลฉบับเต็มอยู่ใน server.js เหนือสำเนาของฟังก์ชันนี้ -- สองฝั่งต้องอ่านรู้เรื่องด้วยตัวเอง)
 // DUAL-SYNC กับสำเนาใน server.js -- ตัวนี้คุมว่าปุ่ม "แนบไฟล์/เปลี่ยนไฟล์" จะโชว์ไหม และฝั่งนั้น
 // ใช้ตัวเดียวกันเป็นด่านจริง ⇒ แก้ข้างเดียวแล้วหน้าจอจะโกหก
 // ยาม: tests/retro-attachment.test.js
@@ -23484,6 +23488,75 @@ let _retroAttachBusy = false;
 // 2026-12-08: ขั้นตอนคือ เลือกไฟล์ -> อัปโหลดผ่าน /api/upload ตัวเดิม -> เรียก route ใหม่
 // ไม่สร้างทางอัปโหลดใหม่ เพราะ /api/upload เป็นที่เดียวที่บันทึกว่าใครอัปโหลดไฟล์นี้ลง
 // uploadOwners.json จาก JWT ที่ตรวจแล้ว ซึ่งเป็นสิ่งที่ด่านฝั่งเซิร์ฟเวอร์ใช้ตรวจ
+// 2026-12-11 (เจ้าของสั่ง): ข้อความปฏิเสธที่หลังบ้านส่งมาเป็นภาษาอังกฤษดิบ และเดิมถูกโยนขึ้น
+// toast ตรงๆ ด้วย `data.message` ⇒ ผู้ใช้ภาษาไทย/ญี่ปุ่นเห็นประโยคอังกฤษกลางหน้าจอภาษาตัวเอง
+// และบางประโยคพูดภาษาโปรแกรมเมอร์ ("must be a filename returned by /api/upload") ซึ่งผู้ใช้
+// ทำอะไรกับมันไม่ได้ · ของเดิมพังตรงนี้: กฎ 3 ภาษาของโปรเจกต์ครอบเฉพาะข้อความที่หน้าเว็บเขียนเอง
+// จึงไม่เคยครอบข้อความที่เดินทางมาจากหลังบ้าน
+//
+// แปลโดยอ้าง `code` ที่ route ส่งมา **ไม่ใช่จับคำจากข้อความ** -- ข้อความอังกฤษเปลี่ยนเมื่อไร
+// การจับคำจะพังเงียบ ส่วน code เป็นสัญญาที่ยามพินไว้สองฝั่ง · คำตอบที่ไม่มี code (503/404/401/
+// 429/413) อ้างรหัส HTTP แทน · ไม่แก้ที่หลังบ้าน เพราะข้อความชุดนั้นใช้ร่วมกับอีกหลายสิบ route
+// การแปลที่นั่นเป็นงานคนละขนาดและเปลี่ยนสัญญาของ API ที่หน้าอื่นอ่านอยู่
+// ยาม: tests/retro-attachment.test.js
+function retroAttachErrorText(status, code) {
+  switch (code) {
+    case 'attach-not-owner':
+      return L('You can only attach a file to your own request',
+        'แนบไฟล์ได้เฉพาะคำขอของตัวเองเท่านั้น');
+    case 'attach-not-uploader':
+      return L('You can only attach a file you uploaded yourself',
+        'แนบได้เฉพาะไฟล์ที่คุณอัปโหลดเองเท่านั้น');
+    case 'attach-not-eligible':
+      return L('This request cannot take an attachment',
+        'คำขอนี้แนบไฟล์ไม่ได้');
+    case 'attach-missing-file':
+      return L('That uploaded file is no longer on the server. Please choose it again.',
+        'ไฟล์ที่อัปโหลดไว้ไม่อยู่ในระบบแล้ว กรุณาเลือกไฟล์ใหม่อีกครั้ง');
+    case 'attach-bad-filename':
+      // ข้อความต้นทางคือ "attachment must be a filename returned by /api/upload" ซึ่งบอกชื่อ
+      // endpoint ให้ผู้ใช้ฟัง และยังบอกผิดด้วย: ชื่อที่ถูกปฏิเสธ**เป็น**ชื่อที่ /api/upload คืนมา
+      // สาเหตุจริงคือชื่อไฟล์ยาวเกินเพดานของด่าน ⇒ บอกทางออกที่ผู้ใช้ทำได้แทน
+      return L('That file name cannot be used. Please rename the file to something shorter and try again.',
+        'ชื่อไฟล์นี้ใช้ไม่ได้ กรุณาเปลี่ยนชื่อไฟล์ให้สั้นลงแล้วลองใหม่');
+    case 'attach-forbidden':
+      return L('You do not have permission to attach a file to this request',
+        'คุณไม่มีสิทธิ์แนบไฟล์กับคำขอนี้');
+    case 'upload-bad-type': {
+      // รายการนามสกุลดึงจาก accept ของช่องเลือกไฟล์ที่มีอยู่แล้ว ไม่ประกาศสำเนาที่สามในไฟล์นี้
+      // (สำเนาที่หนึ่งคือ UPLOAD_ALLOWED_EXT ในหลังบ้าน ที่สองคือ accept ด้านล่าง)
+      const exts = String(_retroAttachInput && _retroAttachInput.accept || '')
+        .split(',').map(s => s.trim().replace(/^\./, '').toUpperCase()).filter(Boolean).join(', ');
+      return L('That file type cannot be attached. Supported: ',
+        'ชนิดไฟล์นี้แนบไม่ได้ · รองรับ: ') + exts;
+    }
+  }
+  switch (status) {
+    case 401:
+      return L('Your session has expired. Please sign in again.',
+        'เซสชันหมดอายุ กรุณาเข้าสู่ระบบใหม่');
+    case 403:
+      return L('You do not have permission to attach a file to this request',
+        'คุณไม่มีสิทธิ์แนบไฟล์กับคำขอนี้');
+    case 404:
+      return L('This request no longer exists.',
+        'ไม่พบคำขอนี้ อาจถูกลบไปแล้ว');
+    case 413:
+      return L('The file is larger than the server accepts.',
+        'ไฟล์ใหญ่เกินกว่าที่ระบบรับได้');
+    case 429:
+      return L('Too many uploads. Please wait a moment and try again.',
+        'อัปโหลดบ่อยเกินไป กรุณารอสักครู่แล้วลองใหม่');
+    case 503:
+      return L('The service is temporarily unavailable. Please try again.',
+        'ระบบไม่พร้อมใช้งานชั่วคราว กรุณาลองใหม่อีกครั้ง');
+  }
+  // ข้อความสำรองต้องผ่าน L() ด้วย -- ถ้าหลังบ้านตอบด้วยอะไรที่ไม่ใช่ JSON (พร็อกซีตอบ 502)
+  // ผู้ใช้ภาษาญี่ปุ่นจะได้ SyntaxError ดิบๆ บน toast ซึ่งเป็นรอยเดิมที่กฎ 3 ภาษามีไว้กัน
+  return L('Could not attach the file. Please try again.',
+    'แนบไฟล์ไม่สำเร็จ กรุณาลองใหม่');
+}
+
 async function attachToApprovedLeave(id) {
   // 2026-12-08 (รีวิว Task 5 จับได้): ด่านนี้ต้องมาก่อนทุกอย่าง เหมือน shortenLeave() ที่เป็น
   // ฟีเจอร์พี่น้องกัน · บัญชี observer ยังล็อกอินได้และยังเห็นปุ่ม 📎 ของใบตัวเอง แต่ middleware
@@ -23535,19 +23608,18 @@ async function onRetroAttachFilePicked() {
                  'x-filename': encodeURIComponent(file.name) },
       body: file,
     });
-    // 2026-12-08 (รีวิวชี้ · ผมตัดสินเอง): ข้อความสำรองต้องผ่าน L() ด้วย -- ถ้าเซิร์ฟเวอร์ไม่ส่ง
-    // message มา หรือตอบด้วยอะไรที่ไม่ใช่ JSON (พร็อกซีตอบ 413/502) ผู้ใช้ภาษาญี่ปุ่นจะได้
-    // ข้อความอังกฤษหรือ SyntaxError ดิบๆ บน toast ซึ่งเป็นรอยเดิมที่กฎ 3 ภาษามีไว้กัน
-    const FAILED = () => L('Could not attach the file. Please try again.',
-      'แนบไฟล์ไม่สำเร็จ กรุณาลองใหม่');
     const upData = await up.json().catch(() => ({ success: false }));
-    if (!upData.success) throw new Error(upData.message || FAILED());
+    // /api/upload ไม่ส่ง `code` มา และ 400 ของมันมีสาเหตุเดียวคือนามสกุลไม่อยู่ในรายการที่อนุญาต
+    // ⇒ ตั้งรหัสแทนให้ตรงนี้ แทนการจับคำจากข้อความอังกฤษของมัน
+    if (!upData.success) {
+      throw new Error(retroAttachErrorText(up.status, up.status === 400 ? 'upload-bad-type' : ''));
+    }
     const res = await apiFetch(`/api/leaves/${id}/attachment`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ attachment: upData.filename, attachmentName: file.name }),
     });
     const data = await res.json().catch(() => ({ success: false }));
-    if (!data.success) throw new Error(data.message || FAILED());
+    if (!data.success) throw new Error(retroAttachErrorText(res.status, data.code));
     const i = DATA_LEAVES.findIndex(x => x.id === id);
     if (i >= 0) DATA_LEAVES[i] = data.leave;
     showToast(L('File attached', 'แนบไฟล์แล้ว'), 'success');
