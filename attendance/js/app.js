@@ -70,7 +70,7 @@
 // is already bumped on every deploy that touches the front-end -- so this is the deploy round,
 // not a semantic version. The old code set a hardcoded 'v1.0.0' into `.sidebar-footer > div`,
 // an element that does not exist in index.html, so no version was ever actually displayed.
-const APP_BUILD = 195;
+const APP_BUILD = 196;
 function renderBuildLabel() {
   const el = document.getElementById('sidebar-build');
   if (el) el.textContent = 'Build ' + APP_BUILD;
@@ -26065,6 +26065,30 @@ function initHikvisionLive() {
         if (currentPage === 'leave') renderLeaveHistory();
         if (currentPage === 'my-requests') renderMyRequests();
         if (currentPage === 'approval') renderApprovals();
+      }
+      // 2026-12-08: เจ้าของใบแนบไฟล์ย้อนหลังจากแท็บหนึ่ง แท็บอื่นที่เปิดหน้าเดิมค้างอยู่ต้องเห็น
+      // ด้วย ไม่ใช่รอรีโหลด -- บทเรียนเดียวกับที่คอมเมนต์เหนือ LEAVES_ATTACHMENTS_CLEARED
+      // เขียนไว้เองว่า backend ยิงข้อความที่ไม่มี handler ฝั่งนี้เลยมาก่อน
+      //
+      // ข้อความนี้ **ไม่พาใบมาด้วย** มีแค่ id กับ userId เพราะ broadcast() ฝั่งเซิร์ฟเวอร์ส่งก้อน
+      // เดียวกันให้ทุก client ไม่ย่อตามสิทธิ์ ⇒ ใส่ใบลงไปคือยิง reason/note/ชื่อไฟล์แนบของเพื่อน
+      // ร่วมงานให้ทุกคน ซึ่งกฎของเจ้าของ 2026-08-13 (คอมเมนต์เหนือ PUBLIC_LEAVE_FIELDS) ห้ามไว้
+      // ⇒ คนที่มีสิทธิ์เห็นไปดึงของจริงจาก GET /api/leaves ที่ผ่าน auth แล้วเอง · วิธีเดียวกับ
+      // สาขา isWithdrawnLeaveStatus ใน handler LEAVE_UPDATED ข้างบนที่ทำอย่างนี้ด้วยเหตุผลเดียวกัน
+      //
+      // ใครต้องดึง: เจ้าของใบ (เห็นใบตัวเองเต็มใบ) และ md/accounting/manager (เห็นทุกใบเต็มใบ)
+      // ส่วนพนักงานคนอื่นไม่ต้องทำอะไรเลย เพราะฉบับที่เขาถืออยู่ไม่มีฟิลด์ไฟล์แนบตั้งแต่ต้น
+      if (data.type === 'LEAVE_ATTACHMENT_UPDATED') {
+        const seesFullRecord = !!currentUser &&
+          (data.userId === currentUser.id || isMdAccountingView() || actingRoles().includes('manager'));
+        if (seesFullRecord) {
+          loadLeavesFromBackend().then(() => {
+            if (currentPage === 'leave') renderLeaveHistory();
+            if (currentPage === 'my-requests') renderMyRequests();
+            if (currentPage === 'approval') renderApprovals();
+            if (currentLeaveDetailId === data.id) showLeaveDetail(data.id);
+          });
+        }
       }
       if (data.type === 'FINALIZE_UPDATED') {
         // Accounting confirming/editing PIT, or MD approving/revoking, should update the other

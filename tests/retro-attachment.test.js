@@ -579,4 +579,33 @@ test('ยาม busy อยู่ทั้งตอนเริ่มกดแ�
   }
 });
 
+// ---------- ชุดที่ 6: ข้อความ WebSocket ----------
+// ยามชุดนี้จับข้อความ **โดยเจตนา** เพราะ handler อยู่ในคลอเชอร์ของ onmessage ที่แตะ DOM
+// ดึงมารันเดี่ยวไม่ได้ · แต่ข้อที่สำคัญที่สุดรันเทียบได้จริง: ชื่อ type ต้องตรงกันสองฝั่ง
+// (บั๊กที่คอมเมนต์เหนือ LEAVES_ATTACHMENTS_CLEARED ใน app.js บอกว่าเคยเกิดจริง คือ
+//  backend ยิงข้อความที่ฝั่งหน้าเว็บไม่มี handler เลย -- เงียบ ไม่มีใครรู้)
+console.log('\nข้อความ WebSocket');
+test('ชื่อ type ที่ server ยิง กับที่ app.js รับ ต้องเป็นสตริงเดียวกัน', () => {
+  assert.ok(SERVER_SRC.includes("type: 'LEAVE_ATTACHMENT_UPDATED'"),
+    'server.js ยังไม่ broadcast LEAVE_ATTACHMENT_UPDATED (Task 4)');
+  assert.ok(APP_SRC.includes("data.type === 'LEAVE_ATTACHMENT_UPDATED'"),
+    'app.js ยังไม่มี handler ของ LEAVE_ATTACHMENT_UPDATED');
+});
+test('handler ดึงของจริงมาใหม่ ไม่เชื่อค่าในข้อความ และวาดซ้ำทุกหน้าที่โชว์ใบนั้นได้', () => {
+  const i = APP_SRC.indexOf("data.type === 'LEAVE_ATTACHMENT_UPDATED'");
+  assert.notStrictEqual(i, -1);
+  const block = APP_SRC.slice(i, i + 900);
+  // ข้อความนี้ไม่พาใบมา (กฎความเป็นส่วนตัวของเจ้าของ 2026-08-13) ⇒ handler ต้องไปดึงของจริง
+  assert.ok(/loadLeavesFromBackend\(\)/.test(block),
+    'ต้องดึงใบจาก GET /api/leaves ที่ผ่าน auth แล้ว ไม่ใช่อ่านจาก data.leave');
+  assert.ok(!/data\.leave/.test(block),
+    'ห้ามอ่าน data.leave -- ข้อความนี้ไม่มีใบ และถ้ามีก็แปลว่าฝั่ง server รั่วข้อมูลแล้ว');
+  // ต้องกรองว่าใครมีสิทธิ์เห็นใบเต็มใบ ไม่ใช่ให้ทุกคนยิง GET /api/leaves ทุกครั้งที่มีใครแนบไฟล์
+  assert.ok(/data\.userId === currentUser\.id/.test(block) && /isMdAccountingView\(\)/.test(block),
+    'ต้องดึงเฉพาะเจ้าของใบและคนที่เห็นทุกใบเต็มใบ');
+  for (const fn of ['renderLeaveHistory', 'renderMyRequests', 'renderApprovals', 'showLeaveDetail']) {
+    assert.ok(block.includes(`${fn}(`), `handler ยังไม่วาดซ้ำ ${fn}`);
+  }
+});
+
 console.log(`\n${passed} passed`);
