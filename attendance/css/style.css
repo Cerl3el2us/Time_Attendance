@@ -3018,6 +3018,12 @@ tr.finalize-row-confirmed:hover td {
 [data-theme="dark"] [style*="background: rgb(245, 243, 255)"] { background: rgba(139,92,246,0.12) !important; }
 [data-theme="dark"] [style*="background:#f0f9ff"],
 [data-theme="dark"] [style*="background: rgb(240, 249, 255)"] { background: rgba(14,165,233,0.12) !important; }
+/* 2026-12-13: ป้ายชนิดคำขอ Upcountry ยังเป็นพื้นขาว และ "แจ้งกลับดึก" ตัวหนังสือม่วงเข้มบนพื้นเข้ม */
+[data-theme="dark"] [style*="background:#ecfdf5"],
+[data-theme="dark"] [style*="background: rgb(236, 253, 245)"] { background: rgba(16,185,129,0.12) !important; }
+[data-theme="dark"] [style*=";color:#6d28d9"],
+[data-theme="dark"] [style^="color:#6d28d9"],
+[data-theme="dark"] [style*="; color: rgb(109, 40, 217)"] { color: #c4b5fd !important; }
 /* #fff bare-white must be anchored first (before any #fffXXX rule below), since
    [style*="background:#fff"] would otherwise substring-match #fffbeb/#fff7ed/#fffbf7/#fffef0 too */
 [data-theme="dark"] [style*="background:#fff;"],
@@ -5215,3 +5221,17 @@ html:not([data-theme="dark"]) [style*="; color: rgb(16, 185, 129)"] { color: #04
 .ucs-toggle button { border: none; background: transparent; color: var(--text-muted); font: inherit; font-size: 13px; font-weight: 700; padding: 7px 14px; min-height: 36px; border-radius: 7px; cursor: pointer; }
 .ucs-toggle button[aria-pressed="true"] { background: var(--border); color: var(--text); }
 .ucs-datehead { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; padding: 12px 14px; }
+
+/* ===== จอแคบ 320-360px (2026-12-13 ตรวจด้วย Playwright) ===== */
+/* ตารางเลขไมล์ถูกตัดคอลัมน์ระยะทาง: หัวตารางไม่ยอมตัดบรรทัดและช่องกว้างเกิน */
+@media (max-width: 360px) {
+  .mls-table th, .mls-table td { padding: 8px 3px; }
+  .mls-table th:first-child, .mls-table td:first-child { padding-left: 8px; }
+  .mls-table th:last-child, .mls-table td:last-child { padding-right: 8px; }
+  .mls-table th.mls-num { white-space: normal; }
+}
+/* แถบบน: ปุ่มผู้ใช้ด้านขวายื่นเลยขอบจอ 320px */
+@media (max-width: 340px) {
+  .topbar { padding-left: 8px; padding-right: 8px; }
+  .topbar-right { gap: 3px; }
+}
