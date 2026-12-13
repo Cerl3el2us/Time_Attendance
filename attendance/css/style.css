@@ -5145,3 +5145,9 @@ html:not([data-theme="dark"]) [style*="; color: rgb(217, 119, 6)"] { color: #b45
 
 /* ป้าย role บนหัวโปรไฟล์ที่เป็นพื้นไล่สีน้ำเงิน */
 [style*="linear-gradient(135deg"] .role-badge { background: rgba(15,23,42,0.72); }
+
+html:not([data-theme="dark"]) [style^="color:#64748b"],
+html:not([data-theme="dark"]) [style*=";color:#64748b"],
+html:not([data-theme="dark"]) [style*="; color:#64748b"],
+html:not([data-theme="dark"]) [style^="color: rgb(100, 116, 139)"],
+html:not([data-theme="dark"]) [style*="; color: rgb(100, 116, 139)"] { color: var(--text-muted) !important; }
