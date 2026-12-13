@@ -69,7 +69,7 @@ test('หน้าสรุป: เอาเฉพาะรอบนั้น �
   const g = plain(groups(null));
   assert.deepStrictEqual(g.map(x => [x.user.id, x.rows.map(r => r.date), x.totalKm, x.totalPay]), [
     [2, ['2026-12-20'], 60, 0],
-    [1, ['2026-11-21', '2026-11-25'], 400, 150],
+    [1, ['2026-11-21', '2026-11-25'], 400, 0],
   ]);
   assert.deepStrictEqual(g[1].rows[0], { date: '2026-11-21', start: 0, end: 100, km: 100, pay: 0, pending: false });
   assert.strictEqual(g[1].rows[1].pending, true);
@@ -94,6 +94,25 @@ test('มีหน้าและเมนู และเมนูซ่อน�
   ctx.isAllowanceEligible = (e, role) => role === 'driver';
   assert.deepStrictEqual(['md', 'accounting', 'manager', 'superadmin', 'driver', 'user', 'marketing']
     .map(ctx.canSeeMileageSummary), [true, true, true, true, true, false, false]);
+});
+
+// 2026-12-13 (ตรวจบั๊ก): ตั้งแต่ใบสั้นเป็น approved ทันที ตัวนับ "กี่ครั้ง" นับวันที่ไม่มีเงินรวมไปด้วย
+test('ตัวนับ Long Distance บนแดชบอร์ดและรายงาน นับเฉพาะใบที่มีเบี้ย (ตรงกับสลิป)', () => {
+  const f = load(APP, 'isPaidLongDistance').isPaidLongDistance;
+  assert.deepStrictEqual([{ longDistanceAllowance: 150 }, { longDistanceAllowance: 0 }, {}].map(f), [true, false, false]);
+  const counting = APP.split('\n').filter(l => /const (ldLeaves|ldCount|longDistanceCount) = .*DATA_LEAVES/.test(l));
+  assert.strictEqual(counting.length, 3);
+  for (const line of counting) {
+    const at = APP.indexOf(line);
+    assert.ok(APP.slice(at, at + 320).includes('isPaidLongDistance(l)'), line.trim());
+  }
+});
+
+test('ยอดเงินบนหัวการ์ดไม่รวมใบที่ยังรออนุมัติ แต่แถวยังแสดงยอดพร้อมป้าย', () => {
+  const ctx = load(APP, 'isVoidLeaveStatus', 'mileageSummaryGroups');
+  const g = ctx.mileageSummaryGroups([ld(1, 1, '2026-12-01', 0, 400, 'pending-accounting', 150),
+    ld(2, 1, '2026-12-02', 400, 700, 'approved', 150)], USERS, '2026-11-21', '2026-12-20', null);
+  assert.deepStrictEqual(plain([g[0].totalPay, g[0].rows.map(r => r.pay)]), [150, [150, 150]]);
 });
 
 console.log(`\nmileage-record: ${passed} passed`);

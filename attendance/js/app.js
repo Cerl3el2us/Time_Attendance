@@ -70,7 +70,7 @@
 // is already bumped on every deploy that touches the front-end -- so this is the deploy round,
 // not a semantic version. The old code set a hardcoded 'v1.0.0' into `.sidebar-footer > div`,
 // an element that does not exist in index.html, so no version was ever actually displayed.
-const APP_BUILD = 204;
+const APP_BUILD = 205;
 function renderBuildLabel() {
   const el = document.getElementById('sidebar-build');
   if (el) el.textContent = 'Build ' + APP_BUILD;
@@ -4516,6 +4516,11 @@ function mdApprovedPeriodInRange(dateFrom, dateTo, userId) {
 // Dual-sync with server.js isAutoRecordedMileage.
 function isAutoRecordedMileage(l) {
   return !!(l && l.type === 'long-distance' && l.status === 'approved' && !l.approver && !(l.longDistanceAllowance > 0));
+}
+// 2026-12-13 (ตรวจบั๊ก): "Long Distance กี่ครั้ง" นับเฉพาะวันที่ได้เบี้ย ตรงกับสลิปเงินเดือน
+// ของเดิมนับทุกใบที่ approved ซึ่งตอนนี้รวมใบบันทึกเลขไมล์ที่ไม่มีเงินด้วย
+function isPaidLongDistance(l) {
+  return l.longDistanceAllowance > 0;
 }
 function isLegacyAutoApprovedPersonalCar(l) {
   return !!(l && l.type === 'personal-car' && l.status === 'approved' && !l.approver);
@@ -12956,7 +12961,7 @@ function renderDashboard() {
   const longDistanceCount = DATA_LEAVES.filter(l =>
     l.userId === currentUser.id && l.type === 'long-distance' && l.status === 'approved' &&
     l.dateFrom >= startStr && l.dateFrom <= endStr &&
-    !isCompanyTripDay(l.dateFrom)
+    isPaidLongDistance(l) && !isCompanyTripDay(l.dateFrom)
   ).length;
 
   // 2026-08-16 (Opus audit L-5 + user confirmation): use the same eligibility table that
@@ -15429,7 +15434,7 @@ function mileageSummaryGroups(leaves, users, startStr, endStr, onlyUserId) {
     const user = users.find(u => u.id === userId);
     if (!user) return;
     rows.sort((a, b) => a.date.localeCompare(b.date));
-    groups.push({ user, rows, totalKm: rows.reduce((n, r) => n + r.km, 0), totalPay: rows.reduce((n, r) => n + r.pay, 0) });
+    groups.push({ user, rows, totalKm: rows.reduce((n, r) => n + r.km, 0), totalPay: rows.reduce((n, r) => n + (r.pending ? 0 : r.pay), 0) });
   });
   const empNo = g => parseInt(g.user.employeeNo, 10) || 0;
   return groups.sort((a, b) => empNo(a) - empNo(b) || String(a.user.name).localeCompare(String(b.user.name)));
@@ -15942,7 +15947,7 @@ function showReportDetail(userId) {
   // 2026-09-24: includes paid Holiday Work OT (reportOtRecords).
   const otLeaves = canOTRpt ? reportOtRecords(u, startStr, endStr) : [];
   const otDays   = otLeaves.length;
-  const ldLeaves = canLongDistRpt ? DATA_LEAVES.filter(l=>l.userId===u.id&&l.type==='long-distance'&&l.status==='approved'&&l.dateFrom>=startStr&&l.dateFrom<=endStr&&!isCompanyTripDay(l.dateFrom)) : [];
+  const ldLeaves = canLongDistRpt ? DATA_LEAVES.filter(l=>l.userId===u.id&&l.type==='long-distance'&&l.status==='approved'&&l.dateFrom>=startStr&&l.dateFrom<=endStr&&isPaidLongDistance(l) && !isCompanyTripDay(l.dateFrom)) : [];
   const ldCount  = ldLeaves.length;
   const pcLeaves = canPersonalCarRpt ? DATA_LEAVES.filter(l=>l.userId===u.id&&l.type==='personal-car'&&l.status==='approved'&&l.dateFrom>=startStr&&l.dateFrom<=endStr&&!isCompanyTripDay(l.dateFrom)) : [];
   const pcCount  = pcLeaves.length;
@@ -16000,7 +16005,7 @@ function showReportDetailYearly(userId, year) {
   const yearEndStr   = periods.length ? periods[periods.length - 1].stats.endStr : '';
   const ldCount = (canLongDistRpt && yearStartStr) ? DATA_LEAVES.filter(l =>
     l.userId === u.id && l.type === 'long-distance' && l.status === 'approved' &&
-    l.dateFrom >= yearStartStr && l.dateFrom <= yearEndStr && !isCompanyTripDay(l.dateFrom)
+    l.dateFrom >= yearStartStr && l.dateFrom <= yearEndStr && isPaidLongDistance(l) && !isCompanyTripDay(l.dateFrom)
   ).length : 0;
 
   const sb = (icon, label, val, color) =>
