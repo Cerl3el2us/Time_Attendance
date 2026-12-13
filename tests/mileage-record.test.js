@@ -140,4 +140,26 @@ test('หลังบ้าน: ยกเลิกใบเลขไมล์ท
   for (const k of ['mileageStart', 'mileageEnd', 'distanceKm']) assert.ok(log[0].includes(k), k);
 });
 
+// 2026-12-13 (เจ้าของสั่ง "แก้เลย"): รอบที่ล็อก/บัญชี confirm แล้ว ไม่โชว์ปุ่มยกเลิกที่กดแล้วถูกปฏิเสธ
+test('ใบเลขไมล์ไม่มีเบี้ย: ปิดปุ่มยกเลิกเมื่อรอบล็อกหรือ confirm แล้ว (MD อนุมัติรอบไม่ปิด ตรงกับหลังบ้าน)', () => {
+  const ctx = load(APP, 'isAutoRecordedMileage', 'autoMileageCancelBlockCode');
+  const rec = { type: 'long-distance', status: 'approved', approver: null, longDistanceAllowance: 0, dateFrom: '2026-12-01', userId: 1 };
+  const codes = ['period-locked', 'period-confirmed', 'period-frozen', ''].map(reason => {
+    ctx.payPeriodBlockedForRange = () => ({ blocked: !!reason, reason });
+    return ctx.autoMileageCancelBlockCode(rec);
+  });
+  assert.deepStrictEqual(codes, ['period-locked', 'period-confirmed', '', '']);
+  ctx.payPeriodBlockedForRange = () => ({ blocked: true, reason: 'period-locked' });
+  assert.strictEqual(ctx.autoMileageCancelBlockCode({ ...rec, status: 'pending-accounting' }), '');
+  assert.ok(APP.includes('(isAutoRecordedMileage(l) && !autoMileageCancelBlockCode(l))'), 'ป๊อปอัป');
+  assert.ok(/const approvedCancelBlock = [^\n]*autoMileageCancelBlockCode\(l\)/.test(APP), 'การ์ดรายการ');
+});
+
+test('พิมพ์ในโหมดมืด: เลขของใบยกเลิกและป้ายเป็นสีเข้มบนกระดาษ', () => {
+  const css = read('attendance/css/style.css');
+  const print = css.split('@media print').slice(1).map(b => b.slice(0, b.indexOf('\n}'))).join('\n');
+  assert.ok(/\.mls-table \.mls-void td\.mls-num \{ color: #555 !important/.test(print), 'เลขใบยกเลิก');
+  for (const sel of ['.mls-table .badge', '.ucs-day .badge']) assert.ok(print.includes(sel), sel);
+});
+
 console.log(`\nmileage-record: ${passed} passed`);

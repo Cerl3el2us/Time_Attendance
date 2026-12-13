@@ -70,7 +70,7 @@
 // is already bumped on every deploy that touches the front-end -- so this is the deploy round,
 // not a semantic version. The old code set a hardcoded 'v1.0.0' into `.sidebar-footer > div`,
 // an element that does not exist in index.html, so no version was ever actually displayed.
-const APP_BUILD = 207;
+const APP_BUILD = 208;
 function renderBuildLabel() {
   const el = document.getElementById('sidebar-build');
   if (el) el.textContent = 'Build ' + APP_BUILD;
@@ -4516,6 +4516,13 @@ function mdApprovedPeriodInRange(dateFrom, dateTo, userId) {
 // Dual-sync with server.js isAutoRecordedMileage.
 function isAutoRecordedMileage(l) {
   return !!(l && l.type === 'long-distance' && l.status === 'approved' && !l.approver && !(l.longDistanceAllowance > 0));
+}
+// 2026-12-13 (เจ้าของสั่ง): ใบเลขไมล์ไม่มีเบี้ยของรอบที่ล็อก/บัญชี confirm แล้ว หลังบ้านปฏิเสธการยกเลิก
+// จึงไม่โชว์ปุ่มที่กดแล้วเจอข้อความปฏิเสธ · MD อนุมัติรอบไม่ปิด (ไม่มีเงิน) ตรงกับ server.js
+function autoMileageCancelBlockCode(l) {
+  if (!isAutoRecordedMileage(l)) return '';
+  const pp = payPeriodBlockedForRange(l.dateFrom, l.dateTo || l.dateFrom, l.userId);
+  return pp.blocked && pp.reason !== 'period-frozen' ? pp.reason : '';
 }
 // 2026-12-13 (ตรวจบั๊ก): "Long Distance กี่ครั้ง" นับเฉพาะวันที่ได้เบี้ย ตรงกับสลิปเงินเดือน
 // ของเดิมนับทุกใบที่ approved ซึ่งตอนนี้รวมใบบันทึกเลขไมล์ที่ไม่มีเงินด้วย
@@ -15316,6 +15323,7 @@ function leaveSummaryMobileStack(bal) {
 function upcountrySummaryGroups(leaves, users, startStr, endStr, query) {
   const q = String(query || '').trim().toLowerCase();
   const byUser = new Map();
+  const waiting = new Set(); // สถานที่ที่มาจากใบที่ยังรออนุมัติ
   leaves.forEach(l => {
     const isHW = l.type === 'holiday-work';
     if (!(l.type === 'upcountry' || (isHW && hasUpcountryLocation(l))) || isVoidLeaveStatus(l.status)) return;
@@ -15329,7 +15337,7 @@ function upcountrySummaryGroups(leaves, users, startStr, endStr, query) {
     const days = byUser.get(l.userId);
     const day = days.get(l.dateFrom) || { date: l.dateFrom, stops: [], pending: false };
     day.stops.push(...stops);
-    if (l.status !== 'approved') day.pending = true;
+    if (l.status !== 'approved') stops.forEach(s => waiting.add(s));
     days.set(l.dateFrom, day);
   });
   const groups = [];
@@ -15341,13 +15349,18 @@ function upcountrySummaryGroups(leaves, users, startStr, endStr, query) {
       list = list.filter(d => d.stops.some(s => String(s.name).toLowerCase().includes(q)));
     }
     if (!list.length) return;
+    // 2026-12-13: รอทั้งวัน = ป้ายที่หัววัน · รอแค่บางใบ = ป้ายที่สถานที่นั้น
+    list.forEach(d => {
+      d.pending = d.stops.every(s => waiting.has(s));
+      if (!d.pending) d.stops.forEach(s => { if (waiting.has(s)) s.pending = true; });
+    });
     groups.push({ user, days: list, stopCount: list.reduce((n, d) => n + d.stops.length, 0) });
   });
   const empNo = g => parseInt(g.user.employeeNo, 10) || 0;
   return groups.sort((a, b) => empNo(a) - empNo(b) || String(a.user.name).localeCompare(String(b.user.name)));
 }
 function upcountryStopHtml(s) {
-  return `<li><span class="ucs-time">${s.time ? escapeHtml(s.time) : L('no time', 'ไม่ระบุเวลา')}</span><span class="ucs-place">${escapeHtml(s.name)}${s.holidayWork ? ` <span class="badge badge-info">${L('Holiday Work', 'ทำงานวันหยุด')}</span>` : ''}</span></li>`;
+  return `<li><span class="ucs-time">${s.time ? escapeHtml(s.time) : L('no time', 'ไม่ระบุเวลา')}</span><span class="ucs-place">${escapeHtml(s.name)}${s.holidayWork ? ` <span class="badge badge-info">${L('Holiday Work', 'ทำงานวันหยุด')}</span>` : ''}${s.pending ? ` <span class="badge badge-warning">${L('Pending', 'รออนุมัติ')}</span>` : ''}</span></li>`;
 }
 function upcountrySummaryHtml(groups, openAll) {
   const locale = currentLang === 'ja' ? 'ja-JP' : currentLang === 'en' ? 'en-GB' : 'th-TH';
@@ -23468,7 +23481,7 @@ function showLeaveDetail(id) {
   // 2026-09-24: an approved record whose cancel the server would refuse (period closed, earned
   // day already used) gets no button here; the list rows say why.
   const canCancelFromDetail = currentUser && l.userId === currentUser.id && (
-    l.status.startsWith('pending') || isLegacyAutoApprovedPersonalCar(l) || isAutoRecordedMileage(l) ||
+    l.status.startsWith('pending') || isLegacyAutoApprovedPersonalCar(l) || (isAutoRecordedMileage(l) && !autoMileageCancelBlockCode(l)) ||
     (isCancellableApprovedLeave(l) && !approvedCancelBlockCode(l))
   );
   cancelBtn.style.display = canCancelFromDetail ? '' : 'none';
@@ -25488,7 +25501,7 @@ function renderMyRequests() {
     // action) — Cancel still applies to both, Edit only to the 5 self-submitted request types.
     // 2026-09-24 (owner): approved Holiday Work is owner-cancellable too (to re-file with the other
     // mode); when the server would refuse, the reason is shown instead of the button.
-    const approvedCancelBlock = isCancellableApprovedLeave(l) ? approvedCancelBlockCode(l) : '';
+    const approvedCancelBlock = isCancellableApprovedLeave(l) ? approvedCancelBlockCode(l) : autoMileageCancelBlockCode(l);
     const actionRow = approvedCancelBlock
       ? actionBlockedNoteHtml(cancelBlockMessage(approvedCancelBlock, l))
       : isLegacyAutoApprovedPersonalCar(l) || isCancellableApprovedLeave(l) || isAutoRecordedMileage(l)

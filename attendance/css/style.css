@@ -5190,7 +5190,7 @@ html:not([data-theme="dark"]) [style*="; color: rgb(16, 185, 129)"] { color: #04
 @media print {
   .ucs-person { break-inside: auto; }
   .ucs-day { break-inside: avoid; }
-  .ucs-name, .ucs-role, .ucs-count, .ucs-date, .ucs-stops li, .ucs-time { color: #000 !important; }
+  .ucs-name, .ucs-role, .ucs-count, .ucs-date, .ucs-stops li, .ucs-time, .ucs-day .badge { color: #000 !important; }
 }
 
 /* ===== หน้าสรุปเลขไมล์ (2026-12-13) ===== */
@@ -5206,6 +5206,9 @@ html:not([data-theme="dark"]) [style*="; color: rgb(16, 185, 129)"] { color: #04
 }
 @media print {
   .mls-table, .mls-table th, .mls-table .mls-pay { color: #000 !important; }
+  /* 2026-12-13: พิมพ์จากโหมดมืด สีจาง/สีพาสเทลของธีมอ่านไม่ออกบนกระดาษ */
+  .mls-table .mls-void td.mls-num { color: #555 !important; }
+  .mls-table .badge { color: #000 !important; }
 }
 
 .ucs-toggle { display: flex; gap: 3px; padding: 3px; border: 1px solid var(--border); border-radius: var(--radius-md); }

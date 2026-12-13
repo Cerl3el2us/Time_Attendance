@@ -156,4 +156,17 @@ test('ป้ายทำงานวันหยุดขึ้นเฉพา�
   }
 });
 
+test('วันเดียวกันมีทั้งใบอนุมัติแล้วและใบรอ: ติดป้ายเฉพาะสถานที่ที่รอ ไม่ติดทั้งวัน', () => {
+  const ctx = load('hasUpcountryLocation', 'upcountrySummaryGroups', 'upcountrySummaryByDate', 'upcountryStopHtml', 'upcountrySummaryHtml', 'upcountrySummaryDateHtml');
+  const g = ctx.upcountrySummaryGroups([
+    rec(1, 2, '2026-11-29', 'approved', [{ time: '08:00', name: 'อนุมัติแล้ว' }]),
+    hw(2, 2, '2026-11-29', 'pending', [{ name: 'ยังรอ' }]),
+  ], USERS, '2026-11-21', '2026-12-20', '');
+  assert.deepStrictEqual(plain([g[0].days[0].pending, g[0].days[0].stops.map(s => !!s.pending)]), [false, [false, true]]);
+  for (const html of [ctx.upcountrySummaryHtml(g, true), ctx.upcountrySummaryDateHtml(ctx.upcountrySummaryByDate(g))]) {
+    assert.strictEqual((html.match(/รออนุมัติ/g) || []).length, 1);
+    assert.ok(html.indexOf('รออนุมัติ') > html.indexOf('ยังรอ'), 'ป้ายต้องอยู่ที่สถานที่ที่รอ');
+  }
+});
+
 console.log(`\nupcountry-summary: ${passed} passed`);
