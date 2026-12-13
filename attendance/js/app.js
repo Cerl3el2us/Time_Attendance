@@ -70,7 +70,7 @@
 // is already bumped on every deploy that touches the front-end -- so this is the deploy round,
 // not a semantic version. The old code set a hardcoded 'v1.0.0' into `.sidebar-footer > div`,
 // an element that does not exist in index.html, so no version was ever actually displayed.
-const APP_BUILD = 199;
+const APP_BUILD = 200;
 function renderBuildLabel() {
   const el = document.getElementById('sidebar-build');
   if (el) el.textContent = 'Build ' + APP_BUILD;
@@ -18060,12 +18060,12 @@ function renderApprovals() {
       btn.style.cssText = [
         'padding:7px 16px;border-radius:24px;font-size:13px;cursor:pointer;transition:all .15s;white-space:nowrap',
         `font-weight:${active ? 700 : 500}`,
-        `border:2px solid ${active ? '#3b82f6' : 'var(--border)'}`,
-        `background:${active ? '#3b82f6' : 'var(--bg-card)'}`,
+        `border:2px solid ${active ? '#2563eb' : 'var(--border)'}`,
+        `background:${active ? '#2563eb' : 'var(--bg-card)'}`,
         `color:${active ? '#fff' : 'var(--text-muted)'}`,
       ].join(';');
       btn.innerHTML = `${tab.icon} ${tab.label}` + (cnt > 0
-        ? ` <span style="display:inline-block;background:${active ? 'rgba(255,255,255,0.35)' : '#ef4444'};color:#fff;font-size:10px;font-weight:800;min-width:18px;padding:1px 5px;border-radius:10px;margin-left:4px">${cnt}</span>`
+        ? ` <span style="display:inline-block;background:${active ? 'rgba(255,255,255,0.35)' : '#dc2626'};color:#fff;font-size:10px;font-weight:800;min-width:18px;padding:1px 5px;border-radius:10px;margin-left:4px">${cnt}</span>`
         : '');
       btn.onclick = () => switchApprovalTab(tab.id);
       tabBar.appendChild(btn);
@@ -18112,8 +18112,8 @@ function renderApprovals() {
         batchBar.id = 'approval-batch-bar';
         batchBar.style.cssText = 'display:none;gap:8px;align-items:center;margin-bottom:8px';
         batchBar.innerHTML = `
-          <button id="btn-approve-sel" onclick="approveSelected()" style="padding:6px 14px;border-radius:8px;background:#3b82f6;color:#fff;border:none;font-size:12px;font-weight:700;cursor:pointer">${L('✅ Approve Selected', '✅ Approve ที่เลือก')}</button>
-          <button id="btn-reject-sel"  onclick="rejectSelected()"  style="padding:6px 14px;border-radius:8px;background:#ef4444;color:#fff;border:none;font-size:12px;font-weight:700;cursor:pointer">${L('✕ Reject Selected', '✕ Reject ที่เลือก')}</button>`;
+          <button id="btn-approve-sel" onclick="approveSelected()" style="padding:6px 14px;border-radius:8px;background:#2563eb;color:#fff;border:none;font-size:12px;font-weight:700;cursor:pointer">${L('✅ Approve Selected', '✅ Approve ที่เลือก')}</button>
+          <button id="btn-reject-sel"  onclick="rejectSelected()"  style="padding:6px 14px;border-radius:8px;background:#dc2626;color:#fff;border:none;font-size:12px;font-weight:700;cursor:pointer">${L('✕ Reject Selected', '✕ Reject ที่เลือก')}</button>`;
         summEl.appendChild(batchBar);
       }
     }
@@ -18197,7 +18197,7 @@ function renderApprovals() {
                      cross sat on a red button and all but vanished. Plain glyphs take the white
                      the button already asks for. */}
                 <button onclick="${isDay ? `approveDriverOtDay('${rowIds}')` : `approveMockLeave(${l.id})`}" style="padding:4px 10px;border-radius:6px;background:#047857;color:#fff;border:none;font-size:13px;font-weight:700;line-height:1;cursor:pointer;margin-right:4px" title="${escapeHtml(isDay ? L('Approve the day', 'อนุมัติทั้งวัน') : L('Approve', 'อนุมัติ'))}">✓</button>
-                <button onclick="${isDay ? `rejectDriverOtDay('${rowIds}')` : `rejectMockLeave(${l.id})`}" style="padding:4px 10px;border-radius:6px;background:#ef4444;color:#fff;border:none;font-size:13px;font-weight:700;line-height:1;cursor:pointer" title="${escapeHtml(isDay ? L('Reject the day', 'ปฏิเสธทั้งวัน') : L('Reject', 'ปฏิเสธ'))}">✕</button>
+                <button onclick="${isDay ? `rejectDriverOtDay('${rowIds}')` : `rejectMockLeave(${l.id})`}" style="padding:4px 10px;border-radius:6px;background:#dc2626;color:#fff;border:none;font-size:13px;font-weight:700;line-height:1;cursor:pointer" title="${escapeHtml(isDay ? L('Reject the day', 'ปฏิเสธทั้งวัน') : L('Reject', 'ปฏิเสธ'))}">✕</button>
               </td>
             </tr>`;
           }).join('')}
@@ -18488,8 +18488,7 @@ async function approveMockLeaveInternal(id) {
     });
     const clearData = await clearRes.json();
     if (!clearData.success) throw new Error(clearData.message || 'Clear attachments failed');
-    const clearedIds = clearData.clearedIds || [];
-    DATA_LEAVES.forEach(x => { if (clearedIds.includes(x.id)) { delete x.attachment; delete x.attachmentName; } });
+    applyClearedAttachments(clearData.clearedIds, clearData.clearedHistoryFiles);
   }
   if (newStatus === 'approved') applyApprovalToLog(l);
   updateMyRequestsBadge();
@@ -19512,15 +19511,17 @@ function showApprovalDetail(id) {
     // means this preview can no longer show the approver something other than what will actually
     // be deleted.
     const targetIdSet = new Set(l.targetIds || []);
-    const resolvedTargets = DATA_LEAVES.filter(x =>
-      targetIdSet.has(x.id) && x.attachment && x.type !== 'clear-attachments' && x.dateFrom < l.dateFrom);
+    const historySet = new Set(l.targetHistoryFiles || []);
+    const resolvedTargets = clearableAttachments(DATA_LEAVES, l.dateFrom)
+      .filter(c => c.replaced ? historySet.has(c.file) : targetIdSet.has(c.leave.id));
     const listHtml = resolvedTargets.length === 0 ? L('(no matching files — may already be cleared)', '(ไม่พบไฟล์ที่ตรงเงื่อนไข — อาจถูกล้างไปแล้ว)') : `
       <div style="max-height:220px;overflow-y:auto;border:1px solid #e2e8f0;border-radius:8px">
         <table style="width:100%;border-collapse:collapse;font-size:12px">
           <thead><tr style="background:#f8fafc;position:sticky;top:0"><th style="padding:6px 10px;text-align:left">${L('Date','วันที่')}</th><th style="padding:6px 10px;text-align:left">${L('Employee','พนักงาน')}</th><th style="padding:6px 10px;text-align:left">${L('File','ไฟล์')}</th></tr></thead>
-          <tbody>${resolvedTargets.map(x => {
+          <tbody>${resolvedTargets.map(c => {
+            const x = c.leave;
             const emp = DATA_USERS.find(u => u.id === x.userId);
-            return `<tr style="border-top:1px solid #f1f5f9"><td style="padding:6px 10px">${fmtDate(new Date(x.dateFrom + 'T12:00:00'))}</td><td style="padding:6px 10px">${escapeHtml(emp?.name || ('#'+x.userId))}</td><td style="padding:6px 10px">${escapeHtml(x.attachmentName || x.attachment || '')}</td></tr>`;
+            return `<tr style="border-top:1px solid #f1f5f9"><td style="padding:6px 10px">${fmtDate(new Date(x.dateFrom + 'T12:00:00'))}</td><td style="padding:6px 10px">${escapeHtml(emp?.name || ('#'+x.userId))}</td><td style="padding:6px 10px">${escapeHtml(c.name + (c.replaced ? replacedFileTag() : ''))}</td></tr>`;
           }).join('')}</tbody>
         </table>
       </div>`;
@@ -19573,7 +19574,7 @@ function showApprovalDetail(id) {
   const actionButtons = canAct
     ? `<div style="display:flex;gap:10px">
         <button onclick="approveMockLeave(${l.id});closeApprovalDetail();" style="flex:1;padding:11px;border-radius:8px;background:#047857;color:#fff;border:none;font-size:14px;font-weight:700;cursor:pointer">✅ ${L('Approve', 'อนุมัติ')}</button>
-        <button onclick="rejectMockLeave(${l.id});closeApprovalDetail();" style="flex:1;padding:11px;border-radius:8px;background:#ef4444;color:#fff;border:none;font-size:14px;font-weight:700;cursor:pointer">✕ ${L('Reject', 'ไม่อนุมัติ')}</button>
+        <button onclick="rejectMockLeave(${l.id});closeApprovalDetail();" style="flex:1;padding:11px;border-radius:8px;background:#dc2626;color:#fff;border:none;font-size:14px;font-weight:700;cursor:pointer">✕ ${L('Reject', 'ไม่อนุมัติ')}</button>
       </div>`
     : '';
   // 2026-09-24 (owner): MD / Accounting can take back an approval on a money-bearing request until
@@ -20744,13 +20745,41 @@ function fmtFileSize(b) {
   return `${(b / 1024 / 1024).toFixed(1)} MB`;
 }
 
+// Every file the "Clear Old Attachments" sweep may offer: the current attachment of each old
+// record, plus the files it replaced that are still on disk (2026-12-13, owner asked 2026-12-11).
+// DUAL-SYNC: server.js planAttachmentClear()
+function clearableAttachments(leaves, cutoff) {
+  const out = [];
+  leaves.forEach(l => {
+    if (l.type === 'clear-attachments' || !(l.dateFrom < cutoff)) return;
+    if (l.attachment) out.push({ leave: l, file: l.attachment, name: l.attachmentName || l.attachment, replaced: false });
+    (l.attachmentHistory || []).forEach(h => {
+      if (h.attachment && !h.deletedAt) out.push({ leave: l, file: h.attachment, name: h.attachmentName || h.attachment, replaced: true });
+    });
+  });
+  return out;
+}
+
+function replacedFileTag() {
+  return currentLang === 'ja' ? '（差し替え前）' : L(' (replaced file)', ' (ไฟล์เดิมที่ถูกแทน)');
+}
+
+// Mirrors what the server just deleted into this tab's copy of the records.
+function applyClearedAttachments(clearedIds, clearedHistoryFiles) {
+  const gone = new Set(clearedHistoryFiles || []);
+  DATA_LEAVES.forEach(l => {
+    if ((clearedIds || []).includes(l.id)) { delete l.attachment; delete l.attachmentName; }
+    (l.attachmentHistory || []).forEach(h => { if (gone.has(h.attachment)) h.deletedAt = h.deletedAt || new Date().toISOString(); });
+  });
+}
+
 async function searchOldAttachments() {
   const cutoff = document.getElementById('ca-cutoff-date').value;
   const resultArea = document.getElementById('ca-result-area');
   const footer = document.getElementById('ca-modal-footer');
   if (!cutoff) { showToast(L('⚠️ Please select a cutoff date', '⚠️ กรุณาเลือกวันที่ตัด'), 'warning'); return; }
 
-  const candidates = DATA_LEAVES.filter(l => l.attachment && l.type !== 'clear-attachments' && l.dateFrom < cutoff);
+  const candidates = clearableAttachments(DATA_LEAVES, cutoff);
   if (candidates.length === 0) {
     resultArea.innerHTML = `<div style="text-align:center;padding:24px;color:#94a3b8">${L('No attachments found before this date', 'ไม่พบไฟล์แนบก่อนวันที่นี้')}</div>`;
     footer.style.display = 'none';
@@ -20763,18 +20792,20 @@ async function searchOldAttachments() {
   try {
     const res = await apiFetch(`/api/attachments/info`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ filenames: candidates.map(l => l.attachment) })
+      body: JSON.stringify({ filenames: candidates.map(c => c.file) })
     });
     const data = await res.json();
     if (data.success) sizes = data.files;
   } catch(e) {}
 
-  _caCandidates = candidates.map(l => {
+  _caCandidates = candidates.map(c => {
+    const l = c.leave;
     const emp = DATA_USERS.find(u => u.id === l.userId);
-    const info = sizes[l.attachment] || { exists: true, size: 0 };
+    const info = sizes[c.file] || { exists: true, size: 0 };
     return {
       leaveId: l.id, date: l.dateFrom, employeeName: emp?.name || `#${l.userId}`,
-      requestType: leaveTypeLabel(l), attachmentName: l.attachmentName || l.attachment,
+      requestType: leaveTypeLabel(l), attachmentName: c.name + (c.replaced ? replacedFileTag() : ''),
+      file: c.file, replaced: c.replaced,
       size: info.size || 0, exists: info.exists !== false,
     };
   });
@@ -20831,7 +20862,8 @@ async function submitClearAttachments() {
 
   const isMd = isMdView();
   const cutoff = document.getElementById('ca-cutoff-date').value;
-  const targetIds = selected.map(c => c.leaveId);
+  const targetIds = selected.filter(c => !c.replaced).map(c => c.leaveId);
+  const targetHistoryFiles = selected.filter(c => c.replaced).map(c => c.file);
   const totalSize = selected.reduce((s, c) => s + c.size, 0);
 
   if (isMd) {
@@ -20840,7 +20872,7 @@ async function submitClearAttachments() {
 
   const leaveData = {
     userId: currentUser.id, type: 'clear-attachments', dateFrom: cutoff, dateTo: cutoff, days: 0,
-    targetIds, targetSnapshot: selected, fileCount: selected.length, totalSize,
+    targetIds, targetHistoryFiles, targetSnapshot: selected, fileCount: selected.length, totalSize,
     reason: '-', status: isMd ? 'approved' : getInitialStatus('clear-attachments'),
     approvalRoute: getApprovalRouteForRequester('clear-attachments'),
     approver: isMd ? currentUser.name : null,
@@ -20864,8 +20896,7 @@ async function submitClearAttachments() {
       });
       const clearData = await clearRes.json();
       if (!clearData.success) throw new Error(clearData.message || 'Clear failed');
-      const clearedIds = clearData.clearedIds || [];
-      DATA_LEAVES.forEach(x => { if (clearedIds.includes(x.id)) { delete x.attachment; delete x.attachmentName; } });
+      applyClearedAttachments(clearData.clearedIds, clearData.clearedHistoryFiles);
     }
   } catch(e) {
     showToast(L('❌ Could not process: ', '❌ ไม่สามารถดำเนินการได้: ') + e.message, 'danger');
@@ -24678,11 +24709,11 @@ function fixStaticText() {
       </div>
       <div class="nav-item nav-no-md" data-page="leave" onclick="navigateTo('leave')">
         <span class="icon">🌴</span> ${t('nav_leave')}
-        <span id="leave-requests-badge" style="display:none;background:#ef4444;color:#fff;font-size:10px;font-weight:800;min-width:18px;height:18px;padding:0 5px;border-radius:9px;margin-left:auto;align-items:center;justify-content:center;line-height:1"></span>
+        <span id="leave-requests-badge" style="display:none;background:#dc2626;color:#fff;font-size:10px;font-weight:800;min-width:18px;height:18px;padding:0 5px;border-radius:9px;margin-left:auto;align-items:center;justify-content:center;line-height:1"></span>
       </div>
       <div class="nav-item nav-staff-only" data-page="my-requests" onclick="navigateTo('my-requests')">
         <span class="icon">📋</span> ${t('nav_myrequests')}
-        <span id="my-requests-badge" style="display:none;background:#ef4444;color:#fff;font-size:10px;font-weight:800;min-width:18px;height:18px;padding:0 5px;border-radius:9px;margin-left:auto;align-items:center;justify-content:center;line-height:1"></span>
+        <span id="my-requests-badge" style="display:none;background:#dc2626;color:#fff;font-size:10px;font-weight:800;min-width:18px;height:18px;padding:0 5px;border-radius:9px;margin-left:auto;align-items:center;justify-content:center;line-height:1"></span>
       </div>
       <div class="nav-item nav-emp-only" data-page="payslip" onclick="navigateTo('payslip')">
         <span class="icon">💰</span> ${t('nav_mypayslip')}
@@ -26155,10 +26186,7 @@ function initHikvisionLive() {
       // fields (dead links to now-deleted files) until a manual reload. Only ids, no other data,
       // so no merge-vs-replace concern like LEAVE_CREATED/LEAVE_UPDATED above.
       if (data.type === 'LEAVES_ATTACHMENTS_CLEARED') {
-        (data.clearedIds || []).forEach(id => {
-          const l = DATA_LEAVES.find(x => x.id === id);
-          if (l) { delete l.attachment; delete l.attachmentName; }
-        });
+        applyClearedAttachments(data.clearedIds, data.clearedHistoryFiles);
         if (currentPage === 'leave') renderLeaveHistory();
         if (currentPage === 'my-requests') renderMyRequests();
         if (currentPage === 'approval') renderApprovals();

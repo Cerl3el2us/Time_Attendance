@@ -6235,7 +6235,7 @@ const TYPE_SCOPED_LEAVE_FIELDS = {
   'holiday-work':      ['workStartTime', 'workEndTime', 'locations', 'compensationMode', 'otHours20', 'otHours30'],
   'early-morning':     ['earlyMorningTier'],
   'time-correction':   ['correctionField', 'originalTime', 'correctedTime'],
-  'clear-attachments': ['targetIds', 'targetSnapshot', 'totalSize'],
+  'clear-attachments': ['targetIds', 'targetSnapshot', 'totalSize', 'targetHistoryFiles'],
   // 2026-09-21: Abroad work trip. `location` is free text -- a country OR a customer name, both
   // are acceptable per the user. Adding the key here also registers the type in
   // VALID_LEAVE_TYPES (built from Object.keys of this object).
@@ -7000,6 +7000,13 @@ function validateLeaveFreeFields(body) {
   if (body.targetIds !== undefined) {
     if (!Array.isArray(body.targetIds) || body.targetIds.length > TARGET_MAX) {
       return `targetIds must be an array of ${TARGET_MAX} items or fewer`;
+    }
+  }
+  // 2026-12-13: replaced files picked for deletion (see planAttachmentClear()).
+  if (body.targetHistoryFiles !== undefined) {
+    if (!Array.isArray(body.targetHistoryFiles) || body.targetHistoryFiles.length > TARGET_MAX
+        || body.targetHistoryFiles.some(f => typeof f !== 'string' || f.length > 200)) {
+      return `targetHistoryFiles must be an array of ${TARGET_MAX} file names or fewer`;
     }
   }
   // 2026-08-10 (round-8 re-audit): only .length was checked, not item shape -- targetSnapshot:
@@ -8370,9 +8377,8 @@ function retroAttachmentError(leave, live, body, env) {
 //
 // 2026-12-08 (เจ้าของสั่ง "ทับของเดิมได้ เป็นการแก้ไข"): การทับแปลว่าหลักฐานที่ผู้อนุมัติเคยเห็น
 // เปลี่ยนได้ ⇒ ต้องมีร่องรอย ไม่ใช่เปลี่ยนแบบไม่มีใครรู้ · attachmentHistory ต่อท้ายทุกครั้งที่ทับ
-// และ **ไฟล์เดิมไม่ถูกลบ** (เจ้าของเลือกทางเก็บไว้) ⇒ ไฟล์นั้นจะไม่มีใบไหนชี้ถึงอีก และตัวกวาด
-// "Clear Old Attachments" (เดินจาก l.attachment เท่านั้น) จะมองไม่เห็นมันตลอดไป -- เป็นผลที่รู้ตัว
-// ของดีไซน์ที่เจ้าของเลือก ไม่ใช่บั๊ก และถูกจดเป็นงานตามเก็บไว้ใต้ `## เปิดอยู่` ของ STATUS.md
+// และ **ไฟล์เดิมไม่ถูกลบตอนทับ** (เจ้าของเลือกทางเก็บไว้) ⇒ ลบได้ทางเดียวคือ "Clear Old Attachments"
+// ซึ่งเห็นไฟล์ใน attachmentHistory ตั้งแต่ 2026-12-13 (planAttachmentClear)
 // ห้ามแก้ด้วยการลบเงียบๆ นอกกลไกที่ MD อนุมัติ
 // ของเดิมพัง: PUT /api/leaves/:id ที่ใช้แก้ไฟล์แนบก่อนหน้านี้ดันสถานะกลับเป็น pending ⇒ ใบที่อนุมัติ
 // แล้วถูกยกเลิกการอนุมัติเงียบๆ บนเว็บจริง ทางนี้จึงห้ามแตะสถานะเด็ดขาด
@@ -10012,6 +10018,32 @@ app.post('/api/attachments/info', requireRole('md', 'accounting', 'manager'), (r
 // in the first place (`l.attachment && l.type !== 'clear-attachments' && l.dateFrom < cutoff`).
 // A forged targetIds can still only ever match records that genuinely satisfy this filter; it can
 // no longer point anywhere outside it.
+// 2026-12-13 (เจ้าของสั่ง 2026-12-11): ตัวกวาดต้องเห็นไฟล์เดิมที่ถูกทับ (attachmentHistory) ด้วย ของเดิม
+// เดินจาก l.attachment อย่างเดียว ไฟล์ที่ถูกทับจึงค้างบนดิสก์ถาวร · เกณฑ์เดิมทุกข้อ: วันของใบต้องเก่ากว่า
+// วันตัด และ MD อนุมัติแล้ว · ไฟล์เดิมส่งเป็นรายชื่อแยก (targetHistoryFiles) ไม่งั้นการติ๊กเฉพาะไฟล์เก่า
+// จะลากไฟล์ปัจจุบันของใบเดียวกันไปด้วย · ไม่ลบไฟล์ที่ยังเป็นไฟล์ปัจจุบันของใบใด หรืออยู่ในประวัติของ
+// ใบที่ใหม่กว่าวันตัด
+// DUAL-SYNC: app.js clearableAttachments()
+function planAttachmentClear(leaves, record) {
+  const cutoff = record.dateFrom;
+  const ids = new Set(Array.isArray(record.targetIds) ? record.targetIds : []);
+  const eligible = l => l.type !== 'clear-attachments' && l.dateFrom < cutoff;
+  const files = new Set();
+  leaves.forEach(l => {
+    if (ids.has(l.id) && l.attachment && eligible(l)) files.add(path.basename(l.attachment));
+  });
+  (Array.isArray(record.targetHistoryFiles) ? record.targetHistoryFiles : []).forEach(raw => {
+    const name = path.basename(String(raw));
+    const holders = leaves.filter(l => (l.attachmentHistory || [])
+      .some(h => h.attachment && path.basename(h.attachment) === name));
+    if (!holders.length || !holders.every(eligible)) return;
+    const inUse = leaves.some(l => l.attachment && path.basename(l.attachment) === name);
+    if (inUse && !files.has(name)) return;
+    files.add(name);
+  });
+  return files;
+}
+
 app.post('/api/attachments/clear', requireRole('md'), withLeavesLock((req, res) => {
   const { leaveId } = parseBody(req);
   const id = parseInt(leaveId);
@@ -10038,20 +10070,14 @@ app.post('/api/attachments/clear', requireRole('md'), withLeavesLock((req, res) 
   if (!record.dateFrom || !isValidDateStr(record.dateFrom)) {
     return res.status(400).json({ success:false, message:'This request has no valid cutoff date' });
   }
-  const cutoff = record.dateFrom;
-  const requestedIds = new Set(Array.isArray(record.targetIds) ? record.targetIds : []);
-  // Pass 1: delete only files belonging to leaves that are BOTH in this record's own targetIds
-  // AND independently satisfy the record's own cutoff/type criteria (never trust targetIds alone).
-  const deletedFilenames = new Set();
-  leaves.forEach(l => {
-    if (requestedIds.has(l.id) && l.attachment && l.type !== 'clear-attachments' && l.dateFrom < cutoff) {
-      const safeName = path.basename(l.attachment);
-      const fp = path.join(UPLOADS_DIR, safeName);
-      // The worst one to get wrong: a dry run of "clear old attachments" would have deleted every
-      // one of them for real while the records that point at them were left untouched.
-      if (fs.existsSync(fp)) unlinkUnlessDryRun(fp);
-      deletedFilenames.add(safeName);
-    }
+  // Pass 1: the delete set is re-derived here from the record's own stored fields against the
+  // cutoff/type criteria (never trust targetIds / targetHistoryFiles alone).
+  const deletedFilenames = planAttachmentClear(leaves, record);
+  deletedFilenames.forEach(safeName => {
+    const fp = path.join(UPLOADS_DIR, safeName);
+    // The worst one to get wrong: a dry run of "clear old attachments" would have deleted every
+    // one of them for real while the records that point at them were left untouched.
+    if (fs.existsSync(fp)) unlinkUnlessDryRun(fp);
   });
   // SECURITY/CORRECTNESS FIX 2026-08-13 (C-5): pass 2 clears the `attachment`/`attachmentName`
   // fields on EVERY leave record naming a file that was just physically deleted, not only the
@@ -10070,6 +10096,17 @@ app.post('/api/attachments/clear', requireRole('md'), withLeavesLock((req, res) 
       clearedIds.push(l.id);
     }
   });
+  // The replacement trail itself is kept (who replaced what, when); only stamp that the file is gone
+  // so it is not offered again.
+  const clearedHistoryFiles = [];
+  const _clearedAt = new Date().toISOString();
+  leaves.forEach(l => (l.attachmentHistory || []).forEach(h => {
+    const name = h.attachment && path.basename(h.attachment);
+    if (name && !h.deletedAt && deletedFilenames.has(name)) {
+      h.deletedAt = _clearedAt;
+      clearedHistoryFiles.push(h.attachment);
+    }
+  }));
   saveLeaves(leaves);
   // HYGIENE FIX 2026-08-13 (LOW-1, Opus retrospective audit): uploadOwners.json used to grow
   // forever -- every deleted file left a dangling entry behind, and this file is re-parsed on
@@ -10092,8 +10129,8 @@ app.post('/api/attachments/clear', requireRole('md'), withLeavesLock((req, res) 
   // the full onmessage dispatch in app.js), so every other open tab kept stale `attachment` fields
   // until a manual reload regardless. Now sends only the actually-cleared ids, and app.js has a
   // real handler for it (see LEAVES_ATTACHMENTS_CLEARED in the WS dispatch).
-  broadcast({ type: 'LEAVES_ATTACHMENTS_CLEARED', clearedIds });
-  res.json({ success:true, cleared, clearedIds });
+  broadcast({ type: 'LEAVES_ATTACHMENTS_CLEARED', clearedIds, clearedHistoryFiles });
+  res.json({ success:true, cleared, clearedIds, clearedHistoryFiles });
 }));
 
 // SECURITY FIX 2026-08-04 (4th Opus audit, CRITICAL): the nginx-level deny rules added earlier
