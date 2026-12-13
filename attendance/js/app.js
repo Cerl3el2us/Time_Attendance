@@ -70,7 +70,7 @@
 // is already bumped on every deploy that touches the front-end -- so this is the deploy round,
 // not a semantic version. The old code set a hardcoded 'v1.0.0' into `.sidebar-footer > div`,
 // an element that does not exist in index.html, so no version was ever actually displayed.
-const APP_BUILD = 201;
+const APP_BUILD = 202;
 function renderBuildLabel() {
   const el = document.getElementById('sidebar-build');
   if (el) el.textContent = 'Build ' + APP_BUILD;
@@ -12245,7 +12245,7 @@ function renderAttendanceTable() {
     // 2026-08-06 (D2): renamed from "Not clocked in" -- that wording is now reserved for the new
     // 'not-clocked-in' status below (a scan exists, just after the cutoff with no morning
     // check-in), which is a genuinely different situation from a day with NO scan at all.
-    absent: `<span class="badge badge-danger" style="opacity:0.7">⏸ ${L('Absent', 'ไม่มาทำงาน')}</span>`,
+    absent: `<span class="badge badge-danger" style="opacity:0.9">⏸ ${L('Absent', 'ไม่มาทำงาน')}</span>`,
     // 2026-09-28: Excused Attendance, the no-scan case. Deliberately NOT badge-danger -- the
     // company decided this day is not the employee's fault, so it must not read like an absence.
     excused: `<span class="badge badge-info">⛑️ ${currentLang === 'ja' ? '出勤免除' : L('Excused', 'ได้รับการยกเว้น')}</span>`,
@@ -12304,7 +12304,7 @@ function renderAttendanceTable() {
     const tr = document.createElement('tr');
     if (row.isWeekend) tr.className = 'weekend-row';
     if (row.status === 'holiday') tr.className = 'holiday-row';
-    if (row.isFuture) tr.style.opacity = '0.45';
+    if (row.isFuture) tr.style.opacity = '0.85';
 
     // Highlight today
     const rowDate = new Date(row.date + 'T12:00:00');
@@ -12560,7 +12560,7 @@ function renderAttendanceTable() {
       ].filter(Boolean).join(' ');
       const card = document.createElement('div');
       card.className = cardCls;
-      if (row.isFuture) card.style.opacity = '0.45';
+      if (row.isFuture) card.style.opacity = '0.85';
       // 2026-10-08 (review): holidayWorkBadge was added to the desktop row and missed here, so the
       // phone card showed ⏱️ "OT 3h30m" on a Sunday with nothing to say where holiday OT came from
       // — the one icon that answers that was the one left out, on the screen most staff read.
@@ -13771,7 +13771,7 @@ function renderMyProfile() {
 
   el.innerHTML = `
     <!-- Hero -->
-    <div style="background:linear-gradient(135deg,#1e3a5f,#2563eb);border-radius:16px;padding:28px;color:white;margin-bottom:20px;display:flex;align-items:center;gap:20px">
+    <div style="background:linear-gradient(135deg,#1e3a5f,#1d4ed8);border-radius:16px;padding:28px;color:white;margin-bottom:20px;display:flex;align-items:center;gap:20px">
       <div style="width:80px;height:80px;border-radius:50%;background:rgba(255,255,255,0.2);display:flex;align-items:center;justify-content:center;font-size:32px;font-weight:800;flex-shrink:0">${escapeHtml(u.name.charAt(0))}</div>
       <div style="flex:1">
         <h2 style="font-size:22px;font-weight:800">${escapeHtml(u.name)}</h2>
@@ -14331,7 +14331,7 @@ function renderEmployeesTable() {
         <div style="display:flex;align-items:center;gap:10px">
           ${u.facePhoto
             ? `<img src="${escapeHtml(u.facePhoto)}" style="width:36px;height:36px;border-radius:50%;object-fit:cover;flex-shrink:0;border:2px solid #e2e8f0">`
-            : `<div style="width:36px;height:36px;border-radius:50%;background:linear-gradient(135deg,#2563eb,#06b6d4);display:flex;align-items:center;justify-content:center;color:white;font-weight:700;font-size:14px;flex-shrink:0">${escapeHtml(u.name.charAt(0))}</div>`}
+            : `<div style="width:36px;height:36px;border-radius:50%;background:linear-gradient(135deg,#1d4ed8,#0e7490);display:flex;align-items:center;justify-content:center;color:white;font-weight:700;font-size:14px;flex-shrink:0">${escapeHtml(u.name.charAt(0))}</div>`}
           <div><div style="font-weight:600;color:#1e3a5f">${escapeHtml(u.name)}</div><div style="font-size:11px;color:#94a3b8">${escapeHtml(u.username)}</div></div>
         </div>
       </td>
@@ -14385,7 +14385,7 @@ function openEmployeeProfile(id) {
   };
 
   document.getElementById('profile-modal-content').innerHTML = `
-    <div style="text-align:center;padding:28px;background:linear-gradient(135deg,#1e3a5f,#2563eb);color:white;border-radius:14px 14px 0 0;position:relative">
+    <div style="text-align:center;padding:28px;background:linear-gradient(135deg,#1e3a5f,#1d4ed8);color:white;border-radius:14px 14px 0 0;position:relative">
       <button class="btn btn-ghost btn-sm" onclick="closeProfileModal()" style="position:absolute;top:10px;right:10px;color:white" title="${L('Close', 'ปิด')}">✕</button>
       <div style="width:72px;height:72px;border-radius:50%;background:rgba(255,255,255,0.2);display:flex;align-items:center;justify-content:center;font-size:28px;font-weight:800;margin:0 auto 12px">${escapeHtml(u.name.charAt(0))}</div>
       <h2 style="font-size:20px;font-weight:700">${escapeHtml(u.name)}</h2>
@@ -15339,7 +15339,7 @@ function leaveSummaryGroupHtml(cfg, leaves) {
   return `<div style="margin-bottom:16px;border:1px solid #e2e8f0;border-radius:10px;overflow:hidden">
     <div style="padding:10px 14px;background:${cfg.bg};border-bottom:1px solid #e2e8f0;font-size:13px;font-weight:700;color:${cfg.color};display:flex;justify-content:space-between;align-items:center;gap:8px">
       <span>${cfg.emoji} ${cfg.label}</span>
-      <span style="font-weight:600;font-size:12px;opacity:0.85">${leaves.length} ${L('items', 'รายการ')}</span>
+      <span style="font-weight:600;font-size:12px">${leaves.length} ${L('items', 'รายการ')}</span>
     </div>
     <table style="width:100%;border-collapse:collapse">
       <thead><tr style="background:#f8fafc">
@@ -15750,7 +15750,7 @@ function showReportDetail(userId) {
     </div>`;
 
   let html = `
-    <div style="padding:14px 18px;background:linear-gradient(135deg,#1e3a5f,#2563eb);color:white">
+    <div style="padding:14px 18px;background:linear-gradient(135deg,#1e3a5f,#1d4ed8);color:white">
       <div style="font-weight:700;font-size:16px">${escapeHtml(u.name)}</div>
       <div style="font-size:12px;opacity:0.8;margin-top:2px">${escapeHtml(u.position)} — ${L('Period', 'รอบ')} ${getPeriodLabel(start,end)}</div>
     </div>
@@ -15805,7 +15805,7 @@ function showReportDetailYearly(userId, year) {
     </div>`;
 
   let html = `
-    <div style="padding:14px 18px;background:linear-gradient(135deg,#1e3a5f,#2563eb);color:white">
+    <div style="padding:14px 18px;background:linear-gradient(135deg,#1e3a5f,#1d4ed8);color:white">
       <div style="font-weight:700;font-size:16px">${escapeHtml(u.name)}</div>
       <div style="font-size:12px;opacity:0.8;margin-top:2px">${escapeHtml(u.position)} — ${L('Year', 'ปี')} ${year}</div>
     </div>
@@ -18065,7 +18065,7 @@ function renderApprovals() {
         `color:${active ? '#fff' : 'var(--text-muted)'}`,
       ].join(';');
       btn.innerHTML = `${tab.icon} ${tab.label}` + (cnt > 0
-        ? ` <span style="display:inline-block;background:${active ? 'rgba(255,255,255,0.35)' : '#dc2626'};color:#fff;font-size:10px;font-weight:800;min-width:18px;padding:1px 5px;border-radius:10px;margin-left:4px">${cnt}</span>`
+        ? ` <span style="display:inline-block;background:${active ? 'rgba(15,23,42,0.45)' : '#dc2626'};color:#fff;font-size:10px;font-weight:800;min-width:18px;padding:1px 5px;border-radius:10px;margin-left:4px">${cnt}</span>`
         : '');
       btn.onclick = () => switchApprovalTab(tab.id);
       tabBar.appendChild(btn);
@@ -24378,7 +24378,7 @@ function showCheckinStatusModal() {
 
   const avatar = u => u.facePhoto
     ? `<img src="${escapeHtml(u.facePhoto)}" style="width:36px;height:36px;border-radius:50%;object-fit:cover;flex-shrink:0">`
-    : `<div style="width:36px;height:36px;border-radius:50%;background:linear-gradient(135deg,#2563eb,#06b6d4);display:flex;align-items:center;justify-content:center;color:#fff;font-weight:700;font-size:14px;flex-shrink:0">${escapeHtml(u.name.charAt(0))}</div>`;
+    : `<div style="width:36px;height:36px;border-radius:50%;background:linear-gradient(135deg,#1d4ed8,#0e7490);display:flex;align-items:center;justify-content:center;color:#fff;font-weight:700;font-size:14px;flex-shrink:0">${escapeHtml(u.name.charAt(0))}</div>`;
 
   const inRows = checkedIn.map(item => `
     <div style="display:flex;align-items:center;gap:12px;padding:11px 20px;border-bottom:1px solid #f1f5f9">
@@ -26498,7 +26498,7 @@ async function loadDoorEvents(dateStr, targetEmpNo) {
     const name   = emp ? emp.name : `Employee ${empNo}`;
     const avatar = emp?.facePhoto
       ? `<img src="${escapeHtml(emp.facePhoto)}" style="width:36px;height:36px;border-radius:50%;object-fit:cover;border:2px solid #e2e8f0;flex-shrink:0">`
-      : `<div style="width:36px;height:36px;border-radius:50%;background:linear-gradient(135deg,#2563eb,#06b6d4);display:flex;align-items:center;justify-content:center;color:white;font-weight:700;font-size:14px;flex-shrink:0">${escapeHtml(name.charAt(0))}</div>`;
+      : `<div style="width:36px;height:36px;border-radius:50%;background:linear-gradient(135deg,#1d4ed8,#0e7490);display:flex;align-items:center;justify-content:center;color:white;font-weight:700;font-size:14px;flex-shrink:0">${escapeHtml(name.charAt(0))}</div>`;
 
     const firstTime = evList[0].event_time.substring(11, 16);
     const lastTime  = evList[evList.length - 1].event_time.substring(11, 16);

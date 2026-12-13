@@ -13,7 +13,7 @@
   --bg: #e8eef5;
   --bg-card: #ffffff;
   --text: #0f172a;
-  --text-muted: #64748b;
+  --text-muted: #55637a;
   --border: #d7e0ea;
   --sidebar-w: 268px;
 
@@ -289,7 +289,7 @@ body {
 
 .user-avatar {
   width: 40px; height: 40px;
-  background: linear-gradient(135deg, var(--secondary), var(--info));
+  background: linear-gradient(135deg, #1d4ed8, #0e7490);
   border-radius: 50%;
   display: flex;
   align-items: center;
@@ -344,7 +344,7 @@ body {
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 1px;
-  color: rgba(255,255,255,0.3);
+  color: rgba(255,255,255,0.6);
 }
 
 .nav-item {
@@ -503,7 +503,7 @@ body {
 .topbar-date .date {
   font-size: 13px;
   font-weight: 600;
-  color: #64748b;
+  color: var(--text-muted);
   letter-spacing: 0.3px;
   line-height: 1.2;
 }
@@ -770,7 +770,7 @@ body {
 .scan-btn:disabled { opacity: .5; cursor: not-allowed; }
 
 .scan-ready {
-  background: linear-gradient(145deg, #3b82f6, #1d4ed8);
+  background: linear-gradient(145deg, #2563eb, #1d4ed8);
   color: white;
   box-shadow: 0 8px 24px rgba(37,99,235,.45);
 }
@@ -1108,30 +1108,30 @@ table tbody tr:last-child td { border-bottom: none; }
 }
 
 .btn-primary {
-  background: linear-gradient(135deg, #3b82f6, #1d4ed8);
+  background: linear-gradient(135deg, #2563eb, #1d4ed8);
   color: white;
   box-shadow: 0 2px 8px rgba(37,99,235,0.28);
 }
 .btn-primary:hover {
-  background: linear-gradient(135deg, #2563eb, #1e40af);
+  background: linear-gradient(135deg, #1d4ed8, #1e40af);
   box-shadow: 0 6px 18px rgba(37,99,235,0.4);
 }
 .btn-success {
-  background: linear-gradient(135deg, #34d399, #059669);
+  background: linear-gradient(135deg, #047857, #065f46);
   color: white;
   box-shadow: 0 2px 8px rgba(16,185,129,0.28);
 }
 .btn-success:hover {
-  background: linear-gradient(135deg, #10b981, #047857);
+  background: linear-gradient(135deg, #065f46, #064e3b);
   box-shadow: 0 6px 18px rgba(16,185,129,0.4);
 }
 .btn-danger {
-  background: linear-gradient(135deg, #f87171, #dc2626);
+  background: linear-gradient(135deg, #dc2626, #b91c1c);
   color: white;
   box-shadow: 0 2px 8px rgba(239,68,68,0.28);
 }
 .btn-danger:hover {
-  background: linear-gradient(135deg, #ef4444, #b91c1c);
+  background: linear-gradient(135deg, #b91c1c, #991b1b);
   box-shadow: 0 6px 18px rgba(239,68,68,0.4);
 }
 .btn-outline {
@@ -2185,7 +2185,7 @@ table tbody tr:last-child td { border-bottom: none; }
   border-radius: var(--radius-sm);
   font-size: 13px;
   font-weight: 600;
-  color: #64748b;
+  color: var(--text-muted);
   cursor: pointer;
   transition: all var(--transition);
   font-family: inherit;
@@ -2458,7 +2458,7 @@ table tbody tr:last-child td { border-bottom: none; }
 
 /* ===== MY ATTENDANCE PAGE ===== */
 .ma-profile-card {
-  background: linear-gradient(135deg, #1e3a5f 0%, #2563eb 100%);
+  background: linear-gradient(135deg, #1e3a5f 0%, #1d4ed8 100%);
   border-radius: var(--radius-xl);
   padding: 24px;
   margin-bottom: 20px;
@@ -2476,7 +2476,7 @@ table tbody tr:last-child td { border-bottom: none; }
 }
 .ma-profile-sub {
   font-size: 13px;
-  color: rgba(255,255,255,0.75);
+  color: rgba(255,255,255,0.9);
 }
 
 .ma-today-card {
@@ -2958,7 +2958,7 @@ tr.finalize-row-confirmed:hover td {
    ใช้อยู่แล้วกับสีฝังใน inline style ⇒ 8.11 · โหมดสว่างไม่ถูกแตะ (#2563eb บนกระดาษขาว = 5.17)
    ยาม: tests/theme-aware-colors.test.js */
 [data-theme="dark"] .sig-title { color: #93c5fd; }
-[data-theme="dark"] .nav-section { color: rgba(255,255,255,0.35); }
+[data-theme="dark"] .nav-section { color: rgba(255,255,255,0.6); }
 [data-theme="dark"] #dark-mode-toggle { background: rgba(255,255,255,0.12) !important; color: rgba(255,255,255,0.9) !important; }
 /* Leave cards */
 [data-theme="dark"] .leave-card { background: var(--bg-card); border-color: var(--border); }
@@ -2977,7 +2977,7 @@ tr.finalize-row-confirmed:hover td {
 [data-theme="dark"] .nav-item { color: #cbd5e1; }
 [data-theme="dark"] .nav-item:hover { background: rgba(255,255,255,0.07); color: var(--text); }
 [data-theme="dark"] .nav-item.active { background: rgba(59,130,246,0.2); color: var(--primary); }
-[data-theme="dark"] .nav-section { color: rgba(255,255,255,0.35); }
+[data-theme="dark"] .nav-section { color: rgba(255,255,255,0.6); }
 /* Bottom nav */
 [data-theme="dark"] .bottom-nav { background: #1e293b; border-color: #334155; }
 [data-theme="dark"] .bottom-nav-btn { color: #94a3b8; }
@@ -3392,7 +3392,10 @@ tr.finalize-row-confirmed:hover td {
    ใช้ !important เพราะกำลังทับ inline style ซึ่งเป็นวิธีเดียวกับกฎดักสีสว่างอีก 67 ข้อในไฟล์นี้
    ยาม: tests/theme-aware-colors.test.js (ข้อ "ข้อความช่วยเหลือสีจาง") */
 [style^="color:#94a3b8"],
-[style*=";color:#94a3b8"] { color: #64748b !important; }
+[style*=";color:#94a3b8"],
+[style*="; color:#94a3b8"],
+[style^="color: rgb(148, 163, 184)"],
+[style*="; color: rgb(148, 163, 184)"] { color: #64748b !important; }
 [data-theme="dark"] [style^="color:#94a3b8"],
 [data-theme="dark"] [style^="color: rgb(148, 163, 184)"],
 [data-theme="dark"] [style*=";color:#94a3b8"],
@@ -5023,7 +5026,7 @@ tr.finalize-row-confirmed:hover td {
 [data-theme="dark"] #gps-map-wrap .maplibregl-ctrl-attrib a { color: #93c5fd; }
 
 /* แท็บที่ไม่ได้เลือกในหน้าต่างข้อมูลพนักงาน: #64748b บนพื้นเข้มได้ 2.18 · #94a3b8 คือเทารองของธีมนี้ */
-[data-theme="dark"] .profile-tab:not(.active) { color: #94a3b8; }
+[data-theme="dark"] .profile-tab:not(.active) { color: #cbd5e1; }
 
 /* เส้นคั่น/เส้นขอบเทาอ่อนที่ฝังใน style (ทั้งรูป #hex และ rgb) -- เปลี่ยนเฉพาะสีของด้านที่เขียนไว้
    เส้นสีเน้นด้านอื่นของ element เดียวกันไม่ถูกแตะ */
@@ -5094,3 +5097,51 @@ tr.finalize-row-confirmed:hover td {
 
 /* เส้นคั่นแถวในสลิปเงินเดือน */
 [data-theme="dark"] .pay-row { border-color: var(--border); }
+
+/* 2026-12-13 (เจ้าของสั่ง: ตรวจสีทั้งแอปทั้งสองธีม) -- ตัวหนังสือสีสดที่ฝังใน style อ่านยากบนพื้นสว่าง
+   โหมดสว่างเท่านั้น (โหมดมืดมีคู่สีของตัวเองแล้ว) · ดักทั้งรูป #hex และ rgb() ที่เบราว์เซอร์เขียนใหม่ */
+html:not([data-theme="dark"]) [style^="color:#718096"],
+html:not([data-theme="dark"]) [style*=";color:#718096"],
+html:not([data-theme="dark"]) [style*="; color:#718096"],
+html:not([data-theme="dark"]) [style^="color: rgb(113, 128, 150)"],
+html:not([data-theme="dark"]) [style*=";color: rgb(113, 128, 150)"],
+html:not([data-theme="dark"]) [style*="; color: rgb(113, 128, 150)"] { color: #475569 !important; }
+html:not([data-theme="dark"]) [style^="color:#ef4444"],
+html:not([data-theme="dark"]) [style*=";color:#ef4444"],
+html:not([data-theme="dark"]) [style*="; color:#ef4444"],
+html:not([data-theme="dark"]) [style^="color: rgb(239, 68, 68)"],
+html:not([data-theme="dark"]) [style*=";color: rgb(239, 68, 68)"],
+html:not([data-theme="dark"]) [style*="; color: rgb(239, 68, 68)"] { color: #b91c1c !important; }
+html:not([data-theme="dark"]) [style^="color:#3b82f6"],
+html:not([data-theme="dark"]) [style*=";color:#3b82f6"],
+html:not([data-theme="dark"]) [style*="; color:#3b82f6"],
+html:not([data-theme="dark"]) [style^="color: rgb(59, 130, 246)"],
+html:not([data-theme="dark"]) [style*=";color: rgb(59, 130, 246)"],
+html:not([data-theme="dark"]) [style*="; color: rgb(59, 130, 246)"] { color: #1d4ed8 !important; }
+html:not([data-theme="dark"]) [style^="color:#8b5cf6"],
+html:not([data-theme="dark"]) [style*=";color:#8b5cf6"],
+html:not([data-theme="dark"]) [style*="; color:#8b5cf6"],
+html:not([data-theme="dark"]) [style^="color: rgb(139, 92, 246)"],
+html:not([data-theme="dark"]) [style*=";color: rgb(139, 92, 246)"],
+html:not([data-theme="dark"]) [style*="; color: rgb(139, 92, 246)"] { color: #6d28d9 !important; }
+html:not([data-theme="dark"]) [style^="color:#ea580c"],
+html:not([data-theme="dark"]) [style*=";color:#ea580c"],
+html:not([data-theme="dark"]) [style*="; color:#ea580c"],
+html:not([data-theme="dark"]) [style^="color: rgb(234, 88, 12)"],
+html:not([data-theme="dark"]) [style*=";color: rgb(234, 88, 12)"],
+html:not([data-theme="dark"]) [style*="; color: rgb(234, 88, 12)"] { color: #c2410c !important; }
+html:not([data-theme="dark"]) [style^="color:#059669"],
+html:not([data-theme="dark"]) [style*=";color:#059669"],
+html:not([data-theme="dark"]) [style*="; color:#059669"],
+html:not([data-theme="dark"]) [style^="color: rgb(5, 150, 105)"],
+html:not([data-theme="dark"]) [style*=";color: rgb(5, 150, 105)"],
+html:not([data-theme="dark"]) [style*="; color: rgb(5, 150, 105)"] { color: #047857 !important; }
+html:not([data-theme="dark"]) [style^="color:#d97706"],
+html:not([data-theme="dark"]) [style*=";color:#d97706"],
+html:not([data-theme="dark"]) [style*="; color:#d97706"],
+html:not([data-theme="dark"]) [style^="color: rgb(217, 119, 6)"],
+html:not([data-theme="dark"]) [style*=";color: rgb(217, 119, 6)"],
+html:not([data-theme="dark"]) [style*="; color: rgb(217, 119, 6)"] { color: #b45309 !important; }
+
+/* ป้าย role บนหัวโปรไฟล์ที่เป็นพื้นไล่สีน้ำเงิน */
+[style*="linear-gradient(135deg"] .role-badge { background: rgba(15,23,42,0.72); }
