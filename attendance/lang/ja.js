@@ -600,6 +600,8 @@ window.LANG_JA = {
   "OT x3.0 hours (holiday)": "残業 ×3.0時間（休日）",
   "OT x3.0 hours (holiday after 17:30)": "残業 ×3.0時間（休日17:30以降）",
   "Observer — can still log in": "オブザーバー — ログイン可",
+  "Observer — sign-in blocked": "オブザーバー — ログイン不可",
+  "Block sign-in (the door still opens)": "ログインを禁止する（ドアは開けられます）",
   "October": "10月",
   "Off": "オフ",
   "On": "オン",

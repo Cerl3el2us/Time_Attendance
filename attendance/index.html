@@ -2351,11 +2351,15 @@
             </div>
             <div class="form-field" style="margin-bottom:0">
               <label data-en="Employment Status">สถานะการทำงาน</label>
-              <select id="emp-active">
+              <select id="emp-active" onchange="syncEmpLoginBlockedRow()">
                 <option value="true" data-en="● Active">● ปกติ (Active)</option>
                 <option value="false" data-en="● Inactive">● ระงับ (Inactive)</option>
                 <option value="observer" data-en="👁️ Observer (view only, no payroll)">👁️ ผู้สังเกตการณ์ (Observer — ดูได้อย่างเดียว ไม่มีเงินเดือน)</option>
               </select>
+              <label id="emp-login-blocked-row" style="display:none;align-items:center;gap:8px;margin-top:8px;font-size:13px;cursor:pointer">
+                <input type="checkbox" id="emp-login-blocked" style="width:18px;height:18px;flex-shrink:0">
+                <span data-en="Block sign-in (the door still opens)">ห้าม login เข้าระบบ (ประตูยังเปิดได้)</span>
+              </label>
             </div>
           </div>
           <div style="font-size:11px;color:#94a3b8;margin-top:6px" data-en="🚪 Active or Observer status can open the physical door (face-scan). Inactive cannot. Saving this field pushes the change to the door controller automatically.">🚪 สถานะ ปกติ (Active) หรือ ผู้สังเกตการณ์ (Observer) จะเปิดประตูสแกนหน้าได้ ส่วน ระงับ (Inactive) จะเปิดไม่ได้ — เมื่อบันทึกระบบจะส่งค่านี้ไปที่เครื่องสแกนหน้าอัตโนมัติ</div>
@@ -2912,10 +2916,10 @@
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.js" integrity="sha384-SYKAG6cglRMN0RVvhNeBY0r3FYKNOJtznwA0v7B5Vp9tr31xAHsZC0DqkQ/pZDmj" crossorigin="anonymous"></script>
-<script src="lang/ja.js?v=20261213i"></script>  <script src="https://cdn.jsdelivr.net/npm/flatpickr@4.6.13/dist/flatpickr.min.js" integrity="sha384-5JqMv4L/Xa0hfvtF06qboNdhvuYXUku9ZrhZh3bSk8VXF0A/RuSLHpLsSV9Zqhl6" crossorigin="anonymous"></script>
+<script src="lang/ja.js?v=20261213m"></script>  <script src="https://cdn.jsdelivr.net/npm/flatpickr@4.6.13/dist/flatpickr.min.js" integrity="sha384-5JqMv4L/Xa0hfvtF06qboNdhvuYXUku9ZrhZh3bSk8VXF0A/RuSLHpLsSV9Zqhl6" crossorigin="anonymous"></script>
   <script src="https://cdn.jsdelivr.net/npm/flatpickr@4.6.13/dist/l10n/ja.js" integrity="sha384-mKor8U8jwukUkfxaFPCsxKF9S62PXq4gG7zcZ5yQ2x3KL1msprJZeFlKFEDeeb5V" crossorigin="anonymous"></script>
   <script src="https://cdn.jsdelivr.net/npm/flatpickr@4.6.13/dist/l10n/th.js" integrity="sha384-E6OVFg1zUc/pckGxry0YZ6VeZ1E17l7Jl8ZQx58jbEfxxkz9LqknQhiIrA9zg/8b" crossorigin="anonymous"></script>
 
-<script src="js/app.js?v=20261213k"></script>
+<script src="js/app.js?v=20261213m"></script>
 </body>
 </html>

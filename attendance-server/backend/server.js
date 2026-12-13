@@ -1146,7 +1146,7 @@ app.use((req, res, next) => {
         // GET /api/users. Login already refuses these accounts; refuse their reads too. Observers
         // are stored active:false by design and system accounts are exempt at login, so both keep
         // the same exemption here.
-        if (liveUser.active === false && liveUser.isObserver !== true && !isSystemAccountUser(liveUser)) {
+        if (signInBlocked(liveUser)) {
           return res.status(401).json({ success:false, message:'This account has been deactivated' });
         }
         // SECURITY FIX 2026-08-04 (Batch C, Hikvision audit): mustChangePassword was checked
@@ -1310,7 +1310,7 @@ function authenticateWsRequest(req) {
     if (!live || (live.tokenVersion || 0) !== (payload.tokenVersion || 0)) return null;
     // Mirror REST: a deactivated (non-observer) account must not keep a live scan/leave feed
     // for the remaining life of a remember-me JWT.
-    if (live.active === false && live.isObserver !== true) return null;
+    if (signInBlocked(live)) return null;
     return payload;
   } catch (e) {
     return null;
@@ -1363,7 +1363,7 @@ function refreshWsViewers() {
     if (!ctx) return;
     const live = users.find(u => u.id === ctx.userId);
     const revoked = !live || (live.tokenVersion || 0) !== ctx.tokenVersion ||
-      (live.active === false && live.isObserver !== true);
+      signInBlocked(live);
     if (revoked) {
       clients.delete(ws);
       try { ws.close(1008, 'Session revoked'); } catch (e) { /* already closing */ }
@@ -1757,6 +1757,10 @@ function isSafeEmpNo(s) {
 // payroll. Verified 2026-08-05 (independent Opus audit): this predicate is read-only, touches no
 // payroll/roster logic anywhere.
 function canOpenDoor(u) { return u.active !== false || u.isObserver === true; }
+// 2026-12-13 (เจ้าของสั่ง): ผู้สังเกตการณ์ที่ติ๊ก "ห้าม login" ยังต้องผ่านประตูได้ จึงแยกเป็นธงของมันเอง
+// ใช้กับทุกด่านเข้าระบบ (login, REST, WebSocket) -- ประตูยังดู canOpenDoor() ซึ่งไม่สนธงนี้ และ
+// คนสถานะปกติไม่ถูกบล็อกแม้ธงค้างอยู่ จึงล็อกพนักงานหรือ MD จากช่องนี้ไม่ได้
+function signInBlocked(u) { return u.active === false && (u.isObserver !== true || u.loginBlocked === true) && !isSystemAccountUser(u); }
 
 const HIK_DEFAULT_END = '2029-12-31T23:59:59';
 function repairEndTime(x) {
@@ -2209,7 +2213,7 @@ app.post('/api/login', loginLimiterByIp, loginLimiter, async (req, res) => {
     // treatment as a fully inactive/terminated employee everywhere else — payroll, archive,
     // etc.) but must still be able to authenticate, since they're allowed to browse read-only.
     const requested = String(username).trim().toLowerCase();
-    const user = users.find(u => String(u.username || '').toLowerCase() === requested && (u.active !== false || u.isObserver === true || isSystemAccountUser(u)));
+    const user = users.find(u => String(u.username || '').toLowerCase() === requested && !signInBlocked(u));
     if (!user) return res.status(401).json({ success:false, message:'Invalid credentials' });
     let ok = false;
     if (isHashed(user.password)) {
@@ -2802,6 +2806,8 @@ function handleUserUpdate(req, res, users, idx, updates) {
   // phone-number-only edit, so a presence check would push a device call on every unrelated save.
   const before = canOpenDoor(users[idx]);
   const wasActive = users[idx].active !== false;
+  const wasBlocked = signInBlocked(users[idx]);
+  if ('loginBlocked' in updates) updates.loginBlocked = updates.loginBlocked === true;
   users[idx] = { ...users[idx], ...updates };
   // SECURITY FIX 2026-09-23 (Opus audit MEDIUM-4): deactivating an account never revoked its
   // tokens, so a remember-me session (30 days) kept working. Bump tokenVersion on the
@@ -2810,6 +2816,9 @@ function handleUserUpdate(req, res, users, idx, updates) {
     users[idx].tokenVersion = (users[idx].tokenVersion || 0) + 1;
     // 2026-09-24 (review M-1): when the account went inactive (reactivation carry-forward rule).
     users[idx].deactivatedAt = new Date().toISOString();
+  } else if (!wasBlocked && signInBlocked(users[idx])) {
+    // ติ๊กห้าม login: ตัด session เดิมด้วย ไม่ให้ token remember-me กลับมาใช้ได้ตอนเอาติ๊กออก
+    users[idx].tokenVersion = (users[idx].tokenVersion || 0) + 1;
   }
   // Reactivation keeps deactivatedAt as history (carryForwardForReactivatedUser reads it) and
   // records when it came back.

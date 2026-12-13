@@ -70,7 +70,7 @@
 // is already bumped on every deploy that touches the front-end -- so this is the deploy round,
 // not a semantic version. The old code set a hardcoded 'v1.0.0' into `.sidebar-footer > div`,
 // an element that does not exist in index.html, so no version was ever actually displayed.
-const APP_BUILD = 209;
+const APP_BUILD = 210;
 function renderBuildLabel() {
   const el = document.getElementById('sidebar-build');
   if (el) el.textContent = 'Build ' + APP_BUILD;
@@ -6148,7 +6148,7 @@ function renderArchivePage() {
       <td class="col-hide-mobile" style="color:var(--text-muted);font-size:12px">${u.employeeId || u.id}</td>
       <td style="text-align:center">
         ${u.isObserver
-          ? `<span class="badge badge-info">👁️ ${L('Observer — can still log in', 'ผู้สังเกตการณ์ — ยัง login ได้')}</span>`
+          ? `<span class="badge badge-info">👁️ ${u.loginBlocked ? L('Observer — sign-in blocked', 'ผู้สังเกตการณ์ — ห้าม login') : L('Observer — can still log in', 'ผู้สังเกตการณ์ — ยัง login ได้')}</span>`
           : `<span class="badge badge-danger">${L('Inactive — cannot log in', 'ระงับ — login ไม่ได้')}</span>`}
       </td>
       <td style="text-align:center">
@@ -14633,7 +14633,7 @@ function openEditEmployee(id) {
   // own name saw it revert on next login. Also (F-3, above) manager can now only ever reach this
   // path for their OWN record, so `isFinanceLocked` doubles as "self-service-only" here.
   const isFinanceLocked = effectiveRole() === 'manager';
-  ['emp-position','emp-dept','emp-start-date','emp-end-date','emp-active','emp-annual-leave','emp-sick-leave','emp-business-leave',
+  ['emp-position','emp-dept','emp-start-date','emp-end-date','emp-active','emp-login-blocked','emp-annual-leave','emp-sick-leave','emp-business-leave',
    'emp-salary','emp-transport','emp-position-allowance','emp-housing','emp-pvd-rate','emp-bank-name','emp-bank-account',
    'emp-guaranteed-ot','emp-personalcar-eligible','emp-phone-eligible',
    'emp-firstname','emp-lastname','emp-username','emp-dob','emp-gender',
@@ -14658,6 +14658,8 @@ function openEditEmployee(id) {
   f('emp-sick-leave').value = sickLeaveEntitlementDays();
   f('emp-business-leave').value = businessLeaveEntitlementDays();
   f('emp-active').value = employeeStatusValue(u);
+  f('emp-login-blocked').checked = u.loginBlocked === true;
+  syncEmpLoginBlockedRow();
   renderEmpDoorSyncStatus(u);
   document.getElementById('emp-modal').classList.add('show');
   updateEmpAnnualLeaveDisplay();
@@ -14665,6 +14667,12 @@ function openEditEmployee(id) {
     showToast('เปิดหน้าแก้ไขไม่ได้: ' + e.message, 'danger');
     console.error('[openEditEmployee] id=' + id, e);
   }
+}
+
+// 2026-12-13: ช่อง "ห้าม login" มีความหมายเฉพาะสถานะผู้สังเกตการณ์ (ระงับเข้าไม่ได้อยู่แล้ว)
+function syncEmpLoginBlockedRow() {
+  const row = document.getElementById('emp-login-blocked-row');
+  if (row) row.style.display = document.getElementById('emp-active').value === 'observer' ? 'flex' : 'none';
 }
 
 // 2026-08-05 (door access sync): shows the last known result of pushing this employee's
@@ -14906,12 +14914,13 @@ async function saveEmployee() {
     const newStatusVal = f('emp-active'); // 'true' | 'false' | 'observer'
     const wantsDeactivate = newStatusVal !== 'true';
     const isOnlyActiveMd = u.role === 'md' && u.active !== false && DATA_USERS.filter(x => x.role === 'md' && x.active !== false).length <= 1;
-    let newActive = u.active !== false, newIsObserver = !!u.isObserver;
+    let newActive = u.active !== false, newIsObserver = !!u.isObserver, newLoginBlocked = u.loginBlocked === true;
     if (wantsDeactivate && isOnlyActiveMd) {
       showToast(L('⛔ Cannot change status — at least one active Managing Director must remain', '⛔ ไม่สามารถเปลี่ยนสถานะนี้ได้ — ต้องมี Managing Director ที่ active เหลืออย่างน้อย 1 คน'), 'danger');
     } else {
       newActive = newStatusVal === 'true';
       newIsObserver = newStatusVal === 'observer';
+      newLoginBlocked = newIsObserver && document.getElementById('emp-login-blocked').checked;
     }
     // 2026-07-31 (bug fix): parseInt/parseFloat(...)||u.X silently reverted a deliberately-entered
     // 0 (e.g. PVD opt-out, zeroing a leave balance) back to the old value -- the exact `0 ||
@@ -14949,7 +14958,7 @@ async function saveEmployee() {
     // three fields were still being computed against the rejected newRole, silently clearing
     // an eligible employee's flags the moment an admin's promotion attempt got blocked.
     const effectiveRole = roleChanged ? newRole : u.role;
-    Object.assign(u, { name: fullName, firstName: firstName, lastName: lastName, namePrefix: document.getElementById('emp-name-prefix').value, firstNameTh: f('emp-firstname-th'), lastNameTh: f('emp-lastname-th'), username: f('emp-username'), position: f('emp-position'), dept: f('emp-dept'), salary: numOrKeep(f('emp-salary'), parseInt, u.salary), idCard: f('emp-idcard'), idType: idType, dob: f('emp-dob'), gender: document.getElementById('emp-gender').value, phone: f('emp-phone'), email: f('emp-email'), address: f('emp-address'), idCardAddress: f('emp-idcard-address'), startDate: f('emp-start-date'), endDate: f('emp-end-date'), bankName: f('emp-bank-name'), bankAccount: f('emp-bank-account'), emergencyContact: f('emp-emergency-contact'), emergencyRelation: f('emp-emergency-relation'), emergencyPhone: f('emp-emergency-phone'), transport: parseInt(f('emp-transport'))||0, positionAllowance: parseInt(f('emp-position-allowance'))||0, housing: parseInt(f('emp-housing'))||0, pvdRate: numOrKeep(f('emp-pvd-rate'), parseFloat, u.pvdRate != null ? u.pvdRate : 5), annualLeave: annualLeaveEntitlementDays({ startDate: f('emp-start-date') }), sickLeave: sickLeaveEntitlementDays(), businessLeave: businessLeaveEntitlementDays(), active: newActive, isObserver: newIsObserver,
+    Object.assign(u, { name: fullName, firstName: firstName, lastName: lastName, namePrefix: document.getElementById('emp-name-prefix').value, firstNameTh: f('emp-firstname-th'), lastNameTh: f('emp-lastname-th'), username: f('emp-username'), position: f('emp-position'), dept: f('emp-dept'), salary: numOrKeep(f('emp-salary'), parseInt, u.salary), idCard: f('emp-idcard'), idType: idType, dob: f('emp-dob'), gender: document.getElementById('emp-gender').value, phone: f('emp-phone'), email: f('emp-email'), address: f('emp-address'), idCardAddress: f('emp-idcard-address'), startDate: f('emp-start-date'), endDate: f('emp-end-date'), bankName: f('emp-bank-name'), bankAccount: f('emp-bank-account'), emergencyContact: f('emp-emergency-contact'), emergencyRelation: f('emp-emergency-relation'), emergencyPhone: f('emp-emergency-phone'), transport: parseInt(f('emp-transport'))||0, positionAllowance: parseInt(f('emp-position-allowance'))||0, housing: parseInt(f('emp-housing'))||0, pvdRate: numOrKeep(f('emp-pvd-rate'), parseFloat, u.pvdRate != null ? u.pvdRate : 5), annualLeave: annualLeaveEntitlementDays({ startDate: f('emp-start-date') }), sickLeave: sickLeaveEntitlementDays(), businessLeave: businessLeaveEntitlementDays(), active: newActive, isObserver: newIsObserver, loginBlocked: newLoginBlocked,
       // 2026-07-31: writes gated on the same allowanceEligibility config the visibility function
       // uses, instead of hardcoded role names. Not deleting the field for an ineligible role --
       // the value survives so re-granting eligibility later restores it, and the calc already
@@ -15008,7 +15017,7 @@ async function saveEmployee() {
         const putUrl = u.employeeNo ? `/api/users/${encodeURIComponent(u.employeeNo)}` : `/api/users/id/${u.id}`;
         const putRes = await apiFetch(putUrl, {
           method:'PUT', headers:{'Content-Type':'application/json'},
-          body: JSON.stringify({ name:u.name, firstName:u.firstName, lastName:u.lastName, namePrefix:u.namePrefix, firstNameTh:u.firstNameTh, lastNameTh:u.lastNameTh, username:u.username, position:u.position, dept:u.dept, salary:u.salary, idCard:u.idCard, idType:u.idType, dob:u.dob, gender:u.gender, phone:u.phone, email:u.email, address:u.address, idCardAddress:u.idCardAddress, startDate:u.startDate, endDate:u.endDate, emergencyContact:u.emergencyContact, emergencyRelation:u.emergencyRelation, emergencyPhone:u.emergencyPhone, bankName:u.bankName, bankAccount:u.bankAccount, transport:u.transport, positionAllowance:u.positionAllowance, housing:u.housing, pvdRate:u.pvdRate, guaranteedOT:u.guaranteedOT, personalCarEligible:u.personalCarEligible, phoneAllowanceEligible:u.phoneAllowanceEligible, annualLeave:u.annualLeave, sickLeave:u.sickLeave, businessLeave:u.businessLeave, active:u.active, isObserver:u.isObserver })
+          body: JSON.stringify({ name:u.name, firstName:u.firstName, lastName:u.lastName, namePrefix:u.namePrefix, firstNameTh:u.firstNameTh, lastNameTh:u.lastNameTh, username:u.username, position:u.position, dept:u.dept, salary:u.salary, idCard:u.idCard, idType:u.idType, dob:u.dob, gender:u.gender, phone:u.phone, email:u.email, address:u.address, idCardAddress:u.idCardAddress, startDate:u.startDate, endDate:u.endDate, emergencyContact:u.emergencyContact, emergencyRelation:u.emergencyRelation, emergencyPhone:u.emergencyPhone, bankName:u.bankName, bankAccount:u.bankAccount, transport:u.transport, positionAllowance:u.positionAllowance, housing:u.housing, pvdRate:u.pvdRate, guaranteedOT:u.guaranteedOT, personalCarEligible:u.personalCarEligible, phoneAllowanceEligible:u.phoneAllowanceEligible, annualLeave:u.annualLeave, sickLeave:u.sickLeave, businessLeave:u.businessLeave, active:u.active, isObserver:u.isObserver, loginBlocked:u.loginBlocked })
         });
         const putData = await putRes.json();
         // 2026-08-05 (Opus audit, MEDIUM-1): this never checked `putData.success` -- a 400 (F-7,
