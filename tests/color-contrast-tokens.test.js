@@ -55,4 +55,10 @@ test('สีเทา #94a3b8 ที่ฝังใน style ถูกทับ�
   }
 });
 
+test('หน้าล็อกอินโหมดมืด: ปุ่มอ่านได้ และโลโก้ตัวหนังสือดำมีพื้นขาวรอง', () => {
+  const stops = body('[data-theme="dark"] .btn-login').match(/#[0-9a-fA-F]{6}/g) || [];
+  for (const s of stops) assert.ok(ratio('ffffff', s.slice(1)) >= 4.5, 'ปุ่ม ' + s);
+  assert.ok(/background:\s*#fff/.test(body('[data-theme="dark"] .login-logo-img')));
+});
+
 console.log(`\ncolor-contrast-tokens: ${passed} passed`);

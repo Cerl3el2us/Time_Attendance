@@ -3297,7 +3297,9 @@ tr.finalize-row-confirmed:hover td {
 /* 2026-10-22: the only place --primary is a BACKGROUND. It keeps the blues it had before the
    variable was lightened, because the label on it is white: following --primary here would have
    traded a readable title for an unreadable button. */
-[data-theme="dark"] .btn-login { background: linear-gradient(135deg, #3b82f6, #60a5fa); }
+[data-theme="dark"] .btn-login { background: linear-gradient(135deg, #2563eb, #1d4ed8); }
+/* โลโก้เป็นตัวอักษรดำ -- บนการ์ดเข้มต้องมีพื้นขาวรอง เหมือนโลโก้ในเมนูซ้าย */
+[data-theme="dark"] .login-logo-img { background: #fff; border-radius: 12px; padding: 8px 14px; box-sizing: border-box; margin-top: 26px; }
 /* 2026-10-22 (dark sweep): the map popup belongs to maplibre and stays white in both themes,
    while the rules above rewrite the text the app puts inside it to light colours -- so the two
    met on a white box and the GPS readout measured 1.52-2.56:1. The popup follows the theme now;
