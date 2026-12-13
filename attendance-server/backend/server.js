@@ -9076,6 +9076,8 @@ app.delete('/api/leaves/:id', withLeavesLock((req, res) => {
     // 2026-09-11: same log line for approved leave cancels (used days leaving the ledger).
     if (isCancellablePersonalCar) {
       console.log('[LEAVE] personal-car cancelled', JSON.stringify({ id, userId: leave.userId, dateFrom: leave.dateFrom, personalCarRate: leave.personalCarRate }));
+    } else if (autoMileage) {
+      console.log('[LEAVE] mileage record cancelled', JSON.stringify({ id, userId: leave.userId, dateFrom: leave.dateFrom, mileageStart: leave.mileageStart, mileageEnd: leave.mileageEnd, distanceKm: leave.distanceKm }));
     } else if (approvedLeaveCancel) {
       console.log('[LEAVE] approved leave cancelled', JSON.stringify({ id, userId: leave.userId, type: leave.type, dateFrom: leave.dateFrom, dateTo: leave.dateTo, days: leave.days }));
     }
@@ -9120,7 +9122,9 @@ app.delete('/api/leaves/:id', withLeavesLock((req, res) => {
       broadcastLeaveUpdated(leaves[idx]);
       cancelledDeps.forEach(l => broadcastLeaveUpdated(l));
       // 2026-09-24 (owner, round 7): MD and Accounting hear about every cancelled APPROVED record.
-      notifyApprovedRecordCancelled(live, [leaves[idx], ...cancelledDeps]);
+      // 2026-12-13 (เจ้าของสั่ง): ยกเว้นใบเลขไมล์ที่ไม่มีเบี้ย -- ไม่ต้องแจ้ง (ตอนบันทึกก็ไม่แจ้ง) ใบยังถูกเก็บเป็น
+      // ประวัติ status 'cancelled' และดูเลขเริ่ม/จบ/ระยะทางได้ในหน้าสรุปเลขไมล์
+      if (!autoMileage) notifyApprovedRecordCancelled(live, [leaves[idx], ...cancelledDeps]);
       return res.json({ success:true, leave: leaves[idx], dependents: cancelledDeps });
     }
     broadcast({ type: 'LEAVE_DELETED', id });

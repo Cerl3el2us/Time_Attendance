@@ -70,7 +70,7 @@
 // is already bumped on every deploy that touches the front-end -- so this is the deploy round,
 // not a semantic version. The old code set a hardcoded 'v1.0.0' into `.sidebar-footer > div`,
 // an element that does not exist in index.html, so no version was ever actually displayed.
-const APP_BUILD = 206;
+const APP_BUILD = 207;
 function renderBuildLabel() {
   const el = document.getElementById('sidebar-build');
   if (el) el.textContent = 'Build ' + APP_BUILD;
@@ -15429,21 +15429,27 @@ function canSeeMileageSummary(role) {
 function mileageSummaryGroups(leaves, users, startStr, endStr, onlyUserId) {
   const byUser = new Map();
   leaves.forEach(l => {
-    if (l.type !== 'long-distance' || isVoidLeaveStatus(l.status)) return;
+    // 2026-12-13 (เจ้าของสั่ง): ใบที่ยกเลิก/เพิกถอนยังดูย้อนหลังได้ (ขีดฆ่า ไม่นับยอด) · ใบถูกปฏิเสธไม่แสดง
+    const voided = isWithdrawnLeaveStatus(l.status);
+    if (l.type !== 'long-distance' || (isVoidLeaveStatus(l.status) && !voided)) return;
     if (!(l.dateFrom >= startStr && l.dateFrom <= endStr)) return;
     if (onlyUserId != null && l.userId !== onlyUserId) return;
     const start = Number(l.mileageStart) || 0;
     const end = Number(l.mileageEnd) || 0;
     if (!byUser.has(l.userId)) byUser.set(l.userId, []);
     byUser.get(l.userId).push({ date: l.dateFrom, start, end, km: Number(l.distanceKm) || (end - start),
-      pay: Number(l.longDistanceAllowance) || 0, pending: l.status !== 'approved' });
+      pay: Number(l.longDistanceAllowance) || 0, pending: !voided && l.status !== 'approved',
+      ...(voided ? { voided: l.status,
+        voidedBy: (l.status === 'revoked' ? l.revokedBy : l.cancelledBy) || '',
+        voidedAt: (l.status === 'revoked' ? l.revokedAt : l.cancelledAt) || '' } : {}) });
   });
   const groups = [];
   byUser.forEach((rows, userId) => {
     const user = users.find(u => u.id === userId);
     if (!user) return;
     rows.sort((a, b) => a.date.localeCompare(b.date));
-    groups.push({ user, rows, totalKm: rows.reduce((n, r) => n + r.km, 0), totalPay: rows.reduce((n, r) => n + (r.pending ? 0 : r.pay), 0) });
+    const live = rows.filter(r => !r.voided);
+    groups.push({ user, rows, days: live.length, totalKm: live.reduce((n, r) => n + r.km, 0), totalPay: live.reduce((n, r) => n + (r.pending ? 0 : r.pay), 0) });
   });
   const empNo = g => parseInt(g.user.employeeNo, 10) || 0;
   return groups.sort((a, b) => empNo(a) - empNo(b) || String(a.user.name).localeCompare(String(b.user.name)));
@@ -15454,15 +15460,16 @@ function mileageSummaryHtml(groups, openAll) {
   return groups.map((g, i) => {
     const rows = g.rows.map(r => {
       const date = new Date(r.date + 'T12:00:00');
-      return `<tr>
-        <td>${date.toLocaleDateString(locale, { weekday: 'short' })} ${fmtDate(date)}${r.pending ? `<br><span class="badge badge-warning">${L('Pending', 'รออนุมัติ')}</span>` : ''}</td>
+      const voidNote = r.voided ? `<br><span class="badge badge-danger">${r.voided === 'revoked' ? L('Revoked', 'เพิกถอนแล้ว') : L('Cancelled', 'ยกเลิกแล้ว')}</span><br><span class="mls-pay">${escapeHtml(r.voidedBy)}${r.voidedAt ? ` · ${fmtDate(new Date(r.voidedAt))}` : ''}</span>` : '';
+      return `<tr${r.voided ? ' class="mls-void"' : ''}>
+        <td>${date.toLocaleDateString(locale, { weekday: 'short' })} ${fmtDate(date)}${r.pending ? `<br><span class="badge badge-warning">${L('Pending', 'รออนุมัติ')}</span>` : ''}${voidNote}</td>
         <td class="mls-num">${num(r.start)}</td>
         <td class="mls-num">${num(r.end)}</td>
-        <td class="mls-num"><strong>${num(r.km)}</strong>${r.pay > 0 ? `<br><span class="mls-pay">+฿${num(r.pay)}</span>` : ''}</td>
+        <td class="mls-num"><strong>${num(r.km)}</strong>${r.pay > 0 && !r.voided ? `<br><span class="mls-pay">+฿${num(r.pay)}</span>` : ''}</td>
       </tr>`;
     }).join('');
     return `<details class="ucs-person"${openAll || i === 0 ? ' open' : ''}>
-      <summary><span class="ucs-name">${escapeHtml(g.user.name)}</span><span class="ucs-role">${escapeHtml(g.user.position || t('role_' + g.user.role))}</span><span class="ucs-count">${g.rows.length} ${L('days', 'วัน')} · ${num(g.totalKm)} ${L('km', 'กม.')}${g.totalPay > 0 ? ` · ฿${num(g.totalPay)}` : ''}</span></summary>
+      <summary><span class="ucs-name">${escapeHtml(g.user.name)}</span><span class="ucs-role">${escapeHtml(g.user.position || t('role_' + g.user.role))}</span><span class="ucs-count">${g.days} ${L('days', 'วัน')} · ${num(g.totalKm)} ${L('km', 'กม.')}${g.totalPay > 0 ? ` · ฿${num(g.totalPay)}` : ''}</span></summary>
       <table class="mls-table">
         <thead><tr><th>${L('Date', 'วันที่')}</th><th class="mls-num">${L('Start', 'เลขเริ่ม')}</th><th class="mls-num">${L('End', 'เลขสิ้นสุด')}</th><th class="mls-num">${L('Distance (km)', 'ระยะทาง (กม.)')}</th></tr></thead>
         <tbody>${rows}</tbody>

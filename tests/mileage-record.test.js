@@ -62,14 +62,15 @@ const LEAVES = [
   ld(5, 2, '2026-12-20', 500, 560),
   { id: 6, userId: 1, type: 'upcountry', dateFrom: '2026-12-02', status: 'approved' },
 ];
-const groups = only => load(APP, 'isVoidLeaveStatus', 'mileageSummaryGroups')
+const DEPS = ['isVoidLeaveStatus', 'isWithdrawnLeaveStatus', 'mileageSummaryGroups'];
+const groups = only => load(APP, ...DEPS)
   .mileageSummaryGroups(LEAVES, USERS, '2026-11-21', '2026-12-20', only);
 
-test('หน้าสรุป: เอาเฉพาะรอบนั้น ไม่เอาใบยกเลิก เรียงวันที่ รวมระยะทางและเบี้ย', () => {
+test('หน้าสรุป: เอาเฉพาะรอบนั้น เรียงวันที่ ใบยกเลิกแสดงแต่ไม่นับรวมระยะทางและเบี้ย', () => {
   const g = plain(groups(null));
   assert.deepStrictEqual(g.map(x => [x.user.id, x.rows.map(r => r.date), x.totalKm, x.totalPay]), [
     [2, ['2026-12-20'], 60, 0],
-    [1, ['2026-11-21', '2026-11-25'], 400, 0],
+    [1, ['2026-11-21', '2026-11-25', '2026-12-01'], 400, 0],
   ]);
   assert.deepStrictEqual(g[1].rows[0], { date: '2026-11-21', start: 0, end: 100, km: 100, pay: 0, pending: false });
   assert.strictEqual(g[1].rows[1].pending, true);
@@ -80,7 +81,7 @@ test('คนขับเห็นเฉพาะของตัวเอง', ()
 });
 
 test('ชื่อถูก escape และแสดงเลขเริ่ม เลขสิ้นสุด ระยะทาง', () => {
-  const ctx = load(APP, 'escapeHtml', 'isVoidLeaveStatus', 'mileageSummaryGroups', 'mileageSummaryHtml');
+  const ctx = load(APP, 'escapeHtml', ...DEPS, 'mileageSummaryHtml');
   const html = ctx.mileageSummaryHtml(ctx.mileageSummaryGroups(LEAVES, USERS, '2026-11-21', '2026-12-20', null), false);
   assert.ok(!html.includes('<b>คนขับ') && html.includes('&lt;b&gt;'));
   for (const v of ['1,400', '1,700', '300', '+฿150']) assert.ok(html.includes(v), v);
@@ -109,10 +110,34 @@ test('ตัวนับ Long Distance บนแดชบอร์ดและ�
 });
 
 test('ยอดเงินบนหัวการ์ดไม่รวมใบที่ยังรออนุมัติ แต่แถวยังแสดงยอดพร้อมป้าย', () => {
-  const ctx = load(APP, 'isVoidLeaveStatus', 'mileageSummaryGroups');
+  const ctx = load(APP, ...DEPS);
   const g = ctx.mileageSummaryGroups([ld(1, 1, '2026-12-01', 0, 400, 'pending-accounting', 150),
     ld(2, 1, '2026-12-02', 400, 700, 'approved', 150)], USERS, '2026-11-21', '2026-12-20', null);
   assert.deepStrictEqual(plain([g[0].totalPay, g[0].rows.map(r => r.pay)]), [150, [150, 150]]);
+});
+
+// 2026-12-13 (เจ้าของสั่ง): ยกเลิกใบที่ไม่มีเบี้ยไม่ต้องแจ้ง แต่ต้องเก็บประวัติและดูย้อนหลังได้ในหน้าสรุป
+test('ใบที่ยกเลิก/เพิกถอน ดูเลขเริ่ม เลขจบ ระยะทางได้ มีชื่อคนยกเลิก ขีดฆ่า · ใบถูกปฏิเสธไม่แสดง', () => {
+  const ctx = load(APP, 'escapeHtml', ...DEPS, 'mileageSummaryHtml');
+  const g = ctx.mileageSummaryGroups([
+    { ...ld(1, 1, '2026-12-01', 1700, 1750, 'cancelled'), cancelledBy: '<i>คนยกเลิก', cancelledAt: '2026-12-02T03:00:00.000Z' },
+    { ...ld(2, 1, '2026-12-03', 1800, 2200, 'revoked', 150), revokedBy: 'บัญชี', revokedAt: '2026-12-04T03:00:00.000Z' },
+    ld(3, 1, '2026-12-05', 2200, 2210, 'rejected'),
+  ], USERS, '2026-11-21', '2026-12-20', null);
+  assert.deepStrictEqual(plain([g[0].days, g[0].totalKm, g[0].totalPay, g[0].rows.map(r => [r.voided, r.start, r.end, r.km, r.pending])]),
+    [0, 0, 0, [['cancelled', 1700, 1750, 50, false], ['revoked', 1800, 2200, 400, false]]]);
+  const html = ctx.mileageSummaryHtml(g, true);
+  for (const v of ['1,700', '1,750', '1,800', '2,200', '2026-12-02', 'ยกเลิกแล้ว', 'เพิกถอนแล้ว', 'บัญชี', '&lt;i&gt;คนยกเลิก']) assert.ok(html.includes(v), v);
+  assert.strictEqual((html.match(/class="mls-void"/g) || []).length, 2);
+  assert.ok(!html.includes('<i>') && !html.includes('+฿'), 'ใบที่ถอนแล้วไม่โชว์เงิน');
+});
+
+test('หลังบ้าน: ยกเลิกใบเลขไมล์ที่ไม่มีเงินไม่แจ้ง MD/บัญชี แต่ยังเก็บใบและลง server.log', () => {
+  assert.ok(/if \(!autoMileage\) notifyApprovedRecordCancelled\(/.test(SERVER), 'ยังแจ้งอยู่');
+  assert.ok(/softCancel = [^;]*autoMileage/.test(SERVER));
+  const log = /\[LEAVE\] mileage record cancelled[^\n]*/.exec(SERVER);
+  assert.ok(log, 'ไม่มีบรรทัด log');
+  for (const k of ['mileageStart', 'mileageEnd', 'distanceKm']) assert.ok(log[0].includes(k), k);
 });
 
 console.log(`\nmileage-record: ${passed} passed`);

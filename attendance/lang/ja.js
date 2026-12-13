@@ -1545,6 +1545,7 @@ window.LANG_JA = {
   "Pay period is closed — read-only": "給与期間は締め済みです — 閲覧のみ",
   // 2026-09-24: cancelled / revoked records (history kept), MD/Accounting "Revoke approval"
   "Cancelled": "取消済み",
+  "Revoked": "承認取消済み",
   "Approval revoked": "承認取消済み",
   "Revoke approval": "承認の取り消し",
   "Reason for revoking (optional):": "取り消しの理由（任意）:",
