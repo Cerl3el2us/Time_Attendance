@@ -3023,6 +3023,7 @@ tr.finalize-row-confirmed:hover td {
 [data-theme="dark"] [style*="background: rgb(236, 253, 245)"] { background: rgba(16,185,129,0.12) !important; }
 [data-theme="dark"] [style*=";color:#6d28d9"],
 [data-theme="dark"] [style^="color:#6d28d9"],
+[data-theme="dark"] [style^="color: rgb(109, 40, 217)"],
 [data-theme="dark"] [style*="; color: rgb(109, 40, 217)"] { color: #c4b5fd !important; }
 /* #fff bare-white must be anchored first (before any #fffXXX rule below), since
    [style*="background:#fff"] would otherwise substring-match #fffbeb/#fff7ed/#fffbf7/#fffef0 too */
@@ -4722,14 +4723,15 @@ tr.finalize-row-confirmed:hover td {
      `:has(> .btn + .btn)` = เซลล์ที่มีปุ่มติดกันอย่างน้อยสองตัว คือคอลัมน์ปุ่มจริงๆ เท่านั้น
      ห้ามใช้ `:has(> .btn)` เฉยๆ -- เซลล์ชื่อพนักงานมีปุ่ม "ปรับค่าเบี้ยฯ" อยู่ตัวเดียว ถ้าโดนด้วย
      ปุ่มจะเด้งขึ้นไปอยู่ข้างชื่อแทนที่จะอยู่บรรทัดล่าง (เกิดขึ้นจริงแล้วครั้งหนึ่ง เจ้าของเป็นคนเห็น) */
+  /* 2026-12-13: ห้ามตั้ง display:flex ที่ td -- มันจะเลิกเป็นเซลล์ตาราง สูงเท่าเนื้อในไม่เท่าแถว
+     แถบสีวันหยุดและเส้นคั่นฝั่งคอลัมน์ปุ่มจึงเหลื่อมกับคอลัมน์อื่น (เจ้าของเป็นคนเห็น) */
   .table-wrap table td:has(> .btn + .btn) {
-    white-space: normal;
-    display: flex; flex-wrap: wrap; gap: 4px; align-items: center;
+    white-space: normal !important; text-align: left;  /* เซลล์มี style="white-space:nowrap" ติดมาจาก app.js */
   }
   /* ความสูงเท่ากันทุกปุ่ม: ปุ่มข้อความกับปุ่มไอคอนเคยต่างกัน 1px ทำให้เวลาขึ้นบรรทัดใหม่แล้ว
      แตกเป็นสามบรรทัดเหลื่อมกันแทนที่จะเป็นสองบรรทัดเรียงตรง */
   .table-wrap table td:has(> .btn + .btn) > .btn {
-    margin: 0; height: 32px; min-height: 32px;
+    margin: 2px 4px 2px 0; height: 32px; min-height: 32px; vertical-align: middle;
     display: inline-flex; align-items: center; justify-content: center;
   }
 

@@ -92,7 +92,7 @@ test('ถ้าลดขนาดตัวอักษรของ dropdown ต�
 
 // ---- 2) กฎจัดตารางของจอคอมฯ ต้องไม่รั่วไปมือถือ ----
 test('กฎที่จัดปุ่มในเซลล์ตารางต้องมีผลเฉพาะจอคอมพิวเตอร์', () => {
-  const r = find(x => /\.table-wrap[^{]*\btd\b[^{]*:has\(/.test(x.selector) && /display:\s*flex/.test(x.body));
+  const r = find(x => /\.table-wrap[^{]*\btd\b[^{]*:has\(/.test(x.selector) && /white-space:\s*normal/.test(x.body));
   assert.ok(r.length > 0, 'ยังไม่มีกฎจัดเรียงปุ่มในเซลล์ตาราง');
   for (const rule of r) {
     const min = minWidthOf(rule.media), max = maxWidthOf(rule.media);
@@ -102,9 +102,16 @@ test('กฎที่จัดปุ่มในเซลล์ตาราง�
   }
 });
 
+// 2026-12-13 (เจ้าของเห็นแถบสีด้านขวาไม่เสมอแถว): td ที่เป็น flex ไม่ใช่เซลล์ตารางอีกต่อไป
+// มันจึงสูงเท่าเนื้อในแทนที่จะสูงเท่าแถว (วัดที่ 800px ห่างกันถึง 43px)
+test('กฎจัดปุ่มต้องไม่เปลี่ยน display ของ td', () => {
+  const r = find(x => /\btd:has\([^)]*\)\s*(,|$)/.test(x.selector) && /display:\s*(flex|grid|block|inline)/.test(x.body));
+  assert.deepStrictEqual(r.map(x => x.selector), []);
+});
+
 // ---- 3) กฎจัดปุ่มต้องเจาะจงพอที่จะไม่โดนเซลล์ชื่อ ----
 test('กฎจัดปุ่มต้องเล็งเซลล์ที่มีปุ่มหลายตัว ไม่ใช่เซลล์ที่มีปุ่มเดียว', () => {
-  const r = find(x => /\.table-wrap[^{]*:has\(/.test(x.selector) && /display:\s*flex/.test(x.body));
+  const r = find(x => /\.table-wrap[^{]*:has\(/.test(x.selector) && /white-space:\s*normal/.test(x.body));
   for (const rule of r) {
     assert.ok(/:has\(\s*>\s*\.btn\s*\+\s*\.btn\s*\)/.test(rule.selector),
       `กฎ "${rule.selector}" เล็งเซลล์ที่มีปุ่มอย่างน้อยหนึ่งตัว ⇒ เซลล์ชื่อพนักงานซึ่งมีปุ่ม` +
