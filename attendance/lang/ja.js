@@ -1658,4 +1658,11 @@ window.LANG_JA = {
   "pending approval": "承認待ち",
   "Leave (half-day / partial)": "休暇（半休・一部）",
   "tier": "段階",
+  "Upcountry Summary": "Upcountry まとめ",
+  "🗺️ Upcountry Summary": "🗺️ Upcountry まとめ",
+  "Who went where in each pay period": "各給与期間の出張先・日時",
+  "no time": "時刻なし",
+  "stops": "か所",
+  "No Upcountry requests in this period": "この期間の Upcountry 申請はありません",
+  "Search name or place": "名前・場所で検索",
 };

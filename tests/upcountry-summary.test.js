@@ -1,0 +1,95 @@
+// หน้าสรุป Upcountry ของรอบเดือน (2026-12-13 เจ้าของสั่ง): ใครไปที่ไหน วันไหน กี่โมง
+// จัดตามพนักงาน · เปิดได้เฉพาะ MD, บัญชี, ผู้จัดการ · รันฟังก์ชันจริงจากซอร์สใน vm
+'use strict';
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+
+const ROOT = path.join(__dirname, '..');
+const read = p => fs.readFileSync(path.join(ROOT, p), 'utf8').replace(/\r\n/g, '\n');
+const APP = read('attendance/js/app.js');
+const HTML = read('attendance/index.html');
+
+function load(...names) {
+  const ctx = {
+    currentLang: 'th',
+    L: (en, th) => th,
+    fmtDate: d => d.toISOString().slice(0, 10),
+    t: k => k,
+  };
+  vm.createContext(ctx);
+  for (const name of ['escapeHtml', 'isVoidLeaveStatus', 'upcountryLocationsOf', ...names]) {
+    const m = new RegExp(`^function ${name}\\([\\s\\S]*?^}`, 'm').exec(APP);
+    assert.ok(m, `function ${name} not found`);
+    vm.runInContext(m[0], ctx);
+  }
+  return ctx;
+}
+
+let passed = 0;
+function test(name, fn) {
+  try { fn(); passed++; console.log('  ok  ', name); }
+  catch (e) { process.exitCode = 1; console.log('  FAIL', name, '\n      ', e.message); }
+}
+
+const USERS = [
+  { id: 1, name: 'สมหญิง', employeeNo: '12', role: 'user' },
+  { id: 2, name: 'สมชาย', employeeNo: '3', role: 'driver' },
+];
+const rec = (id, userId, dateFrom, status, locations, extra) =>
+  ({ id, userId, type: 'upcountry', dateFrom, status, locations, ...extra });
+const LEAVES = [
+  rec(1, 2, '2026-11-20', 'approved', [{ time: '08:00', name: 'ก่อนรอบ' }]),
+  rec(2, 2, '2026-11-21', 'approved', [{ time: '08:30', name: 'โคราช' }, { time: '13:00', name: 'อมตะ' }]),
+  rec(3, 2, '2026-12-20', 'pending', [{ time: '09:00', name: 'ระยอง' }]),
+  rec(4, 2, '2026-12-21', 'approved', [{ time: '08:00', name: 'หลังรอบ' }]),
+  rec(5, 1, '2026-12-01', 'rejected', [{ time: '', name: 'ถูกปฏิเสธ' }]),
+  rec(6, 1, '2026-12-02', 'cancelled', [{ time: '', name: 'ยกเลิก' }]),
+  rec(7, 1, '2026-12-03', 'revoked', [{ time: '', name: 'เพิกถอน' }]),
+  rec(8, 1, '2026-12-04', 'approved', undefined, { reason: 'แหลมฉบัง' }),
+  { id: 9, userId: 1, type: 'annual', dateFrom: '2026-12-05', status: 'approved' },
+];
+const groups = q => load('upcountrySummaryGroups').upcountrySummaryGroups(LEAVES, USERS, '2026-11-21', '2026-12-20', q || '');
+const plain = v => JSON.parse(JSON.stringify(v));
+
+test('เอาเฉพาะใบ upcountry ในรอบ (รวมวันแรกและวันสุดท้าย) ที่ไม่ถูกยกเลิก เรียงตามรหัสพนักงาน', () => {
+  const g = plain(groups());
+  assert.deepStrictEqual(g.map(x => [x.user.name, x.days.map(d => d.date), x.stopCount]), [
+    ['สมชาย', ['2026-11-21', '2026-12-20'], 3],
+    ['สมหญิง', ['2026-12-04'], 1],
+  ]);
+});
+
+test('ใบที่ยังไม่อนุมัติติดธง pending และใบเก่าที่มีแค่ข้อความเดียวไม่มีเวลา', () => {
+  const g = plain(groups());
+  assert.deepStrictEqual(g[0].days.map(d => d.pending), [false, true]);
+  assert.deepStrictEqual(g[1].days[0].stops, [{ time: '', name: 'แหลมฉบัง' }]);
+});
+
+test('ค้นด้วยสถานที่เหลือเฉพาะวันที่ตรง ค้นด้วยชื่อได้ทุกวันของคนนั้น', () => {
+  assert.deepStrictEqual(plain(groups('ระยอง')).map(x => x.days.map(d => d.date)), [['2026-12-20']]);
+  assert.deepStrictEqual(plain(groups('สมชาย')).map(x => x.days.length), [2]);
+  assert.deepStrictEqual(plain(groups('ไม่มีที่นี่')), []);
+});
+
+test('ชื่อสถานที่ที่ผู้ใช้กรอกถูก escape · คนแรกกางไว้ คนอื่นพับ · ค้นหาแล้วกางหมด', () => {
+  const ctx = load('upcountrySummaryGroups', 'upcountrySummaryHtml');
+  const g = ctx.upcountrySummaryGroups([rec(1, 2, '2026-12-01', 'approved', [{ time: '', name: '<img src=x>' }]),
+    rec(2, 1, '2026-12-01', 'approved', [{ time: '10:00', name: 'A' }])], USERS, '2026-11-21', '2026-12-20', '');
+  const html = ctx.upcountrySummaryHtml(g, false);
+  assert.ok(!html.includes('<img'), 'ไม่ได้ escape');
+  assert.ok(html.includes('&lt;img'));
+  assert.ok(html.includes('ไม่ระบุเวลา'));
+  assert.strictEqual((html.match(/<details[^>]* open/g) || []).length, 1);
+  assert.strictEqual((ctx.upcountrySummaryHtml(g, true).match(/<details[^>]* open/g) || []).length, 2);
+});
+
+test('หน้าและเมนูมีอยู่จริง และพนักงาน/คนขับ/การตลาดเข้าไม่ได้', () => {
+  assert.ok(HTML.includes('id="page-upcountry-summary"'));
+  assert.ok(APP.includes('data-page="upcountry-summary"'));
+  const guard = /isStaffRole && \[([^\]]*)\]\.includes\(page\)/.exec(APP);
+  assert.ok(guard && guard[1].includes("'upcountry-summary'"));
+});
+
+console.log(`\nupcountry-summary: ${passed} passed`);

@@ -70,7 +70,7 @@
 // is already bumped on every deploy that touches the front-end -- so this is the deploy round,
 // not a semantic version. The old code set a hardcoded 'v1.0.0' into `.sidebar-footer > div`,
 // an element that does not exist in index.html, so no version was ever actually displayed.
-const APP_BUILD = 202;
+const APP_BUILD = 203;
 function renderBuildLabel() {
   const el = document.getElementById('sidebar-build');
   if (el) el.textContent = 'Build ' + APP_BUILD;
@@ -9350,6 +9350,7 @@ function initApp(startPage) {
     if (currentPage === 'my-requests') renderMyRequests();
     if (currentPage === 'approval') renderApprovals();
     if (currentPage === 'leave-summary') renderLeaveSummary();
+    if (currentPage === 'upcountry-summary') renderUpcountrySummary();
     initNotificationPolling();
   });
   loadCheckoutReviewsFromBackend().then(ok => { if (ok) rerenderAfterCheckoutReviews(); });
@@ -9672,7 +9673,7 @@ function navigateTo(page, opts) {
   // Match applyRolePermissions() nav visibility: staff must not reach admin pages via
   // console / stale localStorage ta_page even though API already strips salary/PII.
   const isStaffRole = viewRole === 'user' || viewRole === 'driver' || viewRole === 'marketing';
-  if (isStaffRole && ['reports', 'leave-summary', 'employees', 'holidays', 'approval', 'payroll-history'].includes(page)) {
+  if (isStaffRole && ['reports', 'leave-summary', 'upcountry-summary', 'employees', 'holidays', 'approval', 'payroll-history'].includes(page)) {
     showToast(L('⛔ This page is not available for your role', '⛔ หน้านี้ไม่เปิดสำหรับสิทธิ์ของคุณ'), 'danger');
     return;
   }
@@ -9721,6 +9722,7 @@ function navigateTo(page, opts) {
     finalize:       { title:t('pt_finalize'),      sub:t('ps_finalize') },
     reports:        { title:t('pt_reports'),       sub:t('ps_reports') },
     'leave-summary':{ title:t('pt_leave_summary'), sub:t('ps_leave_summary') },
+    'upcountry-summary': { title: L('Upcountry Summary', 'สรุป Upcountry'), sub: L('Who went where in each pay period', 'ใครไปที่ไหน วันไหน กี่โมง ในแต่ละรอบ') },
     archive:        { title: L('Former Employees Archive', 'อดีตพนักงาน'), sub: L('Payroll & leave history for ex-employees', 'ประวัติ Payroll และการลาสำหรับพนักงานที่ออกแล้ว') },
     tawi50:         { title: L('Withholding Tax Certificate', 'ใบรับรองการหักภาษี ณ ที่จ่าย (50 ทวิ)'), sub: L('Annual PIT summary — edit to override', 'สรุปภาษีรายปี — แก้ไขได้ตามต้องการ') },
     'audit-log':    { title: L('Activity Log', 'บันทึกกิจกรรม'), sub: L('All leave & request history across employees', 'ประวัติคำขอและการลาทุกคน') },
@@ -9758,10 +9760,17 @@ function navigateTo(page, opts) {
   if (page === 'holidays')     renderHolidaysPage();
   if (page === 'profile')      renderMyProfile();
   if (page === 'reports')          { syncReportPeriodDropdown(); renderReports(); }
+  if (page === 'upcountry-summary') {
+    renderUpcountrySummary();
+    loadLeavesFromBackend().then(() => {
+      if (currentPage === 'upcountry-summary') renderUpcountrySummary();
+    }).catch(() => {});
+  }
   if (page === 'leave-summary') {
     renderLeaveSummary();
     loadLeavesFromBackend().then(() => {
       if (currentPage === 'leave-summary') renderLeaveSummary();
+      if (currentPage === 'upcountry-summary') renderUpcountrySummary();
     }).catch(() => {});
   }
   if (page === 'settings')         renderSettingsPage();
@@ -15271,6 +15280,79 @@ function leaveSummaryMobileStack(bal) {
     ${line('🤒', bal.sick, '#ef4444')}
     ${line('📋', bal.business, '#8b5cf6')}
   </div>`;
+}
+
+// ===== UPCOUNTRY SUMMARY (MD / Accounting / Manager) =====
+// 2026-12-13 (เจ้าของสั่ง): หน้ารวมของรอบเดือน -- ใครยื่น Upcountry ไปที่ไหน วันไหน กี่โมง จัดตามพนักงาน
+// ใช้ข้อมูลจากใบคำขอเดิม (locations) ไม่มีข้อมูลใหม่ · แสดงใบอนุมัติแล้วและใบรออนุมัติ (ติดป้าย)
+// ค้นด้วยชื่อคน = ได้ทุกวันของคนนั้น · ค้นด้วยสถานที่ = เหลือเฉพาะวันที่มีสถานที่นั้น
+function upcountrySummaryGroups(leaves, users, startStr, endStr, query) {
+  const q = String(query || '').trim().toLowerCase();
+  const byUser = new Map();
+  leaves.forEach(l => {
+    if (l.type !== 'upcountry' || isVoidLeaveStatus(l.status)) return;
+    if (!(l.dateFrom >= startStr && l.dateFrom <= endStr)) return;
+    const stops = upcountryLocationsOf(l).map(s => ({ time: s.time || '', name: s.name }));
+    if (!stops.length) return;
+    if (!byUser.has(l.userId)) byUser.set(l.userId, new Map());
+    const days = byUser.get(l.userId);
+    const day = days.get(l.dateFrom) || { date: l.dateFrom, stops: [], pending: false };
+    day.stops.push(...stops);
+    if (l.status !== 'approved') day.pending = true;
+    days.set(l.dateFrom, day);
+  });
+  const groups = [];
+  byUser.forEach((days, userId) => {
+    const user = users.find(u => u.id === userId);
+    if (!user) return;
+    let list = [...days.values()].sort((a, b) => a.date.localeCompare(b.date));
+    if (q && !String(user.name || '').toLowerCase().includes(q)) {
+      list = list.filter(d => d.stops.some(s => String(s.name).toLowerCase().includes(q)));
+    }
+    if (!list.length) return;
+    groups.push({ user, days: list, stopCount: list.reduce((n, d) => n + d.stops.length, 0) });
+  });
+  const empNo = g => parseInt(g.user.employeeNo, 10) || 0;
+  return groups.sort((a, b) => empNo(a) - empNo(b) || String(a.user.name).localeCompare(String(b.user.name)));
+}
+function upcountrySummaryHtml(groups, openAll) {
+  const locale = currentLang === 'ja' ? 'ja-JP' : currentLang === 'en' ? 'en-GB' : 'th-TH';
+  return groups.map((g, i) => {
+    const days = g.days.map(d => {
+      const date = new Date(d.date + 'T12:00:00');
+      const stops = d.stops.map(s => `<li><span class="ucs-time">${s.time ? escapeHtml(s.time) : L('no time', 'ไม่ระบุเวลา')}</span><span class="ucs-place">${escapeHtml(s.name)}</span></li>`).join('');
+      return `<div class="ucs-day">
+        <div class="ucs-date">${date.toLocaleDateString(locale, { weekday: 'short' })} ${fmtDate(date)}${d.pending ? ` <span class="badge badge-warning">${L('Pending', 'รออนุมัติ')}</span>` : ''}</div>
+        <ul class="ucs-stops">${stops}</ul>
+      </div>`;
+    }).join('');
+    return `<details class="ucs-person"${openAll || i === 0 ? ' open' : ''}>
+      <summary><span class="ucs-name">${escapeHtml(g.user.name)}</span><span class="ucs-role">${escapeHtml(t('role_' + g.user.role))}</span><span class="ucs-count">${g.days.length} ${L('days', 'วัน')} · ${g.stopCount} ${L('stops', 'จุด')}</span></summary>
+      ${days}
+    </details>`;
+  }).join('');
+}
+function renderUpcountrySummary() {
+  const box = document.getElementById('ucs-list');
+  const sel = document.getElementById('ucs-period');
+  if (!box || !sel) return;
+  const viewRole = effectiveRole();
+  if (!['md', 'accounting', 'manager', 'superadmin'].includes(viewRole)) { box.innerHTML = ''; return; }
+  const options = getPeriodOptions(12);
+  const picked = parseInt(sel.value, 10) || 0;
+  sel.innerHTML = options.map(o => `<option value="${o.index}">${o.label}${o.index === 0 ? '  ' + L('← Current Period', '← รอบปัจจุบัน') : ''}</option>`).join('');
+  sel.value = String(picked);
+  const { start, end } = getPeriodBounds(picked);
+  const query = document.getElementById('ucs-search')?.value || '';
+  const groups = upcountrySummaryGroups(DATA_LEAVES, DATA_USERS, localDateStr(start), localDateStr(end), query);
+  box.innerHTML = groups.length
+    ? upcountrySummaryHtml(groups, !!query.trim())
+    : `<div class="ucs-empty">${L('No Upcountry requests in this period', 'ไม่มีคำขอ Upcountry ในรอบนี้')}</div>`;
+}
+// กระดาษพับกางไม่ได้ ⇒ กางทุกคนก่อนพิมพ์
+function printUpcountrySummary() {
+  document.querySelectorAll('#ucs-list details').forEach(d => { d.open = true; });
+  window.print();
 }
 
 function renderLeaveSummary() {
@@ -24758,6 +24840,9 @@ function fixStaticText() {
       <div class="nav-item nav-admin" data-page="leave-summary" onclick="navigateTo('leave-summary')">
         <span class="icon">🗓️</span> ${t('nav_leave_summary')}
       </div>
+      <div class="nav-item nav-admin" data-page="upcountry-summary" onclick="navigateTo('upcountry-summary')">
+        <span class="icon">🗺️</span> ${L('Upcountry Summary','สรุป Upcountry')}
+      </div>
 
       <div class="nav-section">${L('System','ระบบ')}</div>
       <div class="nav-item" data-page="faq" onclick="navigateTo('faq')">
@@ -26052,6 +26137,7 @@ function initHikvisionLive() {
         loadUsersFromBackend().then(() => {
           if (currentPage === 'employees') renderEmployeesTable();
           if (currentPage === 'leave-summary') renderLeaveSummary();
+          if (currentPage === 'upcountry-summary') renderUpcountrySummary();
           showToast(currentLang === 'ja' ? `✅ 別のブラウザで新規従業員${data.added?.length || 0}名が追加されました` : L(`✅ ${data.added?.length || 0} new employee(s) added by another browser`, `✅ พนักงานใหม่ ${data.added?.length || 0} คนถูกเพิ่มโดย browser อื่น`), 'info');
         });
       }
@@ -26060,6 +26146,7 @@ function initHikvisionLive() {
         if (idx >= 0) { DATA_USERS[idx] = { ...DATA_USERS[idx], ...data.user }; }
         if (currentPage === 'employees') renderEmployeesTable();
         if (currentPage === 'leave-summary') renderLeaveSummary();
+        if (currentPage === 'upcountry-summary') renderUpcountrySummary();
       }
       if (data.type === 'ANNOUNCEMENTS_UPDATED') {
         if (currentPage === 'dashboard') loadAndRenderAnnouncements();
@@ -26098,6 +26185,7 @@ function initHikvisionLive() {
           loadUsersFromBackend().then(() => {
             if (currentPage === 'employees') renderEmployeesTable();
             if (currentPage === 'leave-summary') renderLeaveSummary();
+            if (currentPage === 'upcountry-summary') renderUpcountrySummary();
           });
         }
       }
@@ -26116,6 +26204,7 @@ function initHikvisionLive() {
             if (currentPage === 'my-requests') renderMyRequests();
             if (currentPage === 'approval') renderApprovals();
             if (currentPage === 'leave-summary') renderLeaveSummary();
+            if (currentPage === 'upcountry-summary') renderUpcountrySummary();
           });
         }
       }
@@ -26155,6 +26244,7 @@ function initHikvisionLive() {
             if (currentPage === 'payslip') renderPayslip();
             if (currentPage === 'reports') renderReports();
             if (currentPage === 'leave-summary') renderLeaveSummary();
+            if (currentPage === 'upcountry-summary') renderUpcountrySummary();
             if (currentPage === 'profile') renderMyProfile();
             if (currentPage === 'audit-log') renderAuditLog();
           });
@@ -26165,6 +26255,7 @@ function initHikvisionLive() {
         if (currentPage === 'my-requests') renderMyRequests();
         if (currentPage === 'approval') renderApprovals();
         if (currentPage === 'leave-summary') renderLeaveSummary();
+        if (currentPage === 'upcountry-summary') renderUpcountrySummary();
       }
       if (data.type === 'LEAVE_DELETED') {
         const dIdx = DATA_LEAVES.findIndex(l => l.id === data.id);
@@ -26179,6 +26270,7 @@ function initHikvisionLive() {
         if (currentPage === 'payslip') renderPayslip();
         if (currentPage === 'reports') renderReports();
         if (currentPage === 'leave-summary') renderLeaveSummary();
+        if (currentPage === 'upcountry-summary') renderUpcountrySummary();
         if (currentPage === 'profile') renderMyProfile();
       }
       // 2026-08-13 (Opus audit, C-1 fallout): this event existed on the backend already but had

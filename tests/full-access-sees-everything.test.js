@@ -124,7 +124,7 @@ const EXPECTED_NAV_KEYS = [
   'myattendance', 'payroll-history',
   'payslip [nav-item nav-admin nav-payslip]',
   'payslip [nav-item nav-emp-only]',
-  'profile', 'reports', 'settings', 'tawi50',
+  'profile', 'reports', 'settings', 'tawi50', 'upcountry-summary',
 ];
 
 // ---------------------------------------------------------------------------------------------
