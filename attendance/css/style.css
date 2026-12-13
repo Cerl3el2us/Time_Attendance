@@ -842,7 +842,7 @@ body {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  background: rgba(255,255,255,0.15);
+  background: rgba(15,23,42,0.45);
   padding: 3px 10px;
   border-radius: var(--radius-pill);
   font-size: 11px;
@@ -2103,7 +2103,7 @@ table tbody tr:last-child td { border-bottom: none; }
   flex-basis: 100%;
 }
 .att-card-time-label {
-  color: #94a3b8;
+  color: var(--text-muted);
   font-size: 11px;
   font-weight: 600;
   min-width: 22px;
@@ -5151,3 +5151,14 @@ html:not([data-theme="dark"]) [style*=";color:#64748b"],
 html:not([data-theme="dark"]) [style*="; color:#64748b"],
 html:not([data-theme="dark"]) [style^="color: rgb(100, 116, 139)"],
 html:not([data-theme="dark"]) [style*="; color: rgb(100, 116, 139)"] { color: var(--text-muted) !important; }
+
+html:not([data-theme="dark"]) [style^="color:#f59e0b"],
+html:not([data-theme="dark"]) [style*=";color:#f59e0b"],
+html:not([data-theme="dark"]) [style*="; color:#f59e0b"],
+html:not([data-theme="dark"]) [style^="color: rgb(245, 158, 11)"],
+html:not([data-theme="dark"]) [style*="; color: rgb(245, 158, 11)"] { color: #b45309 !important; }
+html:not([data-theme="dark"]) [style^="color:#10b981"],
+html:not([data-theme="dark"]) [style*=";color:#10b981"],
+html:not([data-theme="dark"]) [style*="; color:#10b981"],
+html:not([data-theme="dark"]) [style^="color: rgb(16, 185, 129)"],
+html:not([data-theme="dark"]) [style*="; color: rgb(16, 185, 129)"] { color: #047857 !important; }
