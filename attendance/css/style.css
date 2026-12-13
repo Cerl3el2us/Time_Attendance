@@ -2990,66 +2990,116 @@ tr.finalize-row-confirmed:hover td {
 /* Toast notifications */
 [data-theme="dark"] #toast-container > div { background: #1e293b !important; color: var(--text) !important; border-left-color: var(--primary); }
 /* Warning/info inline divs */
-[data-theme="dark"] [style*="background:#fffbeb"] { background: rgba(245,158,11,0.12) !important; color: #fcd34d !important; border-color: rgba(245,158,11,0.3) !important; }
-[data-theme="dark"] [style*="background:#fff7ed"] { background: rgba(234,88,12,0.12) !important; color: #fca5a5 !important; border-color: rgba(234,88,12,0.3) !important; }
-[data-theme="dark"] [style*="background:#fffbf7"] { background: rgba(234,88,12,0.08) !important; }
-[data-theme="dark"] [style*="background:#f0fdf4"] { background: rgba(16,185,129,0.12) !important; }
-[data-theme="dark"] [style*="background:#f0fdfa"] { background: rgba(20,184,166,0.12) !important; }
-[data-theme="dark"] [style*="background:#f8fafc"] { background: #1e293b !important; }
-[data-theme="dark"] [style*="background:#fef3c7"] { background: rgba(245,158,11,0.15) !important; }
-[data-theme="dark"] [style*="background:#dbeafe"] { background: rgba(59,130,246,0.15) !important; }
-[data-theme="dark"] [style*="background:#fee2e2"] { background: rgba(239,68,68,0.15) !important; }
-[data-theme="dark"] [style*="background:#fef2f2"] { background: rgba(239,68,68,0.12) !important; }
-[data-theme="dark"] [style*="background:#eff6ff"] { background: rgba(59,130,246,0.12) !important; }
-[data-theme="dark"] [style*="background:#fff1f2"] { background: rgba(239,68,68,0.12) !important; }
-[data-theme="dark"] [style*="background:#f5f3ff"] { background: rgba(139,92,246,0.12) !important; }
-[data-theme="dark"] [style*="background:#f0f9ff"] { background: rgba(14,165,233,0.12) !important; }
+[data-theme="dark"] [style*="background:#fffbeb"],
+[data-theme="dark"] [style*="background: rgb(255, 251, 235)"] { background: rgba(245,158,11,0.12) !important; color: #fcd34d !important; border-color: rgba(245,158,11,0.3) !important; }
+[data-theme="dark"] [style*="background:#fff7ed"],
+[data-theme="dark"] [style*="background: rgb(255, 247, 237)"] { background: rgba(234,88,12,0.12) !important; color: #fca5a5 !important; border-color: rgba(234,88,12,0.3) !important; }
+[data-theme="dark"] [style*="background:#fffbf7"],
+[data-theme="dark"] [style*="background: rgb(255, 251, 247)"] { background: rgba(234,88,12,0.08) !important; }
+[data-theme="dark"] [style*="background:#f0fdf4"],
+[data-theme="dark"] [style*="background: rgb(240, 253, 244)"] { background: rgba(16,185,129,0.12) !important; }
+[data-theme="dark"] [style*="background:#f0fdfa"],
+[data-theme="dark"] [style*="background: rgb(240, 253, 250)"] { background: rgba(20,184,166,0.12) !important; }
+[data-theme="dark"] [style*="background:#f8fafc"],
+[data-theme="dark"] [style*="background: rgb(248, 250, 252)"] { background: #1e293b !important; }
+[data-theme="dark"] [style*="background:#fef3c7"],
+[data-theme="dark"] [style*="background: rgb(254, 243, 199)"] { background: rgba(245,158,11,0.15) !important; }
+[data-theme="dark"] [style*="background:#dbeafe"],
+[data-theme="dark"] [style*="background: rgb(219, 234, 254)"] { background: rgba(59,130,246,0.15) !important; }
+[data-theme="dark"] [style*="background:#fee2e2"],
+[data-theme="dark"] [style*="background: rgb(254, 226, 226)"] { background: rgba(239,68,68,0.15) !important; }
+[data-theme="dark"] [style*="background:#fef2f2"],
+[data-theme="dark"] [style*="background: rgb(254, 242, 242)"] { background: rgba(239,68,68,0.12) !important; }
+[data-theme="dark"] [style*="background:#eff6ff"],
+[data-theme="dark"] [style*="background: rgb(239, 246, 255)"] { background: rgba(59,130,246,0.12) !important; }
+[data-theme="dark"] [style*="background:#fff1f2"],
+[data-theme="dark"] [style*="background: rgb(255, 241, 242)"] { background: rgba(239,68,68,0.12) !important; }
+[data-theme="dark"] [style*="background:#f5f3ff"],
+[data-theme="dark"] [style*="background: rgb(245, 243, 255)"] { background: rgba(139,92,246,0.12) !important; }
+[data-theme="dark"] [style*="background:#f0f9ff"],
+[data-theme="dark"] [style*="background: rgb(240, 249, 255)"] { background: rgba(14,165,233,0.12) !important; }
 /* #fff bare-white must be anchored first (before any #fffXXX rule below), since
    [style*="background:#fff"] would otherwise substring-match #fffbeb/#fff7ed/#fffbf7/#fffef0 too */
 [data-theme="dark"] [style*="background:#fff;"],
-[data-theme="dark"] [style$="background:#fff"] { background: #1e293b !important; }
+[data-theme="dark"] [style*="background: rgb(255, 255, 255)"],
+[data-theme="dark"] [style$="background:#fff"],
+[data-theme="dark"] [style*="background: rgb(255, 255, 255)"] { background: #1e293b !important; }
 /* Word-form white (background:white) — not caught by #fff rules above */
 [data-theme="dark"] [style*="background:white"],
 [data-theme="dark"] [style*="background: white"] { background: #1e293b !important; }
 /* Additional inline background:#XXXXXX values not already covered above */
-[data-theme="dark"] [style*="background:#e0f2fe"] { background: rgba(14,165,233,0.15) !important; }
-[data-theme="dark"] [style*="background:#f1f5f9"] { background: var(--border) !important; }
-[data-theme="dark"] [style*="background:#e2e8f0"] { background: var(--border) !important; }
-[data-theme="dark"] [style*="background:#fafafa"] { background: var(--bg-card) !important; }
-[data-theme="dark"] [style*="background:#fef9c3"] { background: rgba(202,138,4,0.15) !important; }
-[data-theme="dark"] [style*="background:#fefce8"] { background: rgba(202,138,4,0.10) !important; }
-[data-theme="dark"] [style*="background:#fefdf0"] { background: rgba(202,138,4,0.08) !important; }
-[data-theme="dark"] [style*="background:#fffef0"] { background: rgba(202,138,4,0.08) !important; }
-[data-theme="dark"] [style*="background:#fef9f9"] { background: rgba(239,68,68,0.08) !important; }
-[data-theme="dark"] [style*="background:#faf9ff"] { background: rgba(139,92,246,0.08) !important; }
-[data-theme="dark"] [style*="background:#f0f7ff"] { background: rgba(59,130,246,0.10) !important; }
-[data-theme="dark"] [style*="background:#dcfce7"] { background: rgba(16,185,129,0.15) !important; }
+[data-theme="dark"] [style*="background:#e0f2fe"],
+[data-theme="dark"] [style*="background: rgb(224, 242, 254)"] { background: rgba(14,165,233,0.15) !important; }
+[data-theme="dark"] [style*="background:#f1f5f9"],
+[data-theme="dark"] [style*="background: rgb(241, 245, 249)"] { background: var(--border) !important; }
+[data-theme="dark"] [style*="background:#e2e8f0"],
+[data-theme="dark"] [style*="background: rgb(226, 232, 240)"] { background: var(--border) !important; }
+[data-theme="dark"] [style*="background:#fafafa"],
+[data-theme="dark"] [style*="background: rgb(250, 250, 250)"] { background: var(--bg-card) !important; }
+[data-theme="dark"] [style*="background:#fef9c3"],
+[data-theme="dark"] [style*="background: rgb(254, 249, 195)"] { background: rgba(202,138,4,0.15) !important; }
+[data-theme="dark"] [style*="background:#fefce8"],
+[data-theme="dark"] [style*="background: rgb(254, 252, 232)"] { background: rgba(202,138,4,0.10) !important; }
+[data-theme="dark"] [style*="background:#fefdf0"],
+[data-theme="dark"] [style*="background: rgb(254, 253, 240)"] { background: rgba(202,138,4,0.08) !important; }
+[data-theme="dark"] [style*="background:#fffef0"],
+[data-theme="dark"] [style*="background: rgb(255, 254, 240)"] { background: rgba(202,138,4,0.08) !important; }
+[data-theme="dark"] [style*="background:#fef9f9"],
+[data-theme="dark"] [style*="background: rgb(254, 249, 249)"] { background: rgba(239,68,68,0.08) !important; }
+[data-theme="dark"] [style*="background:#faf9ff"],
+[data-theme="dark"] [style*="background: rgb(250, 249, 255)"] { background: rgba(139,92,246,0.08) !important; }
+[data-theme="dark"] [style*="background:#f0f7ff"],
+[data-theme="dark"] [style*="background: rgb(240, 247, 255)"] { background: rgba(59,130,246,0.10) !important; }
+[data-theme="dark"] [style*="background:#dcfce7"],
+[data-theme="dark"] [style*="background: rgb(220, 252, 231)"] { background: rgba(16,185,129,0.15) !important; }
 /* Inline color:#XXXXXX values used as literal text colors in app.js template strings */
 [data-theme="dark"] [style^="color:#64748b"],
-[data-theme="dark"] [style*=";color:#64748b"] { color: #94a3b8 !important; }
+[data-theme="dark"] [style^="color: rgb(100, 116, 139)"],
+[data-theme="dark"] [style*=";color:#64748b"],
+[data-theme="dark"] [style*="; color: rgb(100, 116, 139)"] { color: #94a3b8 !important; }
 /* 2026-10-22: was #94a3b8, which is 5.7:1 on a plain dark card but only 4.37:1 where this inline
    grey sits on a tinted box (the amber "late" box on the attendance page). #cbd5e1 clears the bar
    in both places. */
 [data-theme="dark"] [style^="color:#718096"],
-[data-theme="dark"] [style*=";color:#718096"] { color: #cbd5e1 !important; }
+[data-theme="dark"] [style^="color: rgb(113, 128, 150)"],
+[data-theme="dark"] [style*=";color:#718096"],
+[data-theme="dark"] [style*="; color: rgb(113, 128, 150)"] { color: #cbd5e1 !important; }
 [data-theme="dark"] [style^="color:#1e293b"],
-[data-theme="dark"] [style*=";color:#1e293b"] { color: #e2e8f0 !important; }
+[data-theme="dark"] [style^="color: rgb(30, 41, 59)"],
+[data-theme="dark"] [style*=";color:#1e293b"],
+[data-theme="dark"] [style*="; color: rgb(30, 41, 59)"] { color: #e2e8f0 !important; }
 [data-theme="dark"] [style^="color:#374151"],
-[data-theme="dark"] [style*=";color:#374151"] { color: #e2e8f0 !important; }
+[data-theme="dark"] [style^="color: rgb(55, 65, 81)"],
+[data-theme="dark"] [style*=";color:#374151"],
+[data-theme="dark"] [style*="; color: rgb(55, 65, 81)"] { color: #e2e8f0 !important; }
 [data-theme="dark"] [style^="color:#475569"],
-[data-theme="dark"] [style*=";color:#475569"] { color: #cbd5e1 !important; }
+[data-theme="dark"] [style^="color: rgb(71, 85, 105)"],
+[data-theme="dark"] [style*=";color:#475569"],
+[data-theme="dark"] [style*="; color: rgb(71, 85, 105)"] { color: #cbd5e1 !important; }
 [data-theme="dark"] [style^="color:#1e3a5f"],
-[data-theme="dark"] [style*=";color:#1e3a5f"] { color: #93c5fd !important; }
+[data-theme="dark"] [style^="color: rgb(30, 58, 95)"],
+[data-theme="dark"] [style*=";color:#1e3a5f"],
+[data-theme="dark"] [style*="; color: rgb(30, 58, 95)"] { color: #93c5fd !important; }
 [data-theme="dark"] [style^="color:#0c4a6e"],
-[data-theme="dark"] [style*=";color:#0c4a6e"] { color: #7dd3fc !important; }
+[data-theme="dark"] [style^="color: rgb(12, 74, 110)"],
+[data-theme="dark"] [style*=";color:#0c4a6e"],
+[data-theme="dark"] [style*="; color: rgb(12, 74, 110)"] { color: #7dd3fc !important; }
 [data-theme="dark"] [style^="color:#075985"],
-[data-theme="dark"] [style*=";color:#075985"] { color: #7dd3fc !important; }
+[data-theme="dark"] [style^="color: rgb(7, 89, 133)"],
+[data-theme="dark"] [style*=";color:#075985"],
+[data-theme="dark"] [style*="; color: rgb(7, 89, 133)"] { color: #7dd3fc !important; }
 [data-theme="dark"] [style^="color:#dc2626"],
-[data-theme="dark"] [style*=";color:#dc2626"] { color: #fca5a5 !important; }
+[data-theme="dark"] [style^="color: rgb(220, 38, 38)"],
+[data-theme="dark"] [style*=";color:#dc2626"],
+[data-theme="dark"] [style*="; color: rgb(220, 38, 38)"] { color: #fca5a5 !important; }
 [data-theme="dark"] [style^="color:#ef4444"],
-[data-theme="dark"] [style*=";color:#ef4444"] { color: #fca5a5 !important; }
+[data-theme="dark"] [style^="color: rgb(239, 68, 68)"],
+[data-theme="dark"] [style*=";color:#ef4444"],
+[data-theme="dark"] [style*="; color: rgb(239, 68, 68)"] { color: #fca5a5 !important; }
 [data-theme="dark"] [style^="color:#991b1b"],
-[data-theme="dark"] [style*=";color:#991b1b"] { color: #fca5a5 !important; }
+[data-theme="dark"] [style^="color: rgb(153, 27, 27)"],
+[data-theme="dark"] [style*=";color:#991b1b"],
+[data-theme="dark"] [style*="; color: rgb(153, 27, 27)"] { color: #fca5a5 !important; }
 /* 2026-10-22 (owner asked after a contrast check): the two places that read the red from
    var(--danger) instead of writing #dc2626 into a style attribute, which is why the rules
    above cannot reach them. style.css declares --danger once (#dc2626) for both themes;
@@ -3060,54 +3110,102 @@ tr.finalize-row-confirmed:hover td {
 [data-theme="dark"] .pay-row .amount.minus { color: #fca5a5; }
 [data-theme="dark"] .log-item.late-in .log-info .time { color: #fca5a5; }
 [data-theme="dark"] [style^="color:#059669"],
-[data-theme="dark"] [style*=";color:#059669"] { color: #6ee7b7 !important; }
+[data-theme="dark"] [style^="color: rgb(5, 150, 105)"],
+[data-theme="dark"] [style*=";color:#059669"],
+[data-theme="dark"] [style*="; color: rgb(5, 150, 105)"] { color: #6ee7b7 !important; }
 [data-theme="dark"] [style^="color:#166534"],
-[data-theme="dark"] [style*=";color:#166534"] { color: #6ee7b7 !important; }
+[data-theme="dark"] [style^="color: rgb(22, 101, 52)"],
+[data-theme="dark"] [style*=";color:#166534"],
+[data-theme="dark"] [style*="; color: rgb(22, 101, 52)"] { color: #6ee7b7 !important; }
 [data-theme="dark"] [style^="color:#16a34a"],
-[data-theme="dark"] [style*=";color:#16a34a"] { color: #6ee7b7 !important; }
+[data-theme="dark"] [style^="color: rgb(22, 163, 74)"],
+[data-theme="dark"] [style*=";color:#16a34a"],
+[data-theme="dark"] [style*="; color: rgb(22, 163, 74)"] { color: #6ee7b7 !important; }
 [data-theme="dark"] [style^="color:#10b981"],
-[data-theme="dark"] [style*=";color:#10b981"] { color: #6ee7b7 !important; }
+[data-theme="dark"] [style^="color: rgb(16, 185, 129)"],
+[data-theme="dark"] [style*=";color:#10b981"],
+[data-theme="dark"] [style*="; color: rgb(16, 185, 129)"] { color: #6ee7b7 !important; }
 [data-theme="dark"] [style^="color:#2563eb"],
-[data-theme="dark"] [style*=";color:#2563eb"] { color: #93c5fd !important; }
+[data-theme="dark"] [style^="color: rgb(37, 99, 235)"],
+[data-theme="dark"] [style*=";color:#2563eb"],
+[data-theme="dark"] [style*="; color: rgb(37, 99, 235)"] { color: #93c5fd !important; }
 [data-theme="dark"] [style^="color:#3b82f6"],
-[data-theme="dark"] [style*=";color:#3b82f6"] { color: #93c5fd !important; }
+[data-theme="dark"] [style^="color: rgb(59, 130, 246)"],
+[data-theme="dark"] [style*=";color:#3b82f6"],
+[data-theme="dark"] [style*="; color: rgb(59, 130, 246)"] { color: #93c5fd !important; }
 [data-theme="dark"] [style^="color:#1d4ed8"],
-[data-theme="dark"] [style*=";color:#1d4ed8"] { color: #93c5fd !important; }
+[data-theme="dark"] [style^="color: rgb(29, 78, 216)"],
+[data-theme="dark"] [style*=";color:#1d4ed8"],
+[data-theme="dark"] [style*="; color: rgb(29, 78, 216)"] { color: #93c5fd !important; }
 [data-theme="dark"] [style^="color:#1e40af"],
-[data-theme="dark"] [style*=";color:#1e40af"] { color: #93c5fd !important; }
+[data-theme="dark"] [style^="color: rgb(30, 64, 175)"],
+[data-theme="dark"] [style*=";color:#1e40af"],
+[data-theme="dark"] [style*="; color: rgb(30, 64, 175)"] { color: #93c5fd !important; }
 [data-theme="dark"] [style^="color:#0369a1"],
-[data-theme="dark"] [style*=";color:#0369a1"] { color: #67e8f9 !important; }
+[data-theme="dark"] [style^="color: rgb(3, 105, 161)"],
+[data-theme="dark"] [style*=";color:#0369a1"],
+[data-theme="dark"] [style*="; color: rgb(3, 105, 161)"] { color: #67e8f9 !important; }
 [data-theme="dark"] [style^="color:#0891b2"],
-[data-theme="dark"] [style*=";color:#0891b2"] { color: #67e8f9 !important; }
+[data-theme="dark"] [style^="color: rgb(8, 145, 178)"],
+[data-theme="dark"] [style*=";color:#0891b2"],
+[data-theme="dark"] [style*="; color: rgb(8, 145, 178)"] { color: #67e8f9 !important; }
 [data-theme="dark"] [style^="color:#92400e"],
-[data-theme="dark"] [style*=";color:#92400e"] { color: #fcd34d !important; }
+[data-theme="dark"] [style^="color: rgb(146, 64, 14)"],
+[data-theme="dark"] [style*=";color:#92400e"],
+[data-theme="dark"] [style*="; color: rgb(146, 64, 14)"] { color: #fcd34d !important; }
 [data-theme="dark"] [style^="color:#854d0e"],
-[data-theme="dark"] [style*=";color:#854d0e"] { color: #fcd34d !important; }
+[data-theme="dark"] [style^="color: rgb(133, 77, 14)"],
+[data-theme="dark"] [style*=";color:#854d0e"],
+[data-theme="dark"] [style*="; color: rgb(133, 77, 14)"] { color: #fcd34d !important; }
 [data-theme="dark"] [style^="color:#f59e0b"],
-[data-theme="dark"] [style*=";color:#f59e0b"] { color: #fcd34d !important; }
+[data-theme="dark"] [style^="color: rgb(245, 158, 11)"],
+[data-theme="dark"] [style*=";color:#f59e0b"],
+[data-theme="dark"] [style*="; color: rgb(245, 158, 11)"] { color: #fcd34d !important; }
 [data-theme="dark"] [style^="color:#d97706"],
-[data-theme="dark"] [style*=";color:#d97706"] { color: #fcd34d !important; }
+[data-theme="dark"] [style^="color: rgb(217, 119, 6)"],
+[data-theme="dark"] [style*=";color:#d97706"],
+[data-theme="dark"] [style*="; color: rgb(217, 119, 6)"] { color: #fcd34d !important; }
 [data-theme="dark"] [style^="color:#b45309"],
-[data-theme="dark"] [style*=";color:#b45309"] { color: #fcd34d !important; }
+[data-theme="dark"] [style^="color: rgb(180, 83, 9)"],
+[data-theme="dark"] [style*=";color:#b45309"],
+[data-theme="dark"] [style*="; color: rgb(180, 83, 9)"] { color: #fcd34d !important; }
 [data-theme="dark"] [style^="color:#ca8a04"],
-[data-theme="dark"] [style*=";color:#ca8a04"] { color: #fcd34d !important; }
+[data-theme="dark"] [style^="color: rgb(202, 138, 4)"],
+[data-theme="dark"] [style*=";color:#ca8a04"],
+[data-theme="dark"] [style*="; color: rgb(202, 138, 4)"] { color: #fcd34d !important; }
 [data-theme="dark"] [style^="color:#ea580c"],
-[data-theme="dark"] [style*=";color:#ea580c"] { color: #fdba74 !important; }
+[data-theme="dark"] [style^="color: rgb(234, 88, 12)"],
+[data-theme="dark"] [style*=";color:#ea580c"],
+[data-theme="dark"] [style*="; color: rgb(234, 88, 12)"] { color: #fdba74 !important; }
 [data-theme="dark"] [style^="color:#c2410c"],
-[data-theme="dark"] [style*=";color:#c2410c"] { color: #fdba74 !important; }
+[data-theme="dark"] [style^="color: rgb(194, 65, 12)"],
+[data-theme="dark"] [style*=";color:#c2410c"],
+[data-theme="dark"] [style*="; color: rgb(194, 65, 12)"] { color: #fdba74 !important; }
 [data-theme="dark"] [style^="color:#7c3aed"],
-[data-theme="dark"] [style*=";color:#7c3aed"] { color: #c4b5fd !important; }
+[data-theme="dark"] [style^="color: rgb(124, 58, 237)"],
+[data-theme="dark"] [style*=";color:#7c3aed"],
+[data-theme="dark"] [style*="; color: rgb(124, 58, 237)"] { color: #c4b5fd !important; }
 [data-theme="dark"] [style^="color:#5b21b6"],
-[data-theme="dark"] [style*=";color:#5b21b6"] { color: #c4b5fd !important; }
+[data-theme="dark"] [style^="color: rgb(91, 33, 182)"],
+[data-theme="dark"] [style*=";color:#5b21b6"],
+[data-theme="dark"] [style*="; color: rgb(91, 33, 182)"] { color: #c4b5fd !important; }
 [data-theme="dark"] [style^="color:#8b5cf6"],
-[data-theme="dark"] [style*=";color:#8b5cf6"] { color: #c4b5fd !important; }
+[data-theme="dark"] [style^="color: rgb(139, 92, 246)"],
+[data-theme="dark"] [style*=";color:#8b5cf6"],
+[data-theme="dark"] [style*="; color: rgb(139, 92, 246)"] { color: #c4b5fd !important; }
 /* Found via index.html inline-style audit (separate from the app.js one above) */
 [data-theme="dark"] [style^="color:#065f46"],
-[data-theme="dark"] [style*=";color:#065f46"] { color: #6ee7b7 !important; }
+[data-theme="dark"] [style^="color: rgb(6, 95, 70)"],
+[data-theme="dark"] [style*=";color:#065f46"],
+[data-theme="dark"] [style*="; color: rgb(6, 95, 70)"] { color: #6ee7b7 !important; }
 [data-theme="dark"] [style^="color:#15803d"],
-[data-theme="dark"] [style*=";color:#15803d"] { color: #6ee7b7 !important; }
+[data-theme="dark"] [style^="color: rgb(21, 128, 61)"],
+[data-theme="dark"] [style*=";color:#15803d"],
+[data-theme="dark"] [style*="; color: rgb(21, 128, 61)"] { color: #6ee7b7 !important; }
 [data-theme="dark"] [style^="color:#0f766e"],
-[data-theme="dark"] [style*=";color:#0f766e"] { color: #5eead4 !important; }
+[data-theme="dark"] [style^="color: rgb(15, 118, 110)"],
+[data-theme="dark"] [style*=";color:#0f766e"],
+[data-theme="dark"] [style*="; color: rgb(15, 118, 110)"] { color: #5eead4 !important; }
 /* 2026-10-21 (กวาดบนเว็บจริงหลัง deploy): ห้าสีนี้ถูกฝังเป็นสีตัวอักษรใน inline style แต่หลุดจาก
    รายการด้านบนมาตั้งแต่ต้น ⇒ ในโหมดมืดมันคือตัวหนังสือเข้มบนพื้นเข้ม วัดบนพื้นการ์ด #1e293b ได้:
    #9a3412 = 2.00 · #b91c1c = 2.26 · #0d9488 = 3.91 · #4c1d95 = 1.34 · #334155 = 1.41
@@ -3116,17 +3214,29 @@ tr.finalize-row-confirmed:hover td {
    #5eead4, ม่วง->#c4b5fd, เทา->#cbd5e1) ⇒ ทุกตัวได้ >= 7:1 บนพื้นการ์ด
    ยาม: tests/theme-aware-colors.test.js */
 [data-theme="dark"] [style^="color:#9a3412"],
-[data-theme="dark"] [style*=";color:#9a3412"] { color: #fdba74 !important; }
+[data-theme="dark"] [style^="color: rgb(154, 52, 18)"],
+[data-theme="dark"] [style*=";color:#9a3412"],
+[data-theme="dark"] [style*="; color: rgb(154, 52, 18)"] { color: #fdba74 !important; }
 [data-theme="dark"] [style^="color:#b91c1c"],
-[data-theme="dark"] [style*=";color:#b91c1c"] { color: #fca5a5 !important; }
+[data-theme="dark"] [style^="color: rgb(185, 28, 28)"],
+[data-theme="dark"] [style*=";color:#b91c1c"],
+[data-theme="dark"] [style*="; color: rgb(185, 28, 28)"] { color: #fca5a5 !important; }
 [data-theme="dark"] [style^="color:#0d9488"],
-[data-theme="dark"] [style*=";color:#0d9488"] { color: #5eead4 !important; }
+[data-theme="dark"] [style^="color: rgb(13, 148, 136)"],
+[data-theme="dark"] [style*=";color:#0d9488"],
+[data-theme="dark"] [style*="; color: rgb(13, 148, 136)"] { color: #5eead4 !important; }
 [data-theme="dark"] [style^="color:#4c1d95"],
-[data-theme="dark"] [style*=";color:#4c1d95"] { color: #c4b5fd !important; }
+[data-theme="dark"] [style^="color: rgb(76, 29, 149)"],
+[data-theme="dark"] [style*=";color:#4c1d95"],
+[data-theme="dark"] [style*="; color: rgb(76, 29, 149)"] { color: #c4b5fd !important; }
 [data-theme="dark"] [style^="color:#334155"],
-[data-theme="dark"] [style*=";color:#334155"] { color: #cbd5e1 !important; }
-[data-theme="dark"] [style*="background:#d1fae5"] { background: rgba(16,185,129,0.15) !important; }
-[data-theme="dark"] [style*="background:#fff5f5"] { background: rgba(239,68,68,0.10) !important; }
+[data-theme="dark"] [style^="color: rgb(51, 65, 85)"],
+[data-theme="dark"] [style*=";color:#334155"],
+[data-theme="dark"] [style*="; color: rgb(51, 65, 85)"] { color: #cbd5e1 !important; }
+[data-theme="dark"] [style*="background:#d1fae5"],
+[data-theme="dark"] [style*="background: rgb(209, 250, 229)"] { background: rgba(16,185,129,0.15) !important; }
+[data-theme="dark"] [style*="background:#fff5f5"],
+[data-theme="dark"] [style*="background: rgb(255, 245, 245)"] { background: rgba(239,68,68,0.10) !important; }
 /* Attendance employee select */
 [data-theme="dark"] #att-emp-select { background: #0f172a !important; color: var(--text) !important; }
 /* Dashboard request card buttons */
@@ -3284,7 +3394,9 @@ tr.finalize-row-confirmed:hover td {
 [style^="color:#94a3b8"],
 [style*=";color:#94a3b8"] { color: #64748b !important; }
 [data-theme="dark"] [style^="color:#94a3b8"],
-[data-theme="dark"] [style*=";color:#94a3b8"] { color: #94a3b8 !important; }
+[data-theme="dark"] [style^="color: rgb(148, 163, 184)"],
+[data-theme="dark"] [style*=";color:#94a3b8"],
+[data-theme="dark"] [style*="; color: rgb(148, 163, 184)"] { color: #94a3b8 !important; }
 
 /* 2026-10-21: ป้ายบอก role บนพื้นสว่าง
    ชุดสีของ .role-* (บรรทัด ~319) ถูกออกแบบมาสำหรับ sidebar ซึ่งพื้นเข้มเสมอ -- คอมเมนต์เมื่อ
@@ -4690,28 +4802,44 @@ tr.finalize-row-confirmed:hover td {
    under 4.5:1 as soon as they sit on a tinted box. Scoped so the dark theme cannot be touched. */
 /* #10b981 -> #047857: 2.54 on white (leave/profile detail lines) */
 :root:not([data-theme="dark"]) [style^="color:#10b981"],
-:root:not([data-theme="dark"]) [style*=";color:#10b981"] { color: #047857 !important; }
+[data-theme="dark"]) [style^="color: rgb(16, 185, 129)"],
+:root:not([data-theme="dark"]) [style*=";color:#10b981"],
+[data-theme="dark"]) [style*="; color: rgb(16, 185, 129)"] { color: #047857 !important; }
 /* #059669 -> #047857: 3.60-3.77 on the near-white cards */
 :root:not([data-theme="dark"]) [style^="color:#059669"],
-:root:not([data-theme="dark"]) [style*=";color:#059669"] { color: #047857 !important; }
+[data-theme="dark"]) [style^="color: rgb(5, 150, 105)"],
+:root:not([data-theme="dark"]) [style*=";color:#059669"],
+[data-theme="dark"]) [style*="; color: rgb(5, 150, 105)"] { color: #047857 !important; }
 /* #3b82f6 -> #1d4ed8: 3.38 on the blue day cells of the calendar (37 of them) */
 :root:not([data-theme="dark"]) [style^="color:#3b82f6"],
-:root:not([data-theme="dark"]) [style*=";color:#3b82f6"] { color: #1d4ed8 !important; }
+[data-theme="dark"]) [style^="color: rgb(59, 130, 246)"],
+:root:not([data-theme="dark"]) [style*=";color:#3b82f6"],
+[data-theme="dark"]) [style*="; color: rgb(59, 130, 246)"] { color: #1d4ed8 !important; }
 /* #ef4444 -> #b91c1c: 3.44-3.76 on the red day cells and on near-white rows */
 :root:not([data-theme="dark"]) [style^="color:#ef4444"],
-:root:not([data-theme="dark"]) [style*=";color:#ef4444"] { color: #b91c1c !important; }
+[data-theme="dark"]) [style^="color: rgb(239, 68, 68)"],
+:root:not([data-theme="dark"]) [style*=";color:#ef4444"],
+[data-theme="dark"]) [style*="; color: rgb(239, 68, 68)"] { color: #b91c1c !important; }
 /* #dc2626 -> #b91c1c: 3.95 on the red day cells */
 :root:not([data-theme="dark"]) [style^="color:#dc2626"],
-:root:not([data-theme="dark"]) [style*=";color:#dc2626"] { color: #b91c1c !important; }
+[data-theme="dark"]) [style^="color: rgb(220, 38, 38)"],
+:root:not([data-theme="dark"]) [style*=";color:#dc2626"],
+[data-theme="dark"]) [style*="; color: rgb(220, 38, 38)"] { color: #b91c1c !important; }
 /* #718096 -> #475569: 3.29-4.02 wherever this grey lands on a tinted box */
 :root:not([data-theme="dark"]) [style^="color:#718096"],
-:root:not([data-theme="dark"]) [style*=";color:#718096"] { color: #475569 !important; }
+[data-theme="dark"]) [style^="color: rgb(113, 128, 150)"],
+:root:not([data-theme="dark"]) [style*=";color:#718096"],
+[data-theme="dark"]) [style*="; color: rgb(113, 128, 150)"] { color: #475569 !important; }
 /* #64748b -> #475569: 4.07-4.46 on tinted boxes */
 :root:not([data-theme="dark"]) [style^="color:#64748b"],
-:root:not([data-theme="dark"]) [style*=";color:#64748b"] { color: #475569 !important; }
+[data-theme="dark"]) [style^="color: rgb(100, 116, 139)"],
+:root:not([data-theme="dark"]) [style*=";color:#64748b"],
+[data-theme="dark"]) [style*="; color: rgb(100, 116, 139)"] { color: #475569 !important; }
 /* #8b5cf6 -> #6d28d9: 4.23 on the leave-summary cards */
 :root:not([data-theme="dark"]) [style^="color:#8b5cf6"],
-:root:not([data-theme="dark"]) [style*=";color:#8b5cf6"] { color: #6d28d9 !important; }
+[data-theme="dark"]) [style^="color: rgb(139, 92, 246)"],
+:root:not([data-theme="dark"]) [style*=";color:#8b5cf6"],
+[data-theme="dark"]) [style*="; color: rgb(139, 92, 246)"] { color: #6d28d9 !important; }
 /* the door-log time, #059669 on the near-white card: 3.60 */
 :root:not([data-theme="dark"]) .log-info .time { color: #047857; }
 /* found only on the live site, where an accountant sees amounts and buttons the test data had no
@@ -4720,7 +4848,9 @@ tr.finalize-row-confirmed:hover td {
 :root:not([data-theme="dark"]) .pay-row .amount.plus { color: #047857; }
 /* the late-night-out button, #0891b2 on white: 3.68 (9 of them in a timetable) */
 :root:not([data-theme="dark"]) [style^="color:#0891b2"],
-:root:not([data-theme="dark"]) [style*=";color:#0891b2"] { color: #0e7490 !important; }
+[data-theme="dark"]) [style^="color: rgb(8, 145, 178)"],
+:root:not([data-theme="dark"]) [style*=";color:#0891b2"],
+[data-theme="dark"]) [style*="; color: rgb(8, 145, 178)"] { color: #0e7490 !important; }
 
 /* ===== บล็อกรายละเอียด Holiday Work ในป๊อปอัปรายละเอียดวัน (2026-10-28) =====
    เจ้าของสั่ง (2026-10-27) ให้ป๊อปอัปบอกได้ว่า ×2/×3 กินช่วงเวลาไหนและไปทำงานที่ไหน เพื่อให้
@@ -4823,7 +4953,8 @@ tr.finalize-row-confirmed:hover td {
    ได้ค่าเท่ากันทั้งสองธีม (3.76 / 3.68) จึงไม่ใช่ปัญหาของโหมดมืด และไม่ถูกแตะที่นี่
 
    ค่าที่ใช้เป็นค่าที่ไฟล์นี้ใช้อยู่แล้วกับโทนเดียวกัน (`#fff7ed` -> rgba(234,88,12,...)) ไม่ได้คิดใหม่ */
-[data-theme="dark"] [style*="background:#ffedd5"] {
+[data-theme="dark"] [style*="background:#ffedd5"],
+[data-theme="dark"] [style*="background: rgb(255, 237, 213)"] {
   background: rgba(234,88,12,0.15) !important;
   border-color: rgba(234,88,12,0.3) !important;
 }
@@ -4831,7 +4962,8 @@ tr.finalize-row-confirmed:hover td {
    `#991b1b` เป็น `#fca5a5` ให้ แต่พื้นขาวไม่มีกฎ ⇒ 1.90:1
    selector ต้องมีเซมิโคลอนต่อท้าย: `[style*="background:#fff"]` เฉยๆ จะไปจับ `#fff7ed` `#fffbeb`
    `#fffbf7` `#fffef0` `#fff1f2` ที่มีกฎของตัวเองอยู่แล้วด้วย (กับดักของ selector ที่จับกว้างเกินไป) */
-[data-theme="dark"] [style*="background:#fff;"] {
+[data-theme="dark"] [style*="background:#fff;"],
+[data-theme="dark"] [style*="background: rgb(255, 255, 255)"] {
   background: var(--bg-card) !important;
   border-color: #fca5a5 !important;
 }
@@ -4873,3 +5005,92 @@ tr.finalize-row-confirmed:hover td {
   line-height: 1.5;
 }
 [data-theme="dark"] .hw-ot-detail .hw-ot-drift { color: #fdba74; }
+
+/* ===== 2026-12-13 (เจ้าของแจ้ง: โหมดมืดยังมีจุดสีขาว) =====
+   ตัวจับ `rgb(...)` ที่คู่กับ `#hex` ข้างบน: พอ JavaScript แตะ style ตัวใดของ element เบราว์เซอร์จะเขียน
+   สีใหม่เป็น rgb() แล้วตัวจับแบบ #hex หลุด (ยาม: tests/dark-mode-rgb-twins.test.js) */
+
+/* รูปแนบที่เปิดดูในแอปต้องมีพื้นขาวเสมอ ไม่งั้น PNG โปร่งใสตัวหนังสือดำจะมองไม่เห็น */
+[data-theme="dark"] img[style*="background: rgb(255, 255, 255)"] { background: #fff !important; }
+
+/* ส่วนควบคุมบนแผนที่ GPS (ตัวภาพแผนที่เองยังเป็นสีอ่อนตามผู้ให้บริการแผนที่) */
+[data-theme="dark"] #gps-map-wrap { background: var(--bg-card); }
+[data-theme="dark"] .gps-map-style-toggle { background: rgba(30,41,59,0.94); border-color: var(--border); }
+[data-theme="dark"] .gps-map-style-btn { color: #cbd5e1; }
+[data-theme="dark"] #gps-map-wrap .maplibregl-ctrl-group { background: #1e293b; }
+[data-theme="dark"] #gps-map-wrap .maplibregl-ctrl-group .maplibregl-ctrl-icon { filter: invert(1); }
+[data-theme="dark"] #gps-map-wrap .maplibregl-ctrl-attrib { background: rgba(30,41,59,0.85); color: #cbd5e1; }
+[data-theme="dark"] #gps-map-wrap .maplibregl-ctrl-attrib a { color: #93c5fd; }
+
+/* แท็บที่ไม่ได้เลือกในหน้าต่างข้อมูลพนักงาน: #64748b บนพื้นเข้มได้ 2.18 · #94a3b8 คือเทารองของธีมนี้ */
+[data-theme="dark"] .profile-tab:not(.active) { color: #94a3b8; }
+
+/* เส้นคั่น/เส้นขอบเทาอ่อนที่ฝังใน style (ทั้งรูป #hex และ rgb) -- เปลี่ยนเฉพาะสีของด้านที่เขียนไว้
+   เส้นสีเน้นด้านอื่นของ element เดียวกันไม่ถูกแตะ */
+[data-theme="dark"] [style*="border: 1.5px solid rgb(226, 232, 240)"],
+[data-theme="dark"] [style*="border: 1px solid rgb(203, 213, 225)"],
+[data-theme="dark"] [style*="border: 1px solid rgb(226, 232, 240)"],
+[data-theme="dark"] [style*="border: 2px solid rgb(226, 232, 240)"],
+[data-theme="dark"] [style*="border:1.5px solid #e2e8f0"],
+[data-theme="dark"] [style*="border:1px solid #cbd5e1"],
+[data-theme="dark"] [style*="border:1px solid #e2e8f0"],
+[data-theme="dark"] [style*="border:2px solid #e2e8f0"] { border-color: var(--border) !important; }
+[data-theme="dark"] [style*="border-bottom: 1px solid rgb(226, 232, 240)"],
+[data-theme="dark"] [style*="border-bottom: 1px solid rgb(241, 245, 249)"],
+[data-theme="dark"] [style*="border-bottom: 2px solid rgb(226, 232, 240)"],
+[data-theme="dark"] [style*="border-bottom:1px solid #e2e8f0"],
+[data-theme="dark"] [style*="border-bottom:1px solid #f1f5f9"],
+[data-theme="dark"] [style*="border-bottom:2px solid #e2e8f0"] { border-bottom-color: var(--border) !important; }
+[data-theme="dark"] [style*="border-left: 2px solid rgb(226, 232, 240)"],
+[data-theme="dark"] [style*="border-left:2px solid #e2e8f0"] { border-left-color: var(--border) !important; }
+[data-theme="dark"] [style*="border-right: 1px solid rgb(226, 232, 240)"],
+[data-theme="dark"] [style*="border-right:1px solid #e2e8f0"] { border-right-color: var(--border) !important; }
+[data-theme="dark"] [style*="border-top: 1px solid rgb(226, 232, 240)"],
+[data-theme="dark"] [style*="border-top: 1px solid rgb(241, 245, 249)"],
+[data-theme="dark"] [style*="border-top: 2px solid rgb(226, 232, 240)"],
+[data-theme="dark"] [style*="border-top:1px solid #e2e8f0"],
+[data-theme="dark"] [style*="border-top:1px solid #f1f5f9"],
+[data-theme="dark"] [style*="border-top:2px solid #e2e8f0"] { border-top-color: var(--border) !important; }
+
+/* กรอบสีพาสเทลรอบกล่องที่พื้นเข้มแล้ว -- คงโทนสีเดิมแต่หรี่ลง */
+[data-theme="dark"] [style*="border: 1px solid rgb(186, 230, 253)"],
+[data-theme="dark"] [style*="border:1px solid #bae6fd"] { border-color: rgba(14,165,233,0.35) !important; }
+[data-theme="dark"] [style*="border: 1.5px dashed rgb(134, 239, 172)"],
+[data-theme="dark"] [style*="border: 1px solid rgb(134, 239, 172)"],
+[data-theme="dark"] [style*="border: 1px solid rgb(187, 247, 208)"],
+[data-theme="dark"] [style*="border:1.5px dashed #86efac"],
+[data-theme="dark"] [style*="border:1px solid #86efac"],
+[data-theme="dark"] [style*="border:1px solid #bbf7d0"] { border-color: rgba(16,185,129,0.35) !important; }
+[data-theme="dark"] [style*="border: 1.5px dashed rgb(254, 215, 170)"],
+[data-theme="dark"] [style*="border: 1px solid rgb(254, 215, 170)"],
+[data-theme="dark"] [style*="border:1.5px dashed #fed7aa"],
+[data-theme="dark"] [style*="border:1px solid #fed7aa"] { border-color: rgba(234,88,12,0.35) !important; }
+[data-theme="dark"] [style*="border: 1px solid rgb(254, 202, 202)"],
+[data-theme="dark"] [style*="border:1px solid #fecaca"] { border-color: rgba(239,68,68,0.35) !important; }
+[data-theme="dark"] [style*="border: 1.5px dashed rgb(253, 230, 138)"],
+[data-theme="dark"] [style*="border: 1px solid rgb(253, 230, 138)"],
+[data-theme="dark"] [style*="border:1.5px dashed #fde68a"],
+[data-theme="dark"] [style*="border:1px solid #fde68a"] { border-color: rgba(245,158,11,0.35) !important; }
+[data-theme="dark"] [style*="border: 1px solid rgb(191, 219, 254)"],
+[data-theme="dark"] [style*="border: 2px solid rgb(191, 219, 254)"],
+[data-theme="dark"] [style*="border:1px solid #bfdbfe"],
+[data-theme="dark"] [style*="border:2px solid #bfdbfe"] { border-color: rgba(59,130,246,0.35) !important; }
+[data-theme="dark"] [style*="border-bottom: 1px solid rgb(221, 214, 254)"],
+[data-theme="dark"] [style*="border-bottom:1px solid #ddd6fe"] { border-bottom-color: rgba(139,92,246,0.35) !important; }
+[data-theme="dark"] [style*="border-bottom: 2px solid rgb(187, 247, 208)"],
+[data-theme="dark"] [style*="border-bottom:2px solid #bbf7d0"] { border-bottom-color: rgba(16,185,129,0.35) !important; }
+[data-theme="dark"] [style*="border-bottom: 1px solid rgb(254, 215, 170)"],
+[data-theme="dark"] [style*="border-bottom: 2px solid rgb(254, 215, 170)"],
+[data-theme="dark"] [style*="border-bottom:1px solid #fed7aa"],
+[data-theme="dark"] [style*="border-bottom:2px solid #fed7aa"] { border-bottom-color: rgba(234,88,12,0.35) !important; }
+[data-theme="dark"] [style*="border-bottom: 1px solid rgb(254, 202, 202)"],
+[data-theme="dark"] [style*="border-bottom:1px solid #fecaca"] { border-bottom-color: rgba(239,68,68,0.35) !important; }
+[data-theme="dark"] [style*="border-bottom: 1px solid rgb(253, 230, 138)"],
+[data-theme="dark"] [style*="border-bottom:1px solid #fde68a"] { border-bottom-color: rgba(245,158,11,0.35) !important; }
+[data-theme="dark"] [style*="border-bottom: 1px solid rgb(191, 219, 254)"],
+[data-theme="dark"] [style*="border-bottom:1px solid #bfdbfe"] { border-bottom-color: rgba(59,130,246,0.35) !important; }
+[data-theme="dark"] [style*="border-top: 1px solid rgb(186, 230, 253)"],
+[data-theme="dark"] [style*="border-top:1px solid #bae6fd"] { border-top-color: rgba(14,165,233,0.35) !important; }
+
+/* เส้นคั่นแถวในสลิปเงินเดือน */
+[data-theme="dark"] .pay-row { border-color: var(--border); }

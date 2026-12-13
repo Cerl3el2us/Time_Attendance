@@ -70,7 +70,7 @@
 // is already bumped on every deploy that touches the front-end -- so this is the deploy round,
 // not a semantic version. The old code set a hardcoded 'v1.0.0' into `.sidebar-footer > div`,
 // an element that does not exist in index.html, so no version was ever actually displayed.
-const APP_BUILD = 200;
+const APP_BUILD = 201;
 function renderBuildLabel() {
   const el = document.getElementById('sidebar-build');
   if (el) el.textContent = 'Build ' + APP_BUILD;
@@ -6818,7 +6818,7 @@ function renderSettingsPage(_skipRefresh) {
            and the x1 threshold, so a separate setting could be left disagreeing with the rate and
            quietly leave a paid day that nothing ever reviews. It is still worth SEEING, so it is
            stated here, read-only, from the live values, next to the window that is editable. */}
-      <div style="font-size:12.5px;line-height:1.7;color:var(--text);background:var(--bg-soft,#f8fafc);border:1px solid var(--border);border-radius:8px;padding:10px 12px;margin-bottom:12px">
+      <div style="font-size:12.5px;line-height:1.7;color:var(--text);background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:10px 12px;margin-bottom:12px">
         ${currentLang === 'ja'
           ? `<b>① 対象となる出勤</b>：${minsToTime(BUSINESS_DAY_START_MINS)}〜${minsToTime(s.allowances.earlyThreshold1Min)}（早朝手当の対象時間。下の閾値に連動）<br>
              <b>② 再通過の確認</b>：${minsToTime(morningReviewWindowOf(s.allowances).start)}〜${minsToTime(morningReviewWindowOf(s.allowances).end)} に再びドアを通過した場合、その日の手当は確認まで保留されます`
