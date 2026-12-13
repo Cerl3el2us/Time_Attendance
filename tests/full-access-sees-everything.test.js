@@ -124,7 +124,7 @@ const EXPECTED_NAV_KEYS = [
   'myattendance', 'payroll-history',
   'payslip [nav-item nav-admin nav-payslip]',
   'payslip [nav-item nav-emp-only]',
-  'profile', 'reports', 'settings', 'tawi50', 'upcountry-summary',
+  'profile', 'reports', 'settings', 'tawi50', 'upcountry-summary', 'mileage-summary',
 ];
 
 // ---------------------------------------------------------------------------------------------
@@ -231,7 +231,7 @@ function visiblePagesFor(preview, opts) {
     updateAnnualLeaveEntryVisibility: () => {},
   };
   vm.createContext(ctx);
-  ['loggedInUser', 'isSuperAdmin', 'isImpersonatingPerson', 'effectiveRole', 'applyRolePermissions']
+  ['loggedInUser', 'isSuperAdmin', 'isImpersonatingPerson', 'effectiveRole', 'canSeeMileageSummary', 'applyRolePermissions']
     .forEach(n => vm.runInContext(extractFunction(APP_SRC, n), ctx));
   vm.runInContext('applyRolePermissions()', ctx);
   const key = keyMaker(o.items || NAV_ITEMS);

@@ -70,7 +70,7 @@
 // is already bumped on every deploy that touches the front-end -- so this is the deploy round,
 // not a semantic version. The old code set a hardcoded 'v1.0.0' into `.sidebar-footer > div`,
 // an element that does not exist in index.html, so no version was ever actually displayed.
-const APP_BUILD = 203;
+const APP_BUILD = 204;
 function renderBuildLabel() {
   const el = document.getElementById('sidebar-build');
   if (el) el.textContent = 'Build ' + APP_BUILD;
@@ -4512,6 +4512,11 @@ function mdApprovedPeriodInRange(dateFrom, dateTo, userId) {
   return false;
 }
 
+// 2026-12-13 (owner): Long Distance ที่ไม่มีเบี้ยเลี้ยง ระบบบันทึกเองโดยไม่ต้องอนุมัติ เจ้าของใบยกเลิกได้
+// Dual-sync with server.js isAutoRecordedMileage.
+function isAutoRecordedMileage(l) {
+  return !!(l && l.type === 'long-distance' && l.status === 'approved' && !l.approver && !(l.longDistanceAllowance > 0));
+}
 function isLegacyAutoApprovedPersonalCar(l) {
   return !!(l && l.type === 'personal-car' && l.status === 'approved' && !l.approver);
 }
@@ -9351,6 +9356,7 @@ function initApp(startPage) {
     if (currentPage === 'approval') renderApprovals();
     if (currentPage === 'leave-summary') renderLeaveSummary();
     if (currentPage === 'upcountry-summary') renderUpcountrySummary();
+    if (currentPage === 'mileage-summary') renderMileageSummary();
     initNotificationPolling();
   });
   loadCheckoutReviewsFromBackend().then(ok => { if (ok) rerenderAfterCheckoutReviews(); });
@@ -9546,6 +9552,7 @@ function applyRolePermissions() {
   updateEarlyMorningEntryVisibility();
   updateAbroadEntryVisibility();
   setBtnVisible('[onclick="openLongDistanceModal()"]', isAllowanceEligible(elig, role, 'longDistance'));
+  setBtnVisible('.nav-item[data-page="mileage-summary"]', canSeeMileageSummary(role));
   setBtnVisible('[onclick="openOTModal()"]', isAllowanceEligible(elig, role, 'ot'));
   refreshHolidayWorkCheckinBtn();
   updateEarlyMorningEntryVisibility();
@@ -9677,6 +9684,10 @@ function navigateTo(page, opts) {
     showToast(L('⛔ This page is not available for your role', '⛔ หน้านี้ไม่เปิดสำหรับสิทธิ์ของคุณ'), 'danger');
     return;
   }
+  if (page === 'mileage-summary' && !canSeeMileageSummary(viewRole)) {
+    showToast(L('⛔ This page is not available for your role', '⛔ หน้านี้ไม่เปิดสำหรับสิทธิ์ของคุณ'), 'danger');
+    return;
+  }
   if (viewRole === 'manager' && (page === 'holidays' || page === 'payroll-history' || page === 'leave-summary')) {
     showToast(L('⛔ This page is not available for your role', '⛔ หน้านี้ไม่เปิดสำหรับสิทธิ์ของคุณ'), 'danger');
     return;
@@ -9723,6 +9734,7 @@ function navigateTo(page, opts) {
     reports:        { title:t('pt_reports'),       sub:t('ps_reports') },
     'leave-summary':{ title:t('pt_leave_summary'), sub:t('ps_leave_summary') },
     'upcountry-summary': { title: L('Upcountry Summary', 'สรุป Upcountry'), sub: L('Who went where in each pay period', 'ใครไปที่ไหน วันไหน กี่โมง ในแต่ละรอบ') },
+    'mileage-summary': { title: L('Mileage Summary', 'สรุปเลขไมล์'), sub: L('Odometer readings and distance in each pay period', 'เลขไมล์เริ่มต้น สิ้นสุด และระยะทาง ในแต่ละรอบ') },
     archive:        { title: L('Former Employees Archive', 'อดีตพนักงาน'), sub: L('Payroll & leave history for ex-employees', 'ประวัติ Payroll และการลาสำหรับพนักงานที่ออกแล้ว') },
     tawi50:         { title: L('Withholding Tax Certificate', 'ใบรับรองการหักภาษี ณ ที่จ่าย (50 ทวิ)'), sub: L('Annual PIT summary — edit to override', 'สรุปภาษีรายปี — แก้ไขได้ตามต้องการ') },
     'audit-log':    { title: L('Activity Log', 'บันทึกกิจกรรม'), sub: L('All leave & request history across employees', 'ประวัติคำขอและการลาทุกคน') },
@@ -9760,10 +9772,17 @@ function navigateTo(page, opts) {
   if (page === 'holidays')     renderHolidaysPage();
   if (page === 'profile')      renderMyProfile();
   if (page === 'reports')          { syncReportPeriodDropdown(); renderReports(); }
+  if (page === 'mileage-summary') {
+    renderMileageSummary();
+    loadLeavesFromBackend().then(() => {
+      if (currentPage === 'mileage-summary') renderMileageSummary();
+    }).catch(() => {});
+  }
   if (page === 'upcountry-summary') {
     renderUpcountrySummary();
     loadLeavesFromBackend().then(() => {
       if (currentPage === 'upcountry-summary') renderUpcountrySummary();
+      if (currentPage === 'mileage-summary') renderMileageSummary();
     }).catch(() => {});
   }
   if (page === 'leave-summary') {
@@ -9771,6 +9790,7 @@ function navigateTo(page, opts) {
     loadLeavesFromBackend().then(() => {
       if (currentPage === 'leave-summary') renderLeaveSummary();
       if (currentPage === 'upcountry-summary') renderUpcountrySummary();
+      if (currentPage === 'mileage-summary') renderMileageSummary();
     }).catch(() => {});
   }
   if (page === 'settings')         renderSettingsPage();
@@ -15327,10 +15347,45 @@ function upcountrySummaryHtml(groups, openAll) {
       </div>`;
     }).join('');
     return `<details class="ucs-person"${openAll || i === 0 ? ' open' : ''}>
-      <summary><span class="ucs-name">${escapeHtml(g.user.name)}</span><span class="ucs-role">${escapeHtml(t('role_' + g.user.role))}</span><span class="ucs-count">${g.days.length} ${L('days', 'วัน')} · ${g.stopCount} ${L('stops', 'จุด')}</span></summary>
+      <summary><span class="ucs-name">${escapeHtml(g.user.name)}</span><span class="ucs-role">${escapeHtml(g.user.position || t('role_' + g.user.role))}</span><span class="ucs-count">${g.days.length} ${L('days', 'วัน')} · ${g.stopCount} ${L('places', 'สถานที่')}</span></summary>
       ${days}
     </details>`;
   }).join('');
+}
+// 2026-12-13 (เจ้าของสั่ง): มุมมองตามวันที่ -- จัดกลุ่มใหม่จากผลของ upcountrySummaryGroups()
+// กติกาว่าใบไหนแสดงจึงมีที่เดียว · คนในวันเดียวกันเรียงตามลำดับพนักงานเดิม
+function upcountrySummaryByDate(groups) {
+  const byDate = new Map();
+  groups.forEach(g => g.days.forEach(d => {
+    if (!byDate.has(d.date)) byDate.set(d.date, []);
+    byDate.get(d.date).push({ user: g.user, stops: d.stops, pending: d.pending });
+  }));
+  return [...byDate.keys()].sort().map(date => {
+    const people = byDate.get(date);
+    return { date, people, stopCount: people.reduce((n, p) => n + p.stops.length, 0) };
+  });
+}
+function upcountrySummaryDateHtml(dates) {
+  const locale = currentLang === 'ja' ? 'ja-JP' : currentLang === 'en' ? 'en-GB' : 'th-TH';
+  return dates.map(day => {
+    const date = new Date(day.date + 'T12:00:00');
+    const people = day.people.map(p => {
+      const stops = p.stops.map(s => `<li><span class="ucs-time">${s.time ? escapeHtml(s.time) : L('no time', 'ไม่ระบุเวลา')}</span><span class="ucs-place">${escapeHtml(s.name)}</span></li>`).join('');
+      return `<div class="ucs-day">
+        <div><span class="ucs-date">${escapeHtml(p.user.name)}</span> <span class="ucs-role">${escapeHtml(p.user.position || t('role_' + p.user.role))}</span>${p.pending ? ` <span class="badge badge-warning">${L('Pending', 'รออนุมัติ')}</span>` : ''}</div>
+        <ul class="ucs-stops">${stops}</ul>
+      </div>`;
+    }).join('');
+    return `<section class="ucs-person">
+      <div class="ucs-datehead"><span class="ucs-name">${date.toLocaleDateString(locale, { weekday: 'short' })} ${fmtDate(date)}</span><span class="ucs-count">${day.people.length} ${L('people', 'คน')} · ${day.stopCount} ${L('places', 'สถานที่')}</span></div>
+      ${people}
+    </section>`;
+  }).join('');
+}
+let upcountrySummaryView = 'person';
+function setUpcountrySummaryView(view) {
+  upcountrySummaryView = view === 'date' ? 'date' : 'person';
+  renderUpcountrySummary();
 }
 function renderUpcountrySummary() {
   const box = document.getElementById('ucs-list');
@@ -15345,13 +15400,82 @@ function renderUpcountrySummary() {
   const { start, end } = getPeriodBounds(picked);
   const query = document.getElementById('ucs-search')?.value || '';
   const groups = upcountrySummaryGroups(DATA_LEAVES, DATA_USERS, localDateStr(start), localDateStr(end), query);
+  ['person', 'date'].forEach(v => document.getElementById('ucs-view-' + v)?.setAttribute('aria-pressed', String(v === upcountrySummaryView)));
   box.innerHTML = groups.length
-    ? upcountrySummaryHtml(groups, !!query.trim())
+    ? (upcountrySummaryView === 'date' ? upcountrySummaryDateHtml(upcountrySummaryByDate(groups)) : upcountrySummaryHtml(groups, !!query.trim()))
     : `<div class="ucs-empty">${L('No Upcountry requests in this period', 'ไม่มีคำขอ Upcountry ในรอบนี้')}</div>`;
 }
+// ===== MILEAGE SUMMARY =====
+// 2026-12-13 (เจ้าของสั่ง): วันไหนเลขไมล์เริ่มเท่าไร สิ้นสุดเท่าไร ระยะทางเท่าไร ต่อรอบเดือน
+// MD / บัญชี / ผู้จัดการเห็นทุกคน · คนขับ (ผู้มีสิทธิ์ longDistance) เห็นของตัวเอง
+function canSeeMileageSummary(role) {
+  return ['md', 'accounting', 'manager', 'superadmin'].includes(role)
+    || isAllowanceEligible(APP_SETTINGS.allowanceEligibility, role, 'longDistance');
+}
+function mileageSummaryGroups(leaves, users, startStr, endStr, onlyUserId) {
+  const byUser = new Map();
+  leaves.forEach(l => {
+    if (l.type !== 'long-distance' || isVoidLeaveStatus(l.status)) return;
+    if (!(l.dateFrom >= startStr && l.dateFrom <= endStr)) return;
+    if (onlyUserId != null && l.userId !== onlyUserId) return;
+    const start = Number(l.mileageStart) || 0;
+    const end = Number(l.mileageEnd) || 0;
+    if (!byUser.has(l.userId)) byUser.set(l.userId, []);
+    byUser.get(l.userId).push({ date: l.dateFrom, start, end, km: Number(l.distanceKm) || (end - start),
+      pay: Number(l.longDistanceAllowance) || 0, pending: l.status !== 'approved' });
+  });
+  const groups = [];
+  byUser.forEach((rows, userId) => {
+    const user = users.find(u => u.id === userId);
+    if (!user) return;
+    rows.sort((a, b) => a.date.localeCompare(b.date));
+    groups.push({ user, rows, totalKm: rows.reduce((n, r) => n + r.km, 0), totalPay: rows.reduce((n, r) => n + r.pay, 0) });
+  });
+  const empNo = g => parseInt(g.user.employeeNo, 10) || 0;
+  return groups.sort((a, b) => empNo(a) - empNo(b) || String(a.user.name).localeCompare(String(b.user.name)));
+}
+function mileageSummaryHtml(groups, openAll) {
+  const locale = currentLang === 'ja' ? 'ja-JP' : currentLang === 'en' ? 'en-GB' : 'th-TH';
+  const num = n => n.toLocaleString('en-US');
+  return groups.map((g, i) => {
+    const rows = g.rows.map(r => {
+      const date = new Date(r.date + 'T12:00:00');
+      return `<tr>
+        <td>${date.toLocaleDateString(locale, { weekday: 'short' })} ${fmtDate(date)}${r.pending ? `<br><span class="badge badge-warning">${L('Pending', 'รออนุมัติ')}</span>` : ''}</td>
+        <td class="mls-num">${num(r.start)}</td>
+        <td class="mls-num">${num(r.end)}</td>
+        <td class="mls-num"><strong>${num(r.km)}</strong>${r.pay > 0 ? `<br><span class="mls-pay">+฿${num(r.pay)}</span>` : ''}</td>
+      </tr>`;
+    }).join('');
+    return `<details class="ucs-person"${openAll || i === 0 ? ' open' : ''}>
+      <summary><span class="ucs-name">${escapeHtml(g.user.name)}</span><span class="ucs-role">${escapeHtml(g.user.position || t('role_' + g.user.role))}</span><span class="ucs-count">${g.rows.length} ${L('days', 'วัน')} · ${num(g.totalKm)} ${L('km', 'กม.')}${g.totalPay > 0 ? ` · ฿${num(g.totalPay)}` : ''}</span></summary>
+      <table class="mls-table">
+        <thead><tr><th>${L('Date', 'วันที่')}</th><th class="mls-num">${L('Start', 'เลขเริ่ม')}</th><th class="mls-num">${L('End', 'เลขสิ้นสุด')}</th><th class="mls-num">${L('Distance (km)', 'ระยะทาง (กม.)')}</th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table>
+    </details>`;
+  }).join('');
+}
+function renderMileageSummary() {
+  const box = document.getElementById('mls-list');
+  const sel = document.getElementById('mls-period');
+  if (!box || !sel) return;
+  const viewRole = effectiveRole();
+  if (!canSeeMileageSummary(viewRole)) { box.innerHTML = ''; return; }
+  const options = getPeriodOptions(12);
+  const picked = parseInt(sel.value, 10) || 0;
+  sel.innerHTML = options.map(o => `<option value="${o.index}">${o.label}${o.index === 0 ? '  ' + L('← Current Period', '← รอบปัจจุบัน') : ''}</option>`).join('');
+  sel.value = String(picked);
+  const { start, end } = getPeriodBounds(picked);
+  const onlyOwn = ['md', 'accounting', 'manager', 'superadmin'].includes(viewRole) ? null : currentUser.id;
+  const groups = mileageSummaryGroups(DATA_LEAVES, DATA_USERS, localDateStr(start), localDateStr(end), onlyOwn);
+  box.innerHTML = groups.length
+    ? mileageSummaryHtml(groups, false)
+    : `<div class="ucs-empty">${L('No mileage recorded in this period', 'ไม่มีการบันทึกเลขไมล์ในรอบนี้')}</div>`;
+}
 // กระดาษพับกางไม่ได้ ⇒ กางทุกคนก่อนพิมพ์
-function printUpcountrySummary() {
-  document.querySelectorAll('#ucs-list details').forEach(d => { d.open = true; });
+function printSummaryList(listId) {
+  document.querySelectorAll('#' + listId + ' details').forEach(d => { d.open = true; });
   window.print();
 }
 
@@ -20726,7 +20850,12 @@ function calcLongDistance() {
   const mEnd   = parseFloat(document.getElementById('longdistance-mileage-end').value);
   const display = document.getElementById('longdistance-result-display');
   const textEl  = document.getElementById('longdistance-result-text');
-  if (isNaN(mStart) || isNaN(mEnd) || mEnd <= mStart) { display.style.display = 'none'; return; }
+  if (isNaN(mStart) || isNaN(mEnd) || mEnd <= mStart) {
+    display.style.display = 'none';
+    const note = document.getElementById('longdistance-approval-note');
+    if (note) note.style.display = '';
+    return;
+  }
   const threshold = APP_SETTINGS.allowances.longDistanceThresholdKm || LONG_DISTANCE_THRESHOLD_KM;
   const rate      = longDistanceRateOf(APP_SETTINGS);
   const km = mEnd - mStart;
@@ -20734,10 +20863,13 @@ function calcLongDistance() {
   textEl.textContent = currentLang === 'ja'
     ? (qualifies
         ? `🚗 距離: ${km.toLocaleString()}km — +฿${rate}の手当対象です`
-        : `🚗 距離: ${km.toLocaleString()}km — ${threshold}km未満のため追加手当なし`)
+        : `🚗 距離: ${km.toLocaleString()}km — 保存できます。${threshold}km以下のため手当なし・承認不要`)
     : (qualifies
         ? L(`🚗 Distance: ${km.toLocaleString()} km — qualifies for +฿${rate} allowance`, `🚗 ระยะทาง: ${km.toLocaleString()} กม. — ได้รับเบี้ยเลี้ยงเพิ่ม +฿${rate}`)
-        : L(`🚗 Distance: ${km.toLocaleString()} km — under ${threshold} km, no extra allowance`, `🚗 ระยะทาง: ${km.toLocaleString()} กม. — ไม่ถึง ${threshold} กม. ไม่ได้รับเบี้ยเลี้ยงเพิ่ม`));
+        : L(`🚗 Distance: ${km.toLocaleString()} km — will be saved. Not over ${threshold} km, so no allowance and no approval needed`, `🚗 ระยะทาง: ${km.toLocaleString()} กม. — บันทึกได้เลย ไม่เกิน ${threshold} กม. จึงไม่มีเบี้ยเลี้ยงและไม่ต้องรออนุมัติ`));
+  // 2026-12-13: ใบที่ไม่มีเงินไม่เข้าคิวอนุมัติ จึงไม่ควรขึ้นว่าจะส่งให้บัญชี
+  const routeNote = document.getElementById('longdistance-approval-note');
+  if (routeNote) routeNote.style.display = qualifies && rate > 0 ? '' : 'none';
   // 2026-10-21: สีย้ายไป css/style.css (#longdistance-result-display / .ld-qualifies)
   // เหตุผลเดียวกับอีกสองจุด: สีที่เซ็ตจาก JS ไม่ถูกกฎโหมดมืดดัก กล่องนี้จึงเป็นแผ่นสว่าง
   // กลางหน้าจอมืด · ยาม: tests/theme-aware-colors.test.js
@@ -20799,6 +20931,11 @@ async function submitLongDistance() {
   if (currentPage === 'attendance') renderAttendanceTable();
   if (currentPage === 'my-requests') renderMyRequests();
   renderDashboard();
+  // 2026-12-13: ไม่มีเงิน = บันทึกแล้วเลย ไม่ต้องบอกว่ารออนุมัติ
+  if (!(longDistanceAllowance > 0)) {
+    showToast(L('🚗 Mileage saved', '🚗 บันทึกเลขไมล์เรียบร้อย'), 'success');
+    return;
+  }
   showToast(isEdit
     ? L('✏️ Request updated — awaiting approval', '✏️ แก้ไขคำขอเรียบร้อย — รอการอนุมัติ')
     : L('🚗 Long Distance reported — awaiting approval', '🚗 แจ้ง Long Distance เรียบร้อย — รอการอนุมัติ'), 'success');
@@ -23310,7 +23447,7 @@ function showLeaveDetail(id) {
   // 2026-09-24: an approved record whose cancel the server would refuse (period closed, earned
   // day already used) gets no button here; the list rows say why.
   const canCancelFromDetail = currentUser && l.userId === currentUser.id && (
-    l.status.startsWith('pending') || isLegacyAutoApprovedPersonalCar(l) ||
+    l.status.startsWith('pending') || isLegacyAutoApprovedPersonalCar(l) || isAutoRecordedMileage(l) ||
     (isCancellableApprovedLeave(l) && !approvedCancelBlockCode(l))
   );
   cancelBtn.style.display = canCancelFromDetail ? '' : 'none';
@@ -23338,7 +23475,7 @@ async function cancelLeave(id) {
   const isCancellablePersonalCar = isLegacyAutoApprovedPersonalCar(l);
   const approvedLeaveCancel = isCancellableApprovedLeave(l);
   if (!l) return false;
-  if (!l.status.startsWith('pending') && !isCancellablePersonalCar && !approvedLeaveCancel) {
+  if (!l.status.startsWith('pending') && !isCancellablePersonalCar && !approvedLeaveCancel && !isAutoRecordedMileage(l)) {
     if (l.status === 'approved' && ['annual', 'sick', 'business'].includes(l.type)) {
       showToast(L('Cannot cancel leave on or after the leave date — days already used stay deducted.', 'ถึงวันลาแล้ว ยกเลิกไม่ได้ — วันลาถูกใช้ไปแล้วจะไม่คืนยอด'), 'warning');
     }
@@ -24843,6 +24980,9 @@ function fixStaticText() {
       <div class="nav-item nav-admin" data-page="upcountry-summary" onclick="navigateTo('upcountry-summary')">
         <span class="icon">🗺️</span> ${L('Upcountry Summary','สรุป Upcountry')}
       </div>
+      <div class="nav-item nav-mileage" data-page="mileage-summary" onclick="navigateTo('mileage-summary')">
+        <span class="icon">🛣️</span> ${L('Mileage Summary','สรุปเลขไมล์')}
+      </div>
 
       <div class="nav-section">${L('System','ระบบ')}</div>
       <div class="nav-item" data-page="faq" onclick="navigateTo('faq')">
@@ -25330,7 +25470,7 @@ function renderMyRequests() {
     const approvedCancelBlock = isCancellableApprovedLeave(l) ? approvedCancelBlockCode(l) : '';
     const actionRow = approvedCancelBlock
       ? actionBlockedNoteHtml(cancelBlockMessage(approvedCancelBlock, l))
-      : isLegacyAutoApprovedPersonalCar(l) || isCancellableApprovedLeave(l)
+      : isLegacyAutoApprovedPersonalCar(l) || isCancellableApprovedLeave(l) || isAutoRecordedMileage(l)
       ? `<div style="display:flex;gap:6px;flex-shrink:0">
            <button class="btn btn-danger btn-sm" onclick="cancelLeave(${l.id})">${L('Cancel', 'ยกเลิก')}</button>
            ${shortenLeaveButtonHtml(l)}
@@ -26138,6 +26278,7 @@ function initHikvisionLive() {
           if (currentPage === 'employees') renderEmployeesTable();
           if (currentPage === 'leave-summary') renderLeaveSummary();
           if (currentPage === 'upcountry-summary') renderUpcountrySummary();
+          if (currentPage === 'mileage-summary') renderMileageSummary();
           showToast(currentLang === 'ja' ? `✅ 別のブラウザで新規従業員${data.added?.length || 0}名が追加されました` : L(`✅ ${data.added?.length || 0} new employee(s) added by another browser`, `✅ พนักงานใหม่ ${data.added?.length || 0} คนถูกเพิ่มโดย browser อื่น`), 'info');
         });
       }
@@ -26147,6 +26288,7 @@ function initHikvisionLive() {
         if (currentPage === 'employees') renderEmployeesTable();
         if (currentPage === 'leave-summary') renderLeaveSummary();
         if (currentPage === 'upcountry-summary') renderUpcountrySummary();
+        if (currentPage === 'mileage-summary') renderMileageSummary();
       }
       if (data.type === 'ANNOUNCEMENTS_UPDATED') {
         if (currentPage === 'dashboard') loadAndRenderAnnouncements();
@@ -26186,6 +26328,7 @@ function initHikvisionLive() {
             if (currentPage === 'employees') renderEmployeesTable();
             if (currentPage === 'leave-summary') renderLeaveSummary();
             if (currentPage === 'upcountry-summary') renderUpcountrySummary();
+            if (currentPage === 'mileage-summary') renderMileageSummary();
           });
         }
       }
@@ -26205,6 +26348,7 @@ function initHikvisionLive() {
             if (currentPage === 'approval') renderApprovals();
             if (currentPage === 'leave-summary') renderLeaveSummary();
             if (currentPage === 'upcountry-summary') renderUpcountrySummary();
+            if (currentPage === 'mileage-summary') renderMileageSummary();
           });
         }
       }
@@ -26245,6 +26389,7 @@ function initHikvisionLive() {
             if (currentPage === 'reports') renderReports();
             if (currentPage === 'leave-summary') renderLeaveSummary();
             if (currentPage === 'upcountry-summary') renderUpcountrySummary();
+            if (currentPage === 'mileage-summary') renderMileageSummary();
             if (currentPage === 'profile') renderMyProfile();
             if (currentPage === 'audit-log') renderAuditLog();
           });
@@ -26256,6 +26401,7 @@ function initHikvisionLive() {
         if (currentPage === 'approval') renderApprovals();
         if (currentPage === 'leave-summary') renderLeaveSummary();
         if (currentPage === 'upcountry-summary') renderUpcountrySummary();
+        if (currentPage === 'mileage-summary') renderMileageSummary();
       }
       if (data.type === 'LEAVE_DELETED') {
         const dIdx = DATA_LEAVES.findIndex(l => l.id === data.id);
@@ -26271,6 +26417,7 @@ function initHikvisionLive() {
         if (currentPage === 'reports') renderReports();
         if (currentPage === 'leave-summary') renderLeaveSummary();
         if (currentPage === 'upcountry-summary') renderUpcountrySummary();
+        if (currentPage === 'mileage-summary') renderMileageSummary();
         if (currentPage === 'profile') renderMyProfile();
       }
       // 2026-08-13 (Opus audit, C-1 fallout): this event existed on the backend already but had
@@ -27262,8 +27409,8 @@ function _faqRulesItems() {
       ) },
     { icon: '🚗', roles: _faqEligibleRoles('longDistance'), q: _faq('How does Long Distance allowance work?', 'Long Distance คำนวณยังไง?', '長距離手当はどう機能しますか？'),
       a: _faq(
-        `Only available to roles eligible in Settings → Allowance Eligibility (Drivers by default). Company-wide rate: driving over ${S.allowances.longDistanceThresholdKm} km round-trip earns +฿${S.allowances.longDistance}/day (rate and threshold set in Settings → Allowance Rates). Enter start/end mileage in the request — the app calculates the distance for you.`,
-        `มีให้เฉพาะ role ที่มีสิทธิ์ตามที่ตั้งไว้ใน ตั้งค่า → สิทธิ์เบี้ยเลี้ยงตามระดับผู้ใช้ (ค่าเริ่มต้นคือ Driver) อัตรากลาง: ขับเกิน ${S.allowances.longDistanceThresholdKm} กม. ต่อวัน ได้ +฿${S.allowances.longDistance}/วัน (ตั้งอัตราและระยะทางขั้นต่ำได้ที่ ตั้งค่า → อัตราเบี้ยเลี้ยง) กรอกเลขไมล์เริ่มต้น/สิ้นสุดในคำขอ ระบบจะคำนวณระยะทางให้เอง`,
+        `Only available to roles eligible in Settings → Allowance Eligibility (Drivers by default). Company-wide rate: driving over ${S.allowances.longDistanceThresholdKm} km round-trip earns +฿${S.allowances.longDistance}/day (rate and threshold set in Settings → Allowance Rates). Enter start/end mileage in the request — the app calculates the distance for you. Any distance can be recorded; a day that earns no allowance is saved at once with no approval. See them all under Mileage Summary.`,
+        `มีให้เฉพาะ role ที่มีสิทธิ์ตามที่ตั้งไว้ใน ตั้งค่า → สิทธิ์เบี้ยเลี้ยงตามระดับผู้ใช้ (ค่าเริ่มต้นคือ Driver) อัตรากลาง: ขับเกิน ${S.allowances.longDistanceThresholdKm} กม. ต่อวัน ได้ +฿${S.allowances.longDistance}/วัน (ตั้งอัตราและระยะทางขั้นต่ำได้ที่ ตั้งค่า → อัตราเบี้ยเลี้ยง) กรอกเลขไมล์เริ่มต้น/สิ้นสุดในคำขอ ระบบจะคำนวณระยะทางให้เอง บันทึกได้ทุกระยะทาง วันที่ไม่มีเบี้ยเลี้ยงจะบันทึกทันทีโดยไม่ต้องอนุมัติ ดูย้อนหลังได้ที่เมนูสรุปเลขไมล์`,
         `設定 → 役割別手当資格 で対象と設定された役割のみ利用可能です（デフォルトはDriver）。全社共通レート：往復${S.allowances.longDistanceThresholdKm}kmを超える走行で1日あたり+฿${S.allowances.longDistance}が支給されます（レートと距離は 設定 → 手当レート で設定）。申請時に開始・終了の走行距離を入力すると、システムが距離を自動計算します。`
       ) },
     { icon: '🚙', roles: _faqEligibleRoles('personalCar'), requiresFlag: 'personalCarEligible', q: _faq('How does the Personal Car allowance work?', 'ค่าใช้รถส่วนตัวคำนวณยังไง?', '自家用車手当はどう機能しますか？'),

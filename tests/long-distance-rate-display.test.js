@@ -119,11 +119,13 @@ test('the personal-car FAQ answer exists in all three languages and reads the ra
 });
 
 test('server.js still decides with `|| 0`, at both the create and the edit site', () => {
+  // 2026-12-13: the two sites now share longDistanceAllowanceFor() -- one fallback, two callers
   const sites = [...SERVER_SRC.matchAll(/S\.allowances\.longDistance\s*\|\|\s*([A-Za-z0-9_]+)/g)]
     .map(m => m[1]);
-  assert.strictEqual(sites.length, 2, `expected the POST and the PUT, found ${sites.length}`);
-  assert.deepStrictEqual(sites, ['0', '0'],
+  assert.deepStrictEqual(sites, ['0'],
     'server.js changed how it falls back -- longDistanceRateOf() in app.js must be changed to match');
+  assert.ok(/longDistanceAllowance: longDistanceAllowanceFor\(body\.distanceKm, S\)/.test(SERVER_SRC), 'POST');
+  assert.ok(/safeUpdates\.longDistanceAllowance = longDistanceAllowanceFor\(safeUpdates\.distanceKm, S\)/.test(SERVER_SRC), 'PUT');
 });
 
 console.log(`\n${passed} passed, ${process.exitCode ? 'some failed' : '0 failed'}`);

@@ -92,4 +92,37 @@ test('หน้าและเมนูมีอยู่จริง และ�
   assert.ok(guard && guard[1].includes("'upcountry-summary'"));
 });
 
+test('ตามวันที่: เรียงวันเก่าไปใหม่ สองคนวันเดียวกันอยู่วันเดียวเรียงตามรหัส ป้ายรอติดเฉพาะคนที่รอ', () => {
+  const ctx = load('upcountrySummaryGroups', 'upcountrySummaryByDate', 'upcountrySummaryDateHtml');
+  const g = ctx.upcountrySummaryGroups([
+    rec(1, 1, '2026-12-02', 'pending', [{ time: '10:00', name: '<i>ชล' }]),
+    rec(2, 2, '2026-12-02', 'approved', [{ time: '08:00', name: 'A' }, { time: '', name: 'B' }]),
+    rec(3, 2, '2026-12-01', 'approved', [{ time: '09:00', name: 'C' }]),
+  ], USERS, '2026-11-21', '2026-12-20', '');
+  const dates = ctx.upcountrySummaryByDate(g);
+  assert.deepStrictEqual(plain(dates).map(d => [d.date, d.people.map(x => [x.user.id, x.pending]), d.stopCount]), [
+    ['2026-12-01', [[2, false]], 1],
+    ['2026-12-02', [[2, false], [1, true]], 3],
+  ]);
+  const html = ctx.upcountrySummaryDateHtml(dates);
+  assert.ok(!html.includes('<i>') && html.includes('&lt;i&gt;ชล'));
+  assert.strictEqual((html.match(/รออนุมัติ/g) || []).length, 1);
+  assert.ok(!html.includes('<details'), 'มุมมองตามวันที่กางทุกวันเสมอ');
+});
+
+test('มีปุ่มสลับสองมุมมอง', () => {
+  assert.ok(HTML.includes("setUpcountrySummaryView('person')") && HTML.includes("setUpcountrySummaryView('date')"));
+});
+
+test('ข้างชื่อแสดงตำแหน่งงาน (เจ้าของสั่ง) ถ้าไม่ได้กรอกไว้จึงใช้ชื่อบทบาท', () => {
+  const ctx = load('upcountrySummaryGroups', 'upcountrySummaryByDate', 'upcountrySummaryHtml', 'upcountrySummaryDateHtml');
+  const users = [{ ...USERS[0], position: 'Sales <Engineer>' }, USERS[1]];
+  const g = ctx.upcountrySummaryGroups([rec(1, 1, '2026-12-01', 'approved', [{ time: '', name: 'A' }]),
+    rec(2, 2, '2026-12-01', 'approved', [{ time: '', name: 'B' }])], users, '2026-11-21', '2026-12-20', '');
+  for (const html of [ctx.upcountrySummaryHtml(g, true), ctx.upcountrySummaryDateHtml(ctx.upcountrySummaryByDate(g))]) {
+    assert.ok(html.includes('Sales &lt;Engineer&gt;'));
+    assert.ok(!html.includes('role_user') && html.includes('role_driver'));
+  }
+});
+
 console.log(`\nupcountry-summary: ${passed} passed`);

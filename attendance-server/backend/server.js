@@ -6748,6 +6748,16 @@ function longDistanceMileageError(mileageStart, mileageEnd) {
 // 2026-10-16: a saved starting reading, waiting for its end. One row per person per day, which is
 // what the system already allows -- a day can carry only one Long Distance request. Keyed the same
 // way as checkin-time-edits.json and checkout-reviews.json so the three stores read alike.
+// 2026-12-13 (เจ้าของสั่ง): เลขไมล์บันทึกได้ทุกระยะ · วันที่ไม่มีเบี้ยเลี้ยงไม่ต้องรออนุมัติ
+// ของเดิม: ทุกใบเข้าคิวบัญชี และคนขับเข้าใจว่าไม่ถึง 250 กม. บันทึกไม่ได้ (ข้อมูลจริงไม่มีใบต่ำกว่าเกณฑ์เลย)
+function longDistanceAllowanceFor(distanceKm, S) {
+  return (Number(distanceKm) || 0) > (S.allowances.longDistanceThresholdKm || 250) ? (S.allowances.longDistance || 0) : 0;
+}
+// Dual-sync with app.js isAutoRecordedMileage. ไม่มีผู้อนุมัติ + ไม่มีเงิน = ระบบบันทึกเอง
+// เจ้าของใบยกเลิกเองได้ (กรอกเลขผิดจะได้กรอกใหม่) เก็บไว้เป็นประวัติ 'cancelled'
+function isAutoRecordedMileage(l) {
+  return !!(l && l.type === 'long-distance' && l.status === 'approved' && !l.approver && !(l.longDistanceAllowance > 0));
+}
 function mileageOpenKey(userId, dateStr) {
   return `${userId}_${dateStr}`;
 }
@@ -7327,6 +7337,9 @@ app.post('/api/leaves', withLeavesLock((req, res) => {
       // day IS the grant, so it lands approved and takes effect at once. The period-lock /
       // MD-frozen / accounting-confirmed guards below still apply because status is 'approved'.
       status = 'approved'; approver = live.name; approvedAt = new Date().toISOString();
+    } else if (type === 'long-distance' && !(longDistanceAllowanceFor(body.distanceKm, getAppSettings()) > 0)) {
+      // 2026-12-13 (owner): ไม่มีเงิน = บันทึกเลย ไม่เข้าคิว (approver เว้นว่าง) -- isAutoRecordedMileage
+      status = 'approved'; approvedAt = new Date().toISOString();
     } else {
       status = initialStatusForRequester(routeKey, targetUser.role);
     }
@@ -7353,7 +7366,8 @@ app.post('/api/leaves', withLeavesLock((req, res) => {
       if (accountingConfirmedInRange(body.dateFrom, body.dateTo, userId)) {
         return res.status(409).json({ success:false, message:'Accounting has already confirmed tax for this period — unconfirm before making changes' });
       }
-      if (status === 'approved' && mdApprovedPeriodInRange(body.dateFrom, body.dateTo, userId)) {
+      // 2026-12-13: long-distance ที่ 'approved' ตอนสร้าง = ไม่มีเงิน จึงไม่กระทบยอดที่ MD อนุมัติแล้ว
+      if (status === 'approved' && type !== 'long-distance' && mdApprovedPeriodInRange(body.dateFrom, body.dateTo, userId)) {
         return res.status(409).json({ success:false, message:'Payroll for this period has already been approved by the Managing Director -- ask them to revoke approval first' });
       }
     }
@@ -7502,9 +7516,7 @@ app.post('/api/leaves', withLeavesLock((req, res) => {
       // verbatim with no server-side check -- recomputed here from the centralized threshold/
       // rate so a forged longDistanceAllowance in the request body can't pay out an arbitrary
       // amount.
-      ...(type === 'long-distance' ? { longDistanceAllowance:
-        (Number(body.distanceKm) || 0) > (S.allowances.longDistanceThresholdKm || 250)
-          ? (S.allowances.longDistance || 0) : 0 } : {}),
+      ...(type === 'long-distance' ? { longDistanceAllowance: longDistanceAllowanceFor(body.distanceKm, S) } : {}),
       // SECURITY FIX 2026-08-09 (2nd-pass audit tightened this): regular (non-driver) OT's
       // otMultiplier/otHours were entirely client-computed and trusted verbatim --
       // computePayroll() pays `hourlyRate * otMultiplier * otHours` with no server check, so a
@@ -7611,7 +7623,7 @@ app.post('/api/leaves', withLeavesLock((req, res) => {
     // authenticated refetch on this event instead of trusting the broadcast content directly, same
     // pattern as USER_CREATED.
     broadcast({ type: 'LEAVE_CREATED', leave: toPublicLeaveProjection(leave) });
-    notifyLeaveStatusChange(null, leave);
+    if (!isAutoRecordedMileage(leave)) notifyLeaveStatusChange(null, leave);
     // 2026-09-28: the grant tells the caller which leave it gave back, so the UI can say so instead
     // of the employee discovering a changed balance with no explanation.
     res.json({ success:true, leave, ...(excusedReturns.length ? { returnedLeaveIds: excusedReturns.map(r => r.id) } : {}) });
@@ -8009,7 +8021,7 @@ app.put('/api/leaves/:id', withLeavesLock((req, res) => {
         return res.status(400).json({ success:false, message:'mileageStart/mileageEnd are required for long-distance requests, and mileageEnd must be greater than mileageStart' });
       }
       safeUpdates.distanceKm = me - ms;
-      safeUpdates.longDistanceAllowance = safeUpdates.distanceKm > (S.allowances.longDistanceThresholdKm || 250) ? (S.allowances.longDistance || 0) : 0;
+      safeUpdates.longDistanceAllowance = longDistanceAllowanceFor(safeUpdates.distanceKm, S);
     }
     // 2026-08-09 (2nd-pass audit finding 1, same coercion as POST): normalize mileage/distance to
     // real numbers at the source instead of trusting the client's type.
@@ -8243,6 +8255,11 @@ app.put('/api/leaves/:id', withLeavesLock((req, res) => {
       approvalRoute: approvalRouteForRequester(newRouteKey, ownerUser ? ownerUser.role : null),
       approver: null, approvedAt: null,
     };
+    // 2026-12-13 (owner): แก้แล้วไม่มีเงิน = บันทึกเลย เหมือนตอนสร้าง
+    if (newType === 'long-distance' && !(leaves[idx].longDistanceAllowance > 0)) {
+      leaves[idx].status = 'approved';
+      leaves[idx].approvedAt = new Date().toISOString();
+    }
     saveLeaves(leaves);
     // 2026-09-24 (review M): pending annual leave counts in the year-end pool, so an edit of a
     // pending annual request (hours, dates, type) rewrites the snapshot of the year(s) it touches.
@@ -8259,7 +8276,7 @@ app.put('/api/leaves/:id', withLeavesLock((req, res) => {
     // SECURITY FIX 2026-08-13 (re-audit, F-1): same unauthenticated-broadcast leak as the other
     // 2 leave broadcasts.
     broadcastLeaveUpdated(leaves[idx]);
-    notifyLeaveStatusChange(oldStatus, leaves[idx]);
+    if (!isAutoRecordedMileage(leaves[idx])) notifyLeaveStatusChange(oldStatus, leaves[idx]);
     res.json({ success:true, leave: leaves[idx] });
   } catch(e) {
     res.status(500).json({ success:false, error:e.message });
@@ -9001,7 +9018,8 @@ app.delete('/api/leaves/:id', withLeavesLock((req, res) => {
     // start date (Bangkok calendar). Hard-delete drops used minutes so the balance returns.
     const isCancellablePersonalCar = leave.type === 'personal-car' && leave.status === 'approved' && !leave.approver;
     const approvedLeaveCancel = isCancellableApprovedLeave(leave);
-    if (!String(leave.status).startsWith('pending') && !isCancellablePersonalCar && !approvedLeaveCancel) {
+    const autoMileage = isAutoRecordedMileage(leave); // 2026-12-13: ไม่มีเงิน จึงไม่ต้องเช็ก MD-freeze
+    if (!String(leave.status).startsWith('pending') && !isCancellablePersonalCar && !approvedLeaveCancel && !autoMileage) {
       if (leave.status === 'approved' && ['annual', 'sick', 'business'].includes(leave.type)) {
         if (!leave.dateFrom || !isValidDateStr(leave.dateFrom)) {
           return res.status(400).json({ success:false, message:'Cannot verify pay period for this request' });
@@ -9065,7 +9083,7 @@ app.delete('/api/leaves/:id', withLeavesLock((req, res) => {
     // plus who/when -- instead of deleting it. isVoidLeaveStatus() keeps it out of pay, balances,
     // overlap checks and queues everywhere, so the employee can re-file the same date. Pending
     // cancels still hard-delete (owner decision: nothing was ever granted, nothing to keep).
-    const softCancel = isCancellablePersonalCar || approvedLeaveCancel;
+    const softCancel = isCancellablePersonalCar || approvedLeaveCancel || autoMileage;
     const cancelledDeps = [];
     if (softCancel) {
       const cancelledAt = new Date().toISOString();

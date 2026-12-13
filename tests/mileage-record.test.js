@@ -1,0 +1,99 @@
+// เลขไมล์คนขับ (2026-12-13 เจ้าของสั่ง): บันทึกได้ทุกระยะ · วันที่ไม่มีเบี้ยไม่ต้องรออนุมัติ ·
+// มีหน้าสรุปวันที่/เลขเริ่ม/เลขสิ้นสุด/ระยะทาง (ผู้บริหารเห็นทุกคน คนขับเห็นของตัวเอง)
+'use strict';
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+
+const ROOT = path.join(__dirname, '..');
+const read = p => fs.readFileSync(path.join(ROOT, p), 'utf8').replace(/\r\n/g, '\n');
+const APP = read('attendance/js/app.js');
+const SERVER = read('attendance-server/backend/server.js');
+const HTML = read('attendance/index.html');
+
+function load(src, ...names) {
+  const ctx = { currentLang: 'th', L: (en, th) => th, fmtDate: d => d.toISOString().slice(0, 10), t: k => k };
+  vm.createContext(ctx);
+  for (const name of names) {
+    const m = new RegExp(`^function ${name}\\([\\s\\S]*?^}`, 'm').exec(src);
+    assert.ok(m, `function ${name} not found`);
+    vm.runInContext(m[0], ctx);
+  }
+  return ctx;
+}
+const plain = v => JSON.parse(JSON.stringify(v));
+
+let passed = 0;
+function test(name, fn) {
+  try { fn(); passed++; console.log('  ok  ', name); }
+  catch (e) { process.exitCode = 1; console.log('  FAIL', name, '\n      ', e.message); }
+}
+
+const S = { allowances: { longDistance: 150, longDistanceThresholdKm: 250 } };
+
+test('หลังบ้าน: เบี้ยได้เมื่อ "เกิน" 250 กม. เท่านั้น และอัตรา 0 = ไม่มีเงิน', () => {
+  const f = load(SERVER, 'longDistanceAllowanceFor').longDistanceAllowanceFor;
+  assert.deepStrictEqual([f(100, S), f(250, S), f(251, S)], [0, 0, 150]);
+  assert.strictEqual(f(900, { allowances: { longDistance: 0 } }), 0);
+});
+
+test('ใบที่ระบบบันทึกเอง = long-distance, อนุมัติแล้ว, ไม่มีผู้อนุมัติ, ไม่มีเงิน (สองฝั่งตรงกัน)', () => {
+  const rec = { type: 'long-distance', status: 'approved', approver: null, longDistanceAllowance: 0 };
+  const cases = [rec, { ...rec, longDistanceAllowance: 150 }, { ...rec, approver: 'บัญชี' },
+    { ...rec, status: 'pending-accounting' }, { ...rec, type: 'upcountry' }];
+  for (const src of [APP, SERVER]) {
+    const f = load(src, 'isAutoRecordedMileage').isAutoRecordedMileage;
+    assert.deepStrictEqual(cases.map(f), [true, false, false, false, false]);
+  }
+});
+
+const USERS = [
+  { id: 1, name: 'คนขับหนึ่ง', employeeNo: '7', role: 'driver' },
+  { id: 2, name: '<b>คนขับสอง', employeeNo: '3', role: 'driver' },
+];
+const ld = (id, userId, dateFrom, s, e, status, pay) => ({ id, userId, type: 'long-distance', dateFrom,
+  mileageStart: s, mileageEnd: e, distanceKm: e - s, longDistanceAllowance: pay, status: status || 'approved' });
+const LEAVES = [
+  ld(1, 1, '2026-11-20', 0, 10),
+  ld(2, 1, '2026-11-25', 1400, 1700, 'pending-accounting', 150),
+  ld(3, 1, '2026-11-21', 0, 100),
+  ld(4, 1, '2026-12-01', 1700, 1750, 'cancelled'),
+  ld(5, 2, '2026-12-20', 500, 560),
+  { id: 6, userId: 1, type: 'upcountry', dateFrom: '2026-12-02', status: 'approved' },
+];
+const groups = only => load(APP, 'isVoidLeaveStatus', 'mileageSummaryGroups')
+  .mileageSummaryGroups(LEAVES, USERS, '2026-11-21', '2026-12-20', only);
+
+test('หน้าสรุป: เอาเฉพาะรอบนั้น ไม่เอาใบยกเลิก เรียงวันที่ รวมระยะทางและเบี้ย', () => {
+  const g = plain(groups(null));
+  assert.deepStrictEqual(g.map(x => [x.user.id, x.rows.map(r => r.date), x.totalKm, x.totalPay]), [
+    [2, ['2026-12-20'], 60, 0],
+    [1, ['2026-11-21', '2026-11-25'], 400, 150],
+  ]);
+  assert.deepStrictEqual(g[1].rows[0], { date: '2026-11-21', start: 0, end: 100, km: 100, pay: 0, pending: false });
+  assert.strictEqual(g[1].rows[1].pending, true);
+});
+
+test('คนขับเห็นเฉพาะของตัวเอง', () => {
+  assert.deepStrictEqual(plain(groups(1)).map(x => x.user.id), [1]);
+});
+
+test('ชื่อถูก escape และแสดงเลขเริ่ม เลขสิ้นสุด ระยะทาง', () => {
+  const ctx = load(APP, 'escapeHtml', 'isVoidLeaveStatus', 'mileageSummaryGroups', 'mileageSummaryHtml');
+  const html = ctx.mileageSummaryHtml(ctx.mileageSummaryGroups(LEAVES, USERS, '2026-11-21', '2026-12-20', null), false);
+  assert.ok(!html.includes('<b>คนขับ') && html.includes('&lt;b&gt;'));
+  for (const v of ['1,400', '1,700', '300', '+฿150']) assert.ok(html.includes(v), v);
+});
+
+test('มีหน้าและเมนู และเมนูซ่อนตามสิทธิ์', () => {
+  assert.ok(HTML.includes('id="page-mileage-summary"'));
+  assert.ok(APP.includes('data-page="mileage-summary"'));
+  const ctx = load(APP, 'canSeeMileageSummary');
+  ctx.APP_SETTINGS = { allowanceEligibility: null };
+  ctx.isAllowanceEligible = (e, role) => role === 'driver';
+  assert.deepStrictEqual(['md', 'accounting', 'manager', 'superadmin', 'driver', 'user', 'marketing']
+    .map(ctx.canSeeMileageSummary), [true, true, true, true, true, false, false]);
+});
+
+console.log(`\nmileage-record: ${passed} passed`);
