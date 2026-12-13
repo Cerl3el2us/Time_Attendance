@@ -74,7 +74,7 @@ test('ค้นด้วยสถานที่เหลือเฉพาะ�
 });
 
 test('ชื่อสถานที่ที่ผู้ใช้กรอกถูก escape · คนแรกกางไว้ คนอื่นพับ · ค้นหาแล้วกางหมด', () => {
-  const ctx = load('upcountrySummaryGroups', 'upcountrySummaryHtml');
+  const ctx = load('upcountrySummaryGroups', 'upcountryStopHtml', 'upcountrySummaryHtml');
   const g = ctx.upcountrySummaryGroups([rec(1, 2, '2026-12-01', 'approved', [{ time: '', name: '<img src=x>' }]),
     rec(2, 1, '2026-12-01', 'approved', [{ time: '10:00', name: 'A' }])], USERS, '2026-11-21', '2026-12-20', '');
   const html = ctx.upcountrySummaryHtml(g, false);
@@ -93,7 +93,7 @@ test('หน้าและเมนูมีอยู่จริง และ�
 });
 
 test('ตามวันที่: เรียงวันเก่าไปใหม่ สองคนวันเดียวกันอยู่วันเดียวเรียงตามรหัส ป้ายรอติดเฉพาะคนที่รอ', () => {
-  const ctx = load('upcountrySummaryGroups', 'upcountrySummaryByDate', 'upcountrySummaryDateHtml');
+  const ctx = load('upcountrySummaryGroups', 'upcountrySummaryByDate', 'upcountryStopHtml', 'upcountrySummaryDateHtml');
   const g = ctx.upcountrySummaryGroups([
     rec(1, 1, '2026-12-02', 'pending', [{ time: '10:00', name: '<i>ชล' }]),
     rec(2, 2, '2026-12-02', 'approved', [{ time: '08:00', name: 'A' }, { time: '', name: 'B' }]),
@@ -115,13 +115,44 @@ test('มีปุ่มสลับสองมุมมอง', () => {
 });
 
 test('ข้างชื่อแสดงตำแหน่งงาน (เจ้าของสั่ง) ถ้าไม่ได้กรอกไว้จึงใช้ชื่อบทบาท', () => {
-  const ctx = load('upcountrySummaryGroups', 'upcountrySummaryByDate', 'upcountrySummaryHtml', 'upcountrySummaryDateHtml');
+  const ctx = load('upcountrySummaryGroups', 'upcountrySummaryByDate', 'upcountryStopHtml', 'upcountrySummaryHtml', 'upcountrySummaryDateHtml');
   const users = [{ ...USERS[0], position: 'Sales <Engineer>' }, USERS[1]];
   const g = ctx.upcountrySummaryGroups([rec(1, 1, '2026-12-01', 'approved', [{ time: '', name: 'A' }]),
     rec(2, 2, '2026-12-01', 'approved', [{ time: '', name: 'B' }])], users, '2026-11-21', '2026-12-20', '');
   for (const html of [ctx.upcountrySummaryHtml(g, true), ctx.upcountrySummaryDateHtml(ctx.upcountrySummaryByDate(g))]) {
     assert.ok(html.includes('Sales &lt;Engineer&gt;'));
     assert.ok(!html.includes('role_user') && html.includes('role_driver'));
+  }
+});
+
+// 2026-12-13 (เจ้าของสั่ง "ถ้าใช่รวมด้วย"): ทริปทำงานวันหยุดอยู่ในหน้าสรุปด้วย
+const hw = (id, userId, dateFrom, status, locations, extra) =>
+  ({ id, userId, type: 'holiday-work', dateFrom, status, locations, workStartTime: '09:00', workEndTime: '16:20', ...extra });
+const hwGroups = list => load('hasUpcountryLocation', 'upcountrySummaryGroups')
+  .upcountrySummaryGroups(list, USERS, '2026-11-21', '2026-12-20', '');
+
+test('ใบทำงานวันหยุดที่กรอกสถานที่แสดงด้วย เวลาเป็นเวลาเริ่ม-เลิกงาน · ออฟฟิศ (ไม่กรอก) และใบยกเลิกไม่แสดง', () => {
+  const g = plain(hwGroups([
+    hw(1, 2, '2026-11-29', 'approved', [{ name: 'ระยอง' }]),
+    hw(2, 2, '2026-11-28', 'approved', [], { reason: 'เคลียร์งานที่ออฟฟิศ' }),
+    hw(3, 2, '2026-12-06', 'cancelled', [{ name: 'ยกเลิก' }]),
+    hw(4, 2, '2026-12-13', 'pending', [{ name: 'ชลบุรี' }]),
+  ]));
+  assert.deepStrictEqual(g[0].days, [
+    { date: '2026-11-29', stops: [{ time: '09:00–16:20', name: 'ระยอง', holidayWork: true }], pending: false },
+    { date: '2026-12-13', stops: [{ time: '09:00–16:20', name: 'ชลบุรี', holidayWork: true }], pending: true },
+  ]);
+});
+
+test('ป้ายทำงานวันหยุดขึ้นเฉพาะสถานที่จากใบทำงานวันหยุด ทั้งสองมุมมอง', () => {
+  const ctx = load('hasUpcountryLocation', 'upcountrySummaryGroups', 'upcountrySummaryByDate', 'upcountryStopHtml', 'upcountrySummaryHtml', 'upcountrySummaryDateHtml');
+  const g = ctx.upcountrySummaryGroups([
+    rec(1, 2, '2026-11-29', 'approved', [{ time: '08:00', name: 'A' }]),
+    hw(2, 2, '2026-11-29', 'approved', [{ name: 'B' }]),
+  ], USERS, '2026-11-21', '2026-12-20', '');
+  assert.strictEqual(g[0].days.length, 1);
+  for (const html of [ctx.upcountrySummaryHtml(g, true), ctx.upcountrySummaryDateHtml(ctx.upcountrySummaryByDate(g))]) {
+    assert.strictEqual((html.match(/ทำงานวันหยุด/g) || []).length, 1);
   }
 });
 

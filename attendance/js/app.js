@@ -70,7 +70,7 @@
 // is already bumped on every deploy that touches the front-end -- so this is the deploy round,
 // not a semantic version. The old code set a hardcoded 'v1.0.0' into `.sidebar-footer > div`,
 // an element that does not exist in index.html, so no version was ever actually displayed.
-const APP_BUILD = 205;
+const APP_BUILD = 206;
 function renderBuildLabel() {
   const el = document.getElementById('sidebar-build');
   if (el) el.textContent = 'Build ' + APP_BUILD;
@@ -15311,13 +15311,19 @@ function leaveSummaryMobileStack(bal) {
 // 2026-12-13 (เจ้าของสั่ง): หน้ารวมของรอบเดือน -- ใครยื่น Upcountry ไปที่ไหน วันไหน กี่โมง จัดตามพนักงาน
 // ใช้ข้อมูลจากใบคำขอเดิม (locations) ไม่มีข้อมูลใหม่ · แสดงใบอนุมัติแล้วและใบรออนุมัติ (ติดป้าย)
 // ค้นด้วยชื่อคน = ได้ทุกวันของคนนั้น · ค้นด้วยสถานที่ = เหลือเฉพาะวันที่มีสถานที่นั้น
+// 2026-12-13 (เจ้าของสั่ง): รวมใบทำงานวันหยุดที่กรอกสถานที่ด้วย (ใบที่เว้นว่างคือทำที่ออฟฟิศ) เพราะสลิปจ่าย
+// เป็น Upcountry เหมือนกัน · เวลาที่แสดงคือเวลาเริ่ม-เลิกงาน · reason ของใบแบบนี้ไม่ใช่สถานที่
 function upcountrySummaryGroups(leaves, users, startStr, endStr, query) {
   const q = String(query || '').trim().toLowerCase();
   const byUser = new Map();
   leaves.forEach(l => {
-    if (l.type !== 'upcountry' || isVoidLeaveStatus(l.status)) return;
+    const isHW = l.type === 'holiday-work';
+    if (!(l.type === 'upcountry' || (isHW && hasUpcountryLocation(l))) || isVoidLeaveStatus(l.status)) return;
     if (!(l.dateFrom >= startStr && l.dateFrom <= endStr)) return;
-    const stops = upcountryLocationsOf(l).map(s => ({ time: s.time || '', name: s.name }));
+    const hwTime = isHW && l.workStartTime && l.workEndTime ? `${l.workStartTime}–${l.workEndTime}` : '';
+    const stops = upcountryLocationsOf(l).map(s => isHW
+      ? { time: s.time || hwTime, name: s.name, holidayWork: true }
+      : { time: s.time || '', name: s.name });
     if (!stops.length) return;
     if (!byUser.has(l.userId)) byUser.set(l.userId, new Map());
     const days = byUser.get(l.userId);
@@ -15340,12 +15346,15 @@ function upcountrySummaryGroups(leaves, users, startStr, endStr, query) {
   const empNo = g => parseInt(g.user.employeeNo, 10) || 0;
   return groups.sort((a, b) => empNo(a) - empNo(b) || String(a.user.name).localeCompare(String(b.user.name)));
 }
+function upcountryStopHtml(s) {
+  return `<li><span class="ucs-time">${s.time ? escapeHtml(s.time) : L('no time', 'ไม่ระบุเวลา')}</span><span class="ucs-place">${escapeHtml(s.name)}${s.holidayWork ? ` <span class="badge badge-info">${L('Holiday Work', 'ทำงานวันหยุด')}</span>` : ''}</span></li>`;
+}
 function upcountrySummaryHtml(groups, openAll) {
   const locale = currentLang === 'ja' ? 'ja-JP' : currentLang === 'en' ? 'en-GB' : 'th-TH';
   return groups.map((g, i) => {
     const days = g.days.map(d => {
       const date = new Date(d.date + 'T12:00:00');
-      const stops = d.stops.map(s => `<li><span class="ucs-time">${s.time ? escapeHtml(s.time) : L('no time', 'ไม่ระบุเวลา')}</span><span class="ucs-place">${escapeHtml(s.name)}</span></li>`).join('');
+      const stops = d.stops.map(upcountryStopHtml).join('');
       return `<div class="ucs-day">
         <div class="ucs-date">${date.toLocaleDateString(locale, { weekday: 'short' })} ${fmtDate(date)}${d.pending ? ` <span class="badge badge-warning">${L('Pending', 'รออนุมัติ')}</span>` : ''}</div>
         <ul class="ucs-stops">${stops}</ul>
@@ -15375,7 +15384,7 @@ function upcountrySummaryDateHtml(dates) {
   return dates.map(day => {
     const date = new Date(day.date + 'T12:00:00');
     const people = day.people.map(p => {
-      const stops = p.stops.map(s => `<li><span class="ucs-time">${s.time ? escapeHtml(s.time) : L('no time', 'ไม่ระบุเวลา')}</span><span class="ucs-place">${escapeHtml(s.name)}</span></li>`).join('');
+      const stops = p.stops.map(upcountryStopHtml).join('');
       return `<div class="ucs-day">
         <div><span class="ucs-date">${escapeHtml(p.user.name)}</span> <span class="ucs-role">${escapeHtml(p.user.position || t('role_' + p.user.role))}</span>${p.pending ? ` <span class="badge badge-warning">${L('Pending', 'รออนุมัติ')}</span>` : ''}</div>
         <ul class="ucs-stops">${stops}</ul>
