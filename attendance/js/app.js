@@ -70,7 +70,7 @@
 // is already bumped on every deploy that touches the front-end -- so this is the deploy round,
 // not a semantic version. The old code set a hardcoded 'v1.0.0' into `.sidebar-footer > div`,
 // an element that does not exist in index.html, so no version was ever actually displayed.
-const APP_BUILD = 211;
+const APP_BUILD = 212;
 function renderBuildLabel() {
   const el = document.getElementById('sidebar-build');
   if (el) el.textContent = 'Build ' + APP_BUILD;
@@ -9352,6 +9352,7 @@ function initApp(startPage) {
     // the session -- confirmed live via a real driver login, user-reported. Re-running here once
     // the real settings are in means the gate reflects actual config instead of the fallback.
     applyRolePermissions();
+    leaveSummaryPageIfNotAllowed();
     if (gpsMap && gpsMapStyle === 'street' && gpsCartoKey()) applyGpsMapTiles();
     if (currentPage === 'calendar') renderCalendarPage();
     if (currentPage === 'holidays') renderHolidaysPage();
@@ -15336,6 +15337,16 @@ function leaveSummaryMobileStack(bal) {
 function canSeeUpcountrySummary(role) {
   return ['md', 'accounting', 'manager', 'superadmin'].includes(role)
     || isAllowanceEligible(APP_SETTINGS.allowanceEligibility, role, 'upcountry');
+}
+// 2026-12-17 (ผู้ตรวจอิสระ): ตอนเปิดแอป navigateTo(หน้าที่จำไว้) รันก่อนค่าตั้งสิทธิ์จริงโหลดเสร็จ ⇒ ด่านอ่านค่าเริ่มต้น
+// ซึ่งให้คนขับมีสิทธิ์ Upcountry ⇒ คนขับที่ค้างหน้าสรุปไว้ไม่เห็นเมนู แต่ยังค้างอยู่บนหน้านั้นหลังค่าจริงมา
+// (บั๊กตระกูลเดียวกับปุ่มที่โผล่เกินเมื่อ 2026-08-13) · เรียกหลัง applyRolePermissions() ในขั้น loadSettingsFromBackend
+// ใช้กับหน้าสรุปเลขไมล์ด้วยเพราะรูปแบบเดียวกัน · หน้าตั้งต้นเหมือน initApp: MD = dashboard อื่นๆ = checkin
+function leaveSummaryPageIfNotAllowed() {
+  const role = effectiveRole();
+  const blocked = (currentPage === 'upcountry-summary' && !canSeeUpcountrySummary(role))
+    || (currentPage === 'mileage-summary' && !canSeeMileageSummary(role));
+  if (blocked) navigateTo(role === 'md' ? 'dashboard' : 'checkin');
 }
 // 2026-12-13 (เจ้าของสั่ง): หน้ารวมของรอบเดือน -- ใครยื่น Upcountry ไปที่ไหน วันไหน กี่โมง จัดตามพนักงาน
 // ใช้ข้อมูลจากใบคำขอเดิม (locations) ไม่มีข้อมูลใหม่ · แสดงใบอนุมัติแล้วและใบรออนุมัติ (ติดป้าย)

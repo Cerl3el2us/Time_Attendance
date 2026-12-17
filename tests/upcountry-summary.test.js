@@ -1,5 +1,6 @@
 // หน้าสรุป Upcountry ของรอบเดือน (2026-12-13 เจ้าของสั่ง): ใครไปที่ไหน วันไหน กี่โมง
-// จัดตามพนักงาน · เปิดได้เฉพาะ MD, บัญชี, ผู้จัดการ · รันฟังก์ชันจริงจากซอร์สใน vm
+// จัดตามพนักงาน · MD, บัญชี, ผู้จัดการ เห็นทุกคน · (2026-12-17) ผู้ได้สิทธิ์ Upcountry เห็นเฉพาะของตัวเอง
+// รันฟังก์ชันจริงจากซอร์สใน vm
 'use strict';
 const assert = require('assert');
 const fs = require('fs');
@@ -111,6 +112,59 @@ test('onlyUserId: ได้เฉพาะของคนนั้น แม้�
   assert.deepStrictEqual(plain(f(LEAVES, USERS, '2026-11-21', '2026-12-20', '', 2)).map(g => g.user.id), [2]);
   assert.deepStrictEqual(plain(f(LEAVES, USERS, '2026-11-21', '2026-12-20', '', 1)).map(g => g.user.id), [1]);
   assert.strictEqual(f(LEAVES, USERS, '2026-11-21', '2026-12-20', '', null).length, 2); // null = ทุกคน (เดิม)
+});
+
+// 2026-12-17 (ผู้ตรวจอิสระ): ยามกันข้อมูลรั่วต้องจับที่ "ตัวเรนเดอร์" ไม่ใช่แค่ฟังก์ชันกรอง ·
+// ถ้าใครลบ onlyOwn ออกจาก renderUpcountrySummary พนักงานทุกคนจะเห็นของทุกคนและเทสต์อื่นยังเขียว
+function renderAs(role, userId) {
+  const ctx = load('renderUpcountrySummary', 'canSeeUpcountrySummary', 'isAllowanceEligible',
+    'upcountrySummaryGroups', 'hasUpcountryLocation', 'upcountryStopHtml', 'upcountrySummaryHtml');
+  const els = {
+    'ucs-list': { innerHTML: '' }, 'ucs-period': { value: '0', innerHTML: '' }, 'ucs-search': { value: '' },
+    'ucs-view-person': { setAttribute() {} }, 'ucs-view-date': { setAttribute() {} },
+  };
+  Object.assign(ctx, {
+    document: { getElementById: id => els[id] || null },
+    effectiveRole: () => role, currentUser: { id: userId },
+    APP_SETTINGS: { allowanceEligibility: { upcountry: ['manager', 'user'] } },
+    DEFAULT_ALLOWANCE_ELIGIBILITY: { upcountry: ['md', 'manager', 'user', 'driver'] },
+    getPeriodOptions: () => [{ index: 0, label: 'รอบ' }],
+    getPeriodBounds: () => ({ start: '2026-11-21', end: '2026-12-20' }), localDateStr: d => d,
+    DATA_LEAVES: [rec(31, 1, '2026-12-03', 'approved', [{ time: '', name: 'ของสมหญิง' }]),
+      rec(32, 2, '2026-12-04', 'approved', [{ time: '', name: 'ของสมชาย' }])],
+    DATA_USERS: USERS, upcountrySummaryView: 'person',
+  });
+  ctx.renderUpcountrySummary();
+  return els['ucs-list'].innerHTML;
+}
+test('renderUpcountrySummary: พนักงานที่ได้สิทธิ์เห็นเฉพาะของตัวเอง · ผู้จัดการเห็นทุกคน · role ไม่มีสิทธิ์ได้หน้าว่าง', () => {
+  const own = renderAs('user', 1);
+  assert.ok(own.includes('ของสมหญิง') && !own.includes('ของสมชาย'), 'พนักงานเห็นของคนอื่น');
+  const mgr = renderAs('manager', 99);
+  assert.ok(mgr.includes('ของสมหญิง') && mgr.includes('ของสมชาย'), 'ผู้จัดการไม่เห็นทุกคน');
+  assert.strictEqual(renderAs('driver', 2), '', 'คนขับ (ไม่มีสิทธิ์) ต้องไม่เห็นอะไร');
+});
+
+// 2026-12-17 (ผู้ตรวจอิสระ): ตอนเปิดแอป applyRolePermissions() รันก่อนค่าตั้งจริงโหลดเสร็จ จึงใช้ค่าเริ่มต้นที่ให้
+// คนขับมีสิทธิ์ Upcountry ⇒ คนขับที่ค้างหน้านี้ไว้จะไม่ถูกเด้งออกหลังค่าจริงมา (เหมือนบั๊กปุ่ม 2026-08-13)
+test('leaveSummaryPageIfNotAllowed: หลังโหลดค่าตั้ง เด้งออกจากหน้าสรุปที่ role นี้ไม่มีสิทธิ์', () => {
+  const run = (page, role, upcountryList) => {
+    const ctx = load('leaveSummaryPageIfNotAllowed', 'canSeeUpcountrySummary', 'canSeeMileageSummary', 'isAllowanceEligible');
+    const calls = [];
+    Object.assign(ctx, { currentPage: page, effectiveRole: () => role, navigateTo: p => calls.push(p),
+      APP_SETTINGS: { allowanceEligibility: { upcountry: upcountryList, longDistance: ['driver'] } },
+      DEFAULT_ALLOWANCE_ELIGIBILITY: { upcountry: [], longDistance: [] } });
+    ctx.leaveSummaryPageIfNotAllowed();
+    return calls;
+  };
+  assert.deepStrictEqual(run('upcountry-summary', 'driver', ['manager', 'user']), ['checkin']);
+  assert.deepStrictEqual(run('upcountry-summary', 'user', ['manager', 'user']), []);
+  assert.deepStrictEqual(run('upcountry-summary', 'accounting', []), []);
+  assert.deepStrictEqual(run('mileage-summary', 'user', ['user']), ['checkin']);
+  assert.deepStrictEqual(run('mileage-summary', 'driver', []), []);
+  assert.deepStrictEqual(run('checkin', 'driver', []), []);
+  assert.ok(/loadSettingsFromBackend\(\)\.then\(\(\) => \{[\s\S]{0,1800}?leaveSummaryPageIfNotAllowed\(\);/.test(APP),
+    'ไม่ได้เรียกหลังโหลดค่าตั้ง');
 });
 
 test('onlyUserId: ใบทำงานวันหยุดที่กรอกสถานที่ของตัวเองขึ้น ของคนอื่นไม่ขึ้น', () => {
