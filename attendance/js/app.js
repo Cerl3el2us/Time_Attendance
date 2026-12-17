@@ -70,7 +70,7 @@
 // is already bumped on every deploy that touches the front-end -- so this is the deploy round,
 // not a semantic version. The old code set a hardcoded 'v1.0.0' into `.sidebar-footer > div`,
 // an element that does not exist in index.html, so no version was ever actually displayed.
-const APP_BUILD = 212;
+const APP_BUILD = 213;
 function renderBuildLabel() {
   const el = document.getElementById('sidebar-build');
   if (el) el.textContent = 'Build ' + APP_BUILD;
@@ -15305,15 +15305,35 @@ function leaveSummaryBalances(u, year) {
   };
 }
 
-function leaveSummaryUsedRemCell(bal, color) {
-  const used = minToStr(bal.usedMin);
-  const rem = minToStr(bal.remMin);
-  const pct = bal.totalMin > 0 ? Math.min(100, Math.round((bal.remMin / bal.totalMin) * 100)) : 0;
-  return `<div class="ls-balance-cell" style="line-height:1.35">
-    <div style="font-size:12px;font-weight:700;color:${color}">${used} <span style="color:#94a3b8;font-weight:500">/</span> ${rem}</div>
-    <div style="margin-top:4px;height:4px;background:#e2e8f0;border-radius:99px;overflow:hidden">
-      <div style="height:100%;width:${pct}%;background:${color};border-radius:99px"></div>
-    </div>
+// 2026-12-17 (เจ้าของสั่ง: "หลอดพลังดูยาก" เลือกแบบวงแหวน): เลข "เหลือ" อยู่กลางวง สีตามสัดส่วนที่เหลือ
+// (ok >=50% · warn >20% · low <=20% · none ไม่มีโควตา) ใช้กฎเดียวกันทุกประเภทลา แทนสีประจำประเภท (ฟ้า/แดง/ม่วง)
+// ที่ทำให้ "แดง" ของลาป่วยดูเหมือนเตือนทั้งที่ไม่ได้ใกล้หมด · ข้อความเต็ม (วัน/ชม./นาที) ยังอยู่ข้างวง ไม่ปัดทิ้ง
+function leaveSummaryRingColor(remMin, totalMin) {
+  if (!(totalMin > 0)) return 'none';
+  const pct = (Math.max(0, remMin) / totalMin) * 100;
+  if (pct <= 20) return 'low';
+  return pct >= 50 ? 'ok' : 'warn';
+}
+function leaveSummaryRingCenter(remMin) {
+  const n = Math.max(0, Math.round(Number(remMin) || 0));
+  const ja = currentLang === 'ja';
+  if (n >= 480 || n === 0) return { num: String(Math.floor(n / 480)), unit: ja ? '日' : L('d', 'วัน') };
+  return { num: String(Math.round((n / 60) * 10) / 10), unit: ja ? '時間' : L('h', 'ชม.') };
+}
+function leaveSummaryUsedRemCell(bal) {
+  const total = Number(bal.totalMin) || 0;
+  const rem = Math.max(0, Number(bal.remMin) || 0);
+  const kind = leaveSummaryRingColor(rem, total);
+  const frac = total > 0 ? Math.min(1, rem / total) : 0;
+  const r = 21, len = 2 * Math.PI * r;
+  const dash = Math.round(len * frac * 10) / 10;
+  const c = leaveSummaryRingCenter(rem);
+  return `<div class="ls-ring ls-ring-${kind}" title="${L('Used', 'ใช้ไป')} ${minToStr(bal.usedMin)} · ${L('Remaining', 'เหลือ')} ${minToStr(rem)}">
+    <div class="ls-ring-gauge"><svg viewBox="0 0 52 52" aria-hidden="true">
+      <circle class="ls-ring-track" cx="26" cy="26" r="${r}"/>
+      <circle class="ls-ring-arc" cx="26" cy="26" r="${r}" stroke-dasharray="${dash} ${Math.round(len * 10) / 10}"/>
+    </svg><div class="ls-ring-num"><b>${c.num}</b><span>${c.unit}</span></div></div>
+    <div class="ls-ring-text"><div class="ls-ring-rem">${L('Left', 'เหลือ')} ${minToStr(rem)}</div><div class="ls-ring-used">${L('Used', 'ใช้ไป')} ${minToStr(bal.usedMin)}</div></div>
   </div>`;
 }
 
@@ -15573,9 +15593,9 @@ function renderLeaveSummary() {
         <div style="font-weight:700;color:#1e3a5f;word-break:break-word">${escapeHtml(u.name)}</div>
         <div style="font-size:11px;color:#94a3b8;margin-top:2px">${empNo}${escapeHtml(roleLabel)}${u.dept ? ' · ' + escapeHtml(u.dept) : ''}</div>
       </td>
-      <td class="ls-hide-mobile" style="text-align:center;min-width:140px">${leaveSummaryUsedRemCell(bal.annual, '#2563eb')}</td>
-      <td class="ls-hide-mobile" style="text-align:center;min-width:140px">${leaveSummaryUsedRemCell(bal.sick, '#ef4444')}</td>
-      <td class="ls-hide-mobile" style="text-align:center;min-width:140px">${leaveSummaryUsedRemCell(bal.business, '#8b5cf6')}</td>
+      <td class="ls-hide-mobile" style="text-align:center;min-width:140px">${leaveSummaryUsedRemCell(bal.annual)}</td>
+      <td class="ls-hide-mobile" style="text-align:center;min-width:140px">${leaveSummaryUsedRemCell(bal.sick)}</td>
+      <td class="ls-hide-mobile" style="text-align:center;min-width:140px">${leaveSummaryUsedRemCell(bal.business)}</td>
       <td class="ls-show-mobile" style="min-width:0">${leaveSummaryMobileStack(bal)}</td>
       <td class="no-print" style="text-align:center;color:#94a3b8;font-size:18px;width:28px">›</td>
     </tr>`;

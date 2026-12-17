@@ -1678,4 +1678,6 @@ window.LANG_JA = {
   "No mileage recorded in this period": "この期間の走行記録はありません",
   "By employee": "社員別",
   "By date": "日付別",
+  // 2026-12-17: ring cell in the leave summary table (left of the number: "Left 5d")
+  "Left": "残り",
 };

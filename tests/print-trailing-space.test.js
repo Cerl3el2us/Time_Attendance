@@ -43,4 +43,13 @@ test('เมนูล่างถูกซ่อนตอนพิมพ์จ�
   assert.ok(ok, '.bottom-nav ไม่ถูกซ่อนใน @media print');
 });
 
+test('แถวตารางพิมพ์ไม่บวมกลับ: td line-height <= 1.25 และ padding แนวตั้ง <= 2px (รอบ 31 วันต้องเหลือที่ว่างพอ)', () => {
+  const m = /\.att-print-table td\s*\{([^}]*)\}/.exec(CSS);
+  assert.ok(m, 'ไม่พบกฎ .att-print-table td');
+  const lh = /line-height:\s*([\d.]+)/.exec(m[1]);
+  const pad = /padding:\s*([\d.]+)px/.exec(m[1]);
+  assert.ok(lh && Number(lh[1]) <= 1.25, 'line-height ของแถวสูงเกิน: ' + (lh && lh[1]));
+  assert.ok(pad && Number(pad[1]) <= 2, 'padding แนวตั้งของแถวสูงเกิน: ' + (pad && pad[1]));
+});
+
 console.log(`\nprint-trailing-space: ${passed} passed`);
