@@ -85,11 +85,41 @@ test('ชื่อสถานที่ที่ผู้ใช้กรอก�
   assert.strictEqual((ctx.upcountrySummaryHtml(g, true).match(/<details[^>]* open/g) || []).length, 2);
 });
 
-test('หน้าและเมนูมีอยู่จริง และพนักงาน/คนขับ/การตลาดเข้าไม่ได้', () => {
+test('หน้าและเมนูมีอยู่จริง · ไม่ได้ปิดตาย role พนักงานอีกต่อไป แต่มีด่านตามสิทธิ์ Upcountry (2026-12-17)', () => {
   assert.ok(HTML.includes('id="page-upcountry-summary"'));
   assert.ok(APP.includes('data-page="upcountry-summary"'));
   const guard = /isStaffRole && \[([^\]]*)\]\.includes\(page\)/.exec(APP);
-  assert.ok(guard && guard[1].includes("'upcountry-summary'"));
+  assert.ok(guard && !guard[1].includes("'upcountry-summary'"), 'ยังปิดตาย upcountry-summary กับ staff อยู่');
+  assert.ok(APP.includes("page === 'upcountry-summary' && !canSeeUpcountrySummary(viewRole)"), 'ไม่มีด่านตามสิทธิ์');
+  assert.ok(/setBtnVisible\('\.nav-item\[data-page="upcountry-summary"\]', canSeeUpcountrySummary\(role\)\)/.test(APP), 'เมนูไม่ซ่อนตามสิทธิ์');
+  assert.ok(/!canSeeUpcountrySummary\(viewRole\)\) \{ box\.innerHTML = ''/.test(APP), 'หน้าเรนเดอร์ไม่เช็กสิทธิ์');
+});
+
+test('canSeeUpcountrySummary: ผู้บริหารเห็นเสมอ · ที่เหลือตามตารางสิทธิ์ Upcountry', () => {
+  const ctx = load('canSeeUpcountrySummary', 'isAllowanceEligible');
+  ctx.DEFAULT_ALLOWANCE_ELIGIBILITY = { upcountry: ['md', 'manager', 'user', 'driver'] };
+  const all = ['md', 'accounting', 'manager', 'superadmin', 'user', 'driver', 'marketing'];
+  ctx.APP_SETTINGS = { allowanceEligibility: { upcountry: ['manager', 'user'] } }; // ค่าจริงบนระบบ 2026-12-17
+  assert.deepStrictEqual(all.map(ctx.canSeeUpcountrySummary), [true, true, true, true, true, false, false]);
+  ctx.APP_SETTINGS = { allowanceEligibility: { upcountry: ['driver'] } };
+  assert.deepStrictEqual(all.map(ctx.canSeeUpcountrySummary), [true, true, true, true, false, true, false]);
+});
+
+test('onlyUserId: ได้เฉพาะของคนนั้น แม้ค้นด้วยชื่อสถานที่ของอีกคน', () => {
+  const f = load('upcountrySummaryGroups').upcountrySummaryGroups;
+  assert.deepStrictEqual(plain(f(LEAVES, USERS, '2026-11-21', '2026-12-20', 'โคราช', 1)), []);
+  assert.deepStrictEqual(plain(f(LEAVES, USERS, '2026-11-21', '2026-12-20', '', 2)).map(g => g.user.id), [2]);
+  assert.deepStrictEqual(plain(f(LEAVES, USERS, '2026-11-21', '2026-12-20', '', 1)).map(g => g.user.id), [1]);
+  assert.strictEqual(f(LEAVES, USERS, '2026-11-21', '2026-12-20', '', null).length, 2); // null = ทุกคน (เดิม)
+});
+
+test('onlyUserId: ใบทำงานวันหยุดที่กรอกสถานที่ของตัวเองขึ้น ของคนอื่นไม่ขึ้น', () => {
+  const ctx = load('upcountrySummaryGroups', 'hasUpcountryLocation');
+  const hw = (id, userId, name) => ({ id, userId, type: 'holiday-work', dateFrom: '2026-12-06', status: 'approved',
+    locations: [{ time: '', name }], workStartTime: '08:00', workEndTime: '17:00' });
+  const L2 = [hw(20, 1, 'ของฉัน'), hw(21, 2, 'ของเพื่อน')];
+  const g = plain(ctx.upcountrySummaryGroups(L2, USERS, '2026-11-21', '2026-12-20', '', 1));
+  assert.deepStrictEqual(g.map(x => x.days[0].stops.map(s => s.name)), [['ของฉัน']]);
 });
 
 test('ตามวันที่: เรียงวันเก่าไปใหม่ สองคนวันเดียวกันอยู่วันเดียวเรียงตามรหัส ป้ายรอติดเฉพาะคนที่รอ', () => {

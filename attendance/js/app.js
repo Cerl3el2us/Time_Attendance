@@ -70,7 +70,7 @@
 // is already bumped on every deploy that touches the front-end -- so this is the deploy round,
 // not a semantic version. The old code set a hardcoded 'v1.0.0' into `.sidebar-footer > div`,
 // an element that does not exist in index.html, so no version was ever actually displayed.
-const APP_BUILD = 210;
+const APP_BUILD = 211;
 function renderBuildLabel() {
   const el = document.getElementById('sidebar-build');
   if (el) el.textContent = 'Build ' + APP_BUILD;
@@ -9565,6 +9565,8 @@ function applyRolePermissions() {
   updateAbroadEntryVisibility();
   setBtnVisible('[onclick="openLongDistanceModal()"]', isAllowanceEligible(elig, role, 'longDistance'));
   setBtnVisible('.nav-item[data-page="mileage-summary"]', canSeeMileageSummary(role));
+  // 2026-12-17 (เจ้าของสั่ง): เมนูสรุป Upcountry ตามสิทธิ์ Upcountry (เดิมซ่อนทั้ง user/driver/marketing ผ่าน .nav-admin)
+  setBtnVisible('.nav-item[data-page="upcountry-summary"]', canSeeUpcountrySummary(role));
   setBtnVisible('[onclick="openOTModal()"]', isAllowanceEligible(elig, role, 'ot'));
   refreshHolidayWorkCheckinBtn();
   updateEarlyMorningEntryVisibility();
@@ -9692,7 +9694,11 @@ function navigateTo(page, opts) {
   // Match applyRolePermissions() nav visibility: staff must not reach admin pages via
   // console / stale localStorage ta_page even though API already strips salary/PII.
   const isStaffRole = viewRole === 'user' || viewRole === 'driver' || viewRole === 'marketing';
-  if (isStaffRole && ['reports', 'leave-summary', 'upcountry-summary', 'employees', 'holidays', 'approval', 'payroll-history'].includes(page)) {
+  if (isStaffRole && ['reports', 'leave-summary', 'employees', 'holidays', 'approval', 'payroll-history'].includes(page)) {
+    showToast(L('⛔ This page is not available for your role', '⛔ หน้านี้ไม่เปิดสำหรับสิทธิ์ของคุณ'), 'danger');
+    return;
+  }
+  if (page === 'upcountry-summary' && !canSeeUpcountrySummary(viewRole)) {
     showToast(L('⛔ This page is not available for your role', '⛔ หน้านี้ไม่เปิดสำหรับสิทธิ์ของคุณ'), 'danger');
     return;
   }
@@ -15323,17 +15329,26 @@ function leaveSummaryMobileStack(bal) {
   </div>`;
 }
 
-// ===== UPCOUNTRY SUMMARY (MD / Accounting / Manager) =====
+// ===== UPCOUNTRY SUMMARY (MD / Accounting / Manager เห็นทุกคน · ผู้ได้สิทธิ์ Upcountry เห็นของตัวเอง) =====
+// 2026-12-17 (เจ้าของสั่ง): พนักงานที่ได้สิทธิ์ Upcountry เปิดหน้านี้ดูของตัวเองได้ · ทุก role ที่ไม่ใช่
+// md/accounting/manager/superadmin เห็นเฉพาะของตัวเอง · ของเดิมปิดตาย user/driver/marketing ทั้งหมด
+// ผู้ที่ไม่มีสิทธิ์ Upcountry (เช่น คนขับตามตารางสิทธิ์จริง) ไม่เห็นเมนู ทำตามแบบ canSeeMileageSummary
+function canSeeUpcountrySummary(role) {
+  return ['md', 'accounting', 'manager', 'superadmin'].includes(role)
+    || isAllowanceEligible(APP_SETTINGS.allowanceEligibility, role, 'upcountry');
+}
 // 2026-12-13 (เจ้าของสั่ง): หน้ารวมของรอบเดือน -- ใครยื่น Upcountry ไปที่ไหน วันไหน กี่โมง จัดตามพนักงาน
 // ใช้ข้อมูลจากใบคำขอเดิม (locations) ไม่มีข้อมูลใหม่ · แสดงใบอนุมัติแล้วและใบรออนุมัติ (ติดป้าย)
 // ค้นด้วยชื่อคน = ได้ทุกวันของคนนั้น · ค้นด้วยสถานที่ = เหลือเฉพาะวันที่มีสถานที่นั้น
 // 2026-12-13 (เจ้าของสั่ง): รวมใบทำงานวันหยุดที่กรอกสถานที่ด้วย (ใบที่เว้นว่างคือทำที่ออฟฟิศ) เพราะสลิปจ่าย
 // เป็น Upcountry เหมือนกัน · เวลาที่แสดงคือเวลาเริ่ม-เลิกงาน · reason ของใบแบบนี้ไม่ใช่สถานที่
-function upcountrySummaryGroups(leaves, users, startStr, endStr, query) {
+// onlyUserId: ตัวเลข = เฉพาะของคนนั้น (กรองก่อนค้นหา จึงค้นสถานที่ของเพื่อนไม่เจอ) · null/undefined = ทุกคน
+function upcountrySummaryGroups(leaves, users, startStr, endStr, query, onlyUserId) {
   const q = String(query || '').trim().toLowerCase();
   const byUser = new Map();
   const waiting = new Set(); // สถานที่ที่มาจากใบที่ยังรออนุมัติ
   leaves.forEach(l => {
+    if (onlyUserId != null && l.userId !== onlyUserId) return;
     const isHW = l.type === 'holiday-work';
     if (!(l.type === 'upcountry' || (isHW && hasUpcountryLocation(l))) || isVoidLeaveStatus(l.status)) return;
     if (!(l.dateFrom >= startStr && l.dateFrom <= endStr)) return;
@@ -15428,14 +15443,15 @@ function renderUpcountrySummary() {
   const sel = document.getElementById('ucs-period');
   if (!box || !sel) return;
   const viewRole = effectiveRole();
-  if (!['md', 'accounting', 'manager', 'superadmin'].includes(viewRole)) { box.innerHTML = ''; return; }
+  if (!canSeeUpcountrySummary(viewRole)) { box.innerHTML = ''; return; }
   const options = getPeriodOptions(12);
   const picked = parseInt(sel.value, 10) || 0;
   sel.innerHTML = options.map(o => `<option value="${o.index}">${o.label}${o.index === 0 ? '  ' + L('← Current Period', '← รอบปัจจุบัน') : ''}</option>`).join('');
   sel.value = String(picked);
   const { start, end } = getPeriodBounds(picked);
   const query = document.getElementById('ucs-search')?.value || '';
-  const groups = upcountrySummaryGroups(DATA_LEAVES, DATA_USERS, localDateStr(start), localDateStr(end), query);
+  const onlyOwn = ['md', 'accounting', 'manager', 'superadmin'].includes(viewRole) ? null : currentUser.id;
+  const groups = upcountrySummaryGroups(DATA_LEAVES, DATA_USERS, localDateStr(start), localDateStr(end), query, onlyOwn);
   ['person', 'date'].forEach(v => document.getElementById('ucs-view-' + v)?.setAttribute('aria-pressed', String(v === upcountrySummaryView)));
   box.innerHTML = groups.length
     ? (upcountrySummaryView === 'date' ? upcountrySummaryDateHtml(upcountrySummaryByDate(groups)) : upcountrySummaryHtml(groups, !!query.trim()))
@@ -25020,7 +25036,7 @@ function fixStaticText() {
       <div class="nav-item nav-admin" data-page="leave-summary" onclick="navigateTo('leave-summary')">
         <span class="icon">🗓️</span> ${t('nav_leave_summary')}
       </div>
-      <div class="nav-item nav-admin" data-page="upcountry-summary" onclick="navigateTo('upcountry-summary')">
+      <div class="nav-item nav-upcountry" data-page="upcountry-summary" onclick="navigateTo('upcountry-summary')">
         <span class="icon">🗺️</span> ${L('Upcountry Summary','สรุป Upcountry')}
       </div>
       <div class="nav-item nav-mileage" data-page="mileage-summary" onclick="navigateTo('mileage-summary')">

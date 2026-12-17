@@ -231,7 +231,7 @@ function visiblePagesFor(preview, opts) {
     updateAnnualLeaveEntryVisibility: () => {},
   };
   vm.createContext(ctx);
-  ['loggedInUser', 'isSuperAdmin', 'isImpersonatingPerson', 'effectiveRole', 'canSeeMileageSummary', 'applyRolePermissions']
+  ['loggedInUser', 'isSuperAdmin', 'isImpersonatingPerson', 'effectiveRole', 'canSeeMileageSummary', 'canSeeUpcountrySummary', 'applyRolePermissions']
     .forEach(n => vm.runInContext(extractFunction(APP_SRC, n), ctx));
   vm.runInContext('applyRolePermissions()', ctx);
   const key = keyMaker(o.items || NAV_ITEMS);
