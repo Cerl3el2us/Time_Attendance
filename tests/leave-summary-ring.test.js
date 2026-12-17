@@ -94,4 +94,11 @@ test('CSS: ตัวเลข/ข้อความในวงแหวนใ�
   assert.ok(!/--text-primary/.test(block), 'ใช้ตัวแปรที่ไม่มีอยู่ในแอป');
 });
 
+test('CSS: เซลล์วงแหวนมีความกว้างตายตัวและชิดซ้าย (วงต้องเริ่มที่ x เดียวกันทุกแถว ไม่เหลื่อมตามความยาวข้อความ)', () => {
+  const m = /\.ls-ring\s*\{([^}]*)\}/.exec(CSS);
+  assert.ok(m, 'ไม่พบ .ls-ring');
+  assert.ok(/width:\s*\d+px/.test(m[1]), 'ไม่มี width ตายตัว');
+  assert.ok(/justify-content:\s*flex-start/.test(m[1]), 'ไม่ได้ชิดซ้าย');
+});
+
 console.log(`\nleave-summary-ring: ${passed} passed`);

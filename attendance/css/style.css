@@ -1048,7 +1048,9 @@ table tbody tr:last-child td { border-bottom: none; }
 .business .leave-bar-fill { background: linear-gradient(90deg, #8b5cf6, #ec4899); }
 
 /* 2026-12-17 (เจ้าของสั่ง): วงแหวนสรุปวันลา — เลขเหลืออยู่กลางวง สีตามสัดส่วนที่เหลือ (ดู leaveSummaryRingColor) */
-.ls-ring { display: flex; align-items: center; justify-content: center; gap: 10px; text-align: left; }
+/* 2026-12-17 (เจ้าของ: "เรียงไม่ตรงกัน"): เดิมจัดกึ่งกลางตามความยาวข้อความ วงจึงเหลื่อมกันทุกแถว ⇒ ตรึงความกว้างเซลล์ให้เท่ากัน
+   วงเริ่มที่ x เดียวกันทุกแถว (ชิดซ้ายในกล่อง แล้วกล่องอยู่กึ่งกลางคอลัมน์) · 250px พอสำหรับ "เหลือ 3 วัน 6 ชั่วโมง 38 นาที" */
+.ls-ring { display: flex; align-items: center; justify-content: flex-start; gap: 10px; text-align: left; width: 250px; max-width: 100%; margin: 0 auto; }
 .ls-ring-gauge { position: relative; width: 52px; height: 52px; flex: none; }
 .ls-ring-gauge svg { width: 52px; height: 52px; transform: rotate(-90deg); display: block; }
 .ls-ring-track, .ls-ring-arc { fill: none; stroke-width: 6; }
