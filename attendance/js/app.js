@@ -70,7 +70,7 @@
 // is already bumped on every deploy that touches the front-end -- so this is the deploy round,
 // not a semantic version. The old code set a hardcoded 'v1.0.0' into `.sidebar-footer > div`,
 // an element that does not exist in index.html, so no version was ever actually displayed.
-const APP_BUILD = 214;
+const APP_BUILD = 215;
 function renderBuildLabel() {
   const el = document.getElementById('sidebar-build');
   if (el) el.textContent = 'Build ' + APP_BUILD;
@@ -426,6 +426,7 @@ function onPreviewUserChange(val) {
   updateUserUI();
   updateMyRequestsBadge();
   updateApprovalBadge();
+  leaveSummaryPageIfNotAllowed(); // เหตุผลเดียวกับ onRolePreviewChange
   if (currentPage) navigateTo(currentPage);
 }
 // The picker lists employees only — the system account is never an employee and must not appear.
@@ -448,6 +449,8 @@ function onRolePreviewChange(val) {
   // left MD's approval count on Manager/Staff preview (and the reverse).
   updateMyRequestsBadge();
   updateApprovalBadge();
+  // 2026-12-17 (ผู้ตรวจอิสระ ข้อ 1): ถ้าอยู่หน้าสรุปที่ role ใหม่ไม่มีสิทธิ์ navigateTo จะปฏิเสธแล้ว return ทิ้งหน้าเก่าค้างบนจอ
+  leaveSummaryPageIfNotAllowed();
   if (currentPage) navigateTo(currentPage);
 }
 
@@ -15370,6 +15373,14 @@ function canSeeUpcountrySummary(role) {
 // ซึ่งให้คนขับมีสิทธิ์ Upcountry ⇒ คนขับที่ค้างหน้าสรุปไว้ไม่เห็นเมนู แต่ยังค้างอยู่บนหน้านั้นหลังค่าจริงมา
 // (บั๊กตระกูลเดียวกับปุ่มที่โผล่เกินเมื่อ 2026-08-13) · เรียกหลัง applyRolePermissions() ในขั้น loadSettingsFromBackend
 // ใช้กับหน้าสรุปเลขไมล์ด้วยเพราะรูปแบบเดียวกัน · หน้าตั้งต้นเหมือน initApp: MD = dashboard อื่นๆ = checkin
+// 2026-12-17 (ผู้ตรวจอิสระ ข้อ 2 · เจ้าของสั่งแก้): superadmin ดูแทน role ที่เห็นแค่ของตัวเอง (พนักงาน/คนขับ/การตลาด) โดยยังไม่ได้เลือกคน
+// ⇒ ตัวกรอง "ของตัวเอง" ใช้ไอดีของ superadmin ซึ่งไม่มีรายการ ⇒ หน้าว่างโดยไม่รู้เหตุผล · ใช้กับหน้าสรุป Upcountry และเลขไมล์
+function summaryNeedsPersonPicked(role) {
+  return isSuperAdmin() && !isImpersonatingPerson() && !['md', 'accounting', 'manager', 'superadmin'].includes(role);
+}
+function summaryPickPersonHtml() {
+  return `<div class="ucs-empty ucs-pick-person">${L('Pick an employee in the "View as" bar to see their records', 'เลือกพนักงานจากช่อง "ดูเป็น" ด้านบนก่อน จึงจะเห็นรายการของคนนั้น')}</div>`;
+}
 function leaveSummaryPageIfNotAllowed() {
   const role = effectiveRole();
   const blocked = (currentPage === 'upcountry-summary' && !canSeeUpcountrySummary(role))
@@ -15483,6 +15494,7 @@ function renderUpcountrySummary() {
   if (!box || !sel) return;
   const viewRole = effectiveRole();
   if (!canSeeUpcountrySummary(viewRole)) { box.innerHTML = ''; return; }
+  if (summaryNeedsPersonPicked(viewRole)) { box.innerHTML = summaryPickPersonHtml(); return; }
   const options = getPeriodOptions(12);
   const picked = parseInt(sel.value, 10) || 0;
   sel.innerHTML = options.map(o => `<option value="${o.index}">${o.label}${o.index === 0 ? '  ' + L('← Current Period', '← รอบปัจจุบัน') : ''}</option>`).join('');
@@ -15560,6 +15572,7 @@ function renderMileageSummary() {
   if (!box || !sel) return;
   const viewRole = effectiveRole();
   if (!canSeeMileageSummary(viewRole)) { box.innerHTML = ''; return; }
+  if (summaryNeedsPersonPicked(viewRole)) { box.innerHTML = summaryPickPersonHtml(); return; }
   const options = getPeriodOptions(12);
   const picked = parseInt(sel.value, 10) || 0;
   sel.innerHTML = options.map(o => `<option value="${o.index}">${o.label}${o.index === 0 ? '  ' + L('← Current Period', '← รอบปัจจุบัน') : ''}</option>`).join('');

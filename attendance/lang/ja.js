@@ -1680,4 +1680,6 @@ window.LANG_JA = {
   "By date": "日付別",
   // 2026-12-17: ring cell in the leave summary table (left of the number: "Left 5d")
   "Left": "残り",
+  // 2026-12-17: superadmin previewing a self-only role without picking a person
+  "Pick an employee in the \"View as\" bar to see their records": "「表示切替」バーで社員を選ぶと、その人の記録が表示されます",
 };

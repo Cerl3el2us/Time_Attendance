@@ -116,8 +116,8 @@ test('onlyUserId: ได้เฉพาะของคนนั้น แม้�
 
 // 2026-12-17 (ผู้ตรวจอิสระ): ยามกันข้อมูลรั่วต้องจับที่ "ตัวเรนเดอร์" ไม่ใช่แค่ฟังก์ชันกรอง ·
 // ถ้าใครลบ onlyOwn ออกจาก renderUpcountrySummary พนักงานทุกคนจะเห็นของทุกคนและเทสต์อื่นยังเขียว
-function renderAs(role, userId) {
-  const ctx = load('renderUpcountrySummary', 'canSeeUpcountrySummary', 'isAllowanceEligible',
+function renderAs(role, userId, extra) {
+  const ctx = load('renderUpcountrySummary', 'canSeeUpcountrySummary', 'summaryNeedsPersonPicked', 'summaryPickPersonHtml', 'isAllowanceEligible',
     'upcountrySummaryGroups', 'hasUpcountryLocation', 'upcountryStopHtml', 'upcountrySummaryHtml');
   const els = {
     'ucs-list': { innerHTML: '' }, 'ucs-period': { value: '0', innerHTML: '' }, 'ucs-search': { value: '' },
@@ -133,6 +133,8 @@ function renderAs(role, userId) {
     DATA_LEAVES: [rec(31, 1, '2026-12-03', 'approved', [{ time: '', name: 'ของสมหญิง' }]),
       rec(32, 2, '2026-12-04', 'approved', [{ time: '', name: 'ของสมชาย' }])],
     DATA_USERS: USERS, upcountrySummaryView: 'person',
+    isSuperAdmin: () => false, isImpersonatingPerson: () => false,
+    ...(extra || {}),
   });
   ctx.renderUpcountrySummary();
   return els['ucs-list'].innerHTML;
@@ -165,6 +167,28 @@ test('leaveSummaryPageIfNotAllowed: หลังโหลดค่าตั้�
   assert.deepStrictEqual(run('checkin', 'driver', []), []);
   assert.ok(/loadSettingsFromBackend\(\)\.then\(\(\) => \{[\s\S]{0,1800}?leaveSummaryPageIfNotAllowed\(\);/.test(APP),
     'ไม่ได้เรียกหลังโหลดค่าตั้ง');
+});
+
+// 2026-12-17 (ผู้ตรวจอิสระข้อ 2 · เจ้าของสั่งแก้): superadmin สลับดู role พนักงาน/คนขับ/การตลาดโดยไม่เลือกคน ⇒ ตัวกรอง "ของตัวเอง"
+// ใช้ไอดีของ superadmin ซึ่งไม่มีรายการ ⇒ หน้าว่างโดยไม่บอกเหตุผล · ต้องขึ้นข้อความให้ไปเลือกคนในช่อง "ดูเป็น"
+test('superadmin ดูแทน role พนักงานโดยไม่เลือกคน ได้ข้อความให้เลือกคน ไม่ใช่หน้าว่างเฉยๆ', () => {
+  const sa = { isSuperAdmin: () => true, isImpersonatingPerson: () => false };
+  assert.ok(renderAs('user', 99, sa).includes('ucs-pick-person'), 'ไม่มีข้อความให้เลือกคน');
+  assert.ok(!renderAs('manager', 99, sa).includes('ucs-pick-person'), 'role ที่เห็นทุกคนไม่ควรถูกขอให้เลือกคน');
+  const picked = renderAs('user', 1, { isSuperAdmin: () => true, isImpersonatingPerson: () => true });
+  assert.ok(picked.includes('ของสมหญิง') && !picked.includes('ucs-pick-person'), 'เลือกคนแล้วต้องเห็นของคนนั้น');
+  assert.ok(!renderAs('user', 1).includes('ucs-pick-person'), 'พนักงานจริงต้องไม่เห็นข้อความนี้');
+});
+
+// ข้อ 1: สลับ role/คนตอนอยู่หน้าสรุป ⇒ navigateTo ของ role ใหม่ปฏิเสธแล้ว return ทิ้งหน้าเก่าค้าง ⇒ ต้องเด้งออกก่อน navigateTo
+test('สลับ role หรือคนที่ดูแทน แล้วเด้งออกจากหน้าสรุปที่ role ใหม่ไม่มีสิทธิ์ (ทั้งสองทางสลับ)', () => {
+  for (const fn of ['onRolePreviewChange', 'onPreviewUserChange']) {
+    const body = new RegExp(`^function ${fn}\\([\\s\\S]*?^}`, 'm').exec(APP);
+    assert.ok(body, fn + ' not found');
+    const i = body[0].indexOf('leaveSummaryPageIfNotAllowed()');
+    const j = body[0].indexOf('navigateTo(currentPage)');
+    assert.ok(i > 0 && j > i, `${fn} ต้องเรียก leaveSummaryPageIfNotAllowed() ก่อน navigateTo(currentPage)`);
+  }
 });
 
 test('onlyUserId: ใบทำงานวันหยุดที่กรอกสถานที่ของตัวเองขึ้น ของคนอื่นไม่ขึ้น', () => {
