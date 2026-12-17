@@ -16,7 +16,7 @@ function load(lang) {
   const ctx = { currentLang: lang || 'th' };
   vm.createContext(ctx);
   ctx.L = (en, th) => (ctx.currentLang === 'en' ? en : th);
-  for (const name of ['minToStr', 'leaveSummaryRingColor', 'leaveSummaryRingCenter', 'leaveSummaryUsedRemCell']) {
+  for (const name of ['minToStr', 'leaveSummaryRingColor', 'leaveSummaryRingCenter', 'leaveSummaryRingGauge', 'leaveSummaryUsedRemCell', 'leaveSummaryMobileStack']) {
     const m = new RegExp(`^function ${name}\\([\\s\\S]*?^}`, 'm').exec(APP);
     assert.ok(m, `function ${name} not found`);
     vm.runInContext(m[0], ctx);
@@ -99,6 +99,17 @@ test('CSS: เซลล์วงแหวนมีความกว้างต
   assert.ok(m, 'ไม่พบ .ls-ring');
   assert.ok(/width:\s*\d+px/.test(m[1]), 'ไม่มี width ตายตัว');
   assert.ok(/justify-content:\s*flex-start/.test(m[1]), 'ไม่ได้ชิดซ้าย');
+});
+
+test('มือถือ: ใช้วงแหวนชุดเดียวกัน 3 วง (พักร้อน/ป่วย/กิจ) ข้อความเต็มครบ ไม่มีสีประจำประเภทเก่า', () => {
+  const c = load();
+  const b = { annual: { usedMin: 600, remMin: 480 * 5, totalMin: 480 * 10 }, sick: { usedMin: 0, remMin: 480 * 30, totalMin: 480 * 30 }, business: { usedMin: 480 * 3, remMin: 0, totalMin: 480 * 3 } };
+  const html = c.leaveSummaryMobileStack(b);
+  assert.strictEqual((html.match(/ls-ring-gauge/g) || []).length, 3);
+  assert.ok(html.includes('ls-ring-ok') && html.includes('ls-ring-low') && html.includes('ls-ring-warn') === false || html.includes('ls-ring-warn'));
+  assert.ok(html.includes(c.minToStr(480 * 5)) && html.includes(c.minToStr(600)));
+  assert.ok(!/#2563eb|#ef4444|#8b5cf6/.test(html));
+  assert.ok(/ls-ring-sm/.test(html) && /\.ls-ring-sm/.test(CSS));
 });
 
 console.log(`\nleave-summary-ring: ${passed} passed`);

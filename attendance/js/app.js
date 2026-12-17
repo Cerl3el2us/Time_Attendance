@@ -70,7 +70,7 @@
 // is already bumped on every deploy that touches the front-end -- so this is the deploy round,
 // not a semantic version. The old code set a hardcoded 'v1.0.0' into `.sidebar-footer > div`,
 // an element that does not exist in index.html, so no version was ever actually displayed.
-const APP_BUILD = 213;
+const APP_BUILD = 214;
 function renderBuildLabel() {
   const el = document.getElementById('sidebar-build');
   if (el) el.textContent = 'Build ' + APP_BUILD;
@@ -15320,7 +15320,7 @@ function leaveSummaryRingCenter(remMin) {
   if (n >= 480 || n === 0) return { num: String(Math.floor(n / 480)), unit: ja ? '日' : L('d', 'วัน') };
   return { num: String(Math.round((n / 60) * 10) / 10), unit: ja ? '時間' : L('h', 'ชม.') };
 }
-function leaveSummaryUsedRemCell(bal) {
+function leaveSummaryRingGauge(bal) {
   const total = Number(bal.totalMin) || 0;
   const rem = Math.max(0, Number(bal.remMin) || 0);
   const kind = leaveSummaryRingColor(rem, total);
@@ -15328,25 +15328,33 @@ function leaveSummaryUsedRemCell(bal) {
   const r = 21, len = 2 * Math.PI * r;
   const dash = Math.round(len * frac * 10) / 10;
   const c = leaveSummaryRingCenter(rem);
-  return `<div class="ls-ring ls-ring-${kind}" title="${L('Used', 'ใช้ไป')} ${minToStr(bal.usedMin)} · ${L('Remaining', 'เหลือ')} ${minToStr(rem)}">
-    <div class="ls-ring-gauge"><svg viewBox="0 0 52 52" aria-hidden="true">
+  return { kind, rem, html: `<div class="ls-ring-gauge"><svg viewBox="0 0 52 52" aria-hidden="true">
       <circle class="ls-ring-track" cx="26" cy="26" r="${r}"/>
       <circle class="ls-ring-arc" cx="26" cy="26" r="${r}" stroke-dasharray="${dash} ${Math.round(len * 10) / 10}"/>
-    </svg><div class="ls-ring-num"><b>${c.num}</b><span>${c.unit}</span></div></div>
-    <div class="ls-ring-text"><div class="ls-ring-rem">${L('Left', 'เหลือ')} ${minToStr(rem)}</div><div class="ls-ring-used">${L('Used', 'ใช้ไป')} ${minToStr(bal.usedMin)}</div></div>
+    </svg><div class="ls-ring-num"><b>${c.num}</b><span>${c.unit}</span></div></div>` };
+}
+function leaveSummaryUsedRemCell(bal) {
+  const g = leaveSummaryRingGauge(bal);
+  return `<div class="ls-ring ls-ring-${g.kind}" title="${L('Used', 'ใช้ไป')} ${minToStr(bal.usedMin)} · ${L('Remaining', 'เหลือ')} ${minToStr(g.rem)}">
+    ${g.html}
+    <div class="ls-ring-text"><div class="ls-ring-rem">${L('Left', 'เหลือ')} ${minToStr(g.rem)}</div><div class="ls-ring-used">${L('Used', 'ใช้ไป')} ${minToStr(bal.usedMin)}</div></div>
   </div>`;
 }
 
+// 2026-12-17 (เจ้าของ: "เวอร์ชันมือถือต้องสวยเหมือนกัน"): มือถือใช้วงแหวนชุดเดียวกัน ขนาดเล็ก เรียงสามบรรทัด
+// (พักร้อน/ป่วย/กิจ) วงอยู่ตำแหน่ง x เดียวกันทุกบรรทัด · อีโมจิหน้าข้อความบอกประเภทลา เพราะมือถือไม่มีหัวคอลัมน์แยก
 function leaveSummaryMobileStack(bal) {
-  const line = (emoji, b, color) =>
-    `<div style="display:flex;justify-content:space-between;align-items:baseline;gap:10px;font-size:11px;line-height:1.45;margin-top:2px">
-      <span style="flex-shrink:0">${emoji}</span>
-      <span style="text-align:right;font-weight:700;color:${color}">${minToStr(b.usedMin)} <span style="color:#94a3b8;font-weight:500">/</span> ${minToStr(b.remMin)}</span>
+  const line = (emoji, b) => {
+    const g = leaveSummaryRingGauge(b);
+    return `<div class="ls-ring ls-ring-sm ls-ring-${g.kind}">
+      ${g.html}
+      <div class="ls-ring-text"><div class="ls-ring-rem"><span aria-hidden="true">${emoji}</span> ${L('Left', 'เหลือ')} ${minToStr(g.rem)}</div><div class="ls-ring-used">${L('Used', 'ใช้ไป')} ${minToStr(b.usedMin)}</div></div>
     </div>`;
-  return `<div style="min-width:0">
-    ${line('🏖️', bal.annual, '#2563eb')}
-    ${line('🤒', bal.sick, '#ef4444')}
-    ${line('📋', bal.business, '#8b5cf6')}
+  };
+  return `<div class="ls-ring-stack">
+    ${line('🏖️', bal.annual)}
+    ${line('🤒', bal.sick)}
+    ${line('📋', bal.business)}
   </div>`;
 }
 

@@ -1066,6 +1066,14 @@ table tbody tr:last-child td { border-bottom: none; }
 .ls-ring-text { min-width: 0; line-height: 1.4; }
 .ls-ring-rem { font-size: 13px; font-weight: 700; color: var(--text); }
 .ls-ring-used { font-size: 12px; color: var(--text-muted); }
+/* มือถือ: วงเล็กลง เรียงสามบรรทัดชิดซ้ายในเซลล์เดียว · ข้อความตัดบรรทัดได้เพราะคอลัมน์แคบ */
+.ls-ring-stack { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.ls-ring-sm { width: auto; margin: 0; gap: 8px; }
+.ls-ring-sm .ls-ring-gauge, .ls-ring-sm .ls-ring-gauge svg { width: 38px; height: 38px; }
+.ls-ring-sm .ls-ring-num b { font-size: 12px; }
+.ls-ring-sm .ls-ring-num span { font-size: 8px; }
+.ls-ring-sm .ls-ring-rem { font-size: 12px; }
+.ls-ring-sm .ls-ring-used { font-size: 11px; }
 [data-theme="dark"] .ls-ring-track { stroke: #334155; }
 [data-theme="dark"] .ls-ring-ok .ls-ring-arc { stroke: #4ade80; }
 [data-theme="dark"] .ls-ring-warn .ls-ring-arc { stroke: #fbbf24; }
