@@ -1682,4 +1682,7 @@ window.LANG_JA = {
   "Left": "残り",
   // 2026-12-17: superadmin previewing a self-only role without picking a person
   "Pick an employee in the \"View as\" bar to see their records": "「表示切替」バーで社員を選ぶと、その人の記録が表示されます",
+  // 2026-12-21: dashboard allowance popups show money
+  "Request": "申請",
+  "Approved payslip paid": "承認済み給与明細の支給額",
 };

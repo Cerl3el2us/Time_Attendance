@@ -4681,6 +4681,9 @@ tr.finalize-row-confirmed:hover td {
 }
 .fx-label-sub { font-size: 11px; font-weight: 600; color: var(--text-muted); margin-top: 2px; }
 .fx-bank { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; }
+/* 2026-12-21 (เจ้าของ: "ใน dark mode รูปมองยาก"): ตัวอักษร SMBC สีเขียวเข้มและ Resona สีดำ จมหายบนพื้นเข้ม
+   รองพื้นขาวให้ทั้งสามธนาคาร โลโก้จึงคงสีทางการไว้ ไม่ต้องกลับสี */
+[data-theme="dark"] .fx-logo { background: #fff; border-radius: 6px; padding: 4px 8px; box-sizing: border-box; }
 .fx-logo {
   /* 2026-09-26 (owner: "logo เล็กจัง"): was 26px tall and 132px wide inside a 234px column,
      so the logos used under half the space they had while the rate beside them is 22px. */

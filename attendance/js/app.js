@@ -70,7 +70,7 @@
 // is already bumped on every deploy that touches the front-end -- so this is the deploy round,
 // not a semantic version. The old code set a hardcoded 'v1.0.0' into `.sidebar-footer > div`,
 // an element that does not exist in index.html, so no version was ever actually displayed.
-const APP_BUILD = 215;
+const APP_BUILD = 216;
 function renderBuildLabel() {
   const el = document.getElementById('sidebar-build');
   if (el) el.textContent = 'Build ' + APP_BUILD;
@@ -3368,7 +3368,7 @@ function reportUpcountryDays(u, days, S) {
   const abroad = new Set(days.filter(d => d.status === 'abroad').map(d => d.date));
   const first = days[0].date, last = days[days.length - 1].date;
   const out = days
-    .filter(d => d.upcountry && d.status !== 'company-trip' && !hwTaken.has(d.date) &&
+    .filter(d => d.upcountry && d.status !== 'company-trip' && d.status !== 'abroad' && !hwTaken.has(d.date) &&
       !isFullDayPersonalLeaveStatus(d.status))
     .map(d => ({ date: d.date, fromHolidayWork: false }));
   DATA_LEAVES.forEach(l => {
@@ -12946,29 +12946,14 @@ function renderDashboard() {
   const lateDays = days.filter(d => d.status === 'late').length;
   const leaveDays = days.filter(d => d.status.startsWith('leave')).length;
 
-  // Early/Late — นับครั้ง
-  const _S = APP_SETTINGS.allowances;
-  const _ln2Thr = lateNightThresholdHourOf(_S, 2);
-  let earlyCount = 0, lateNightCount = 0;
-  // 2026-10-28: `effectiveRole()` — การ์ดนี้เป็นของตัวเอง แต่ต้องเคารพ role ที่ superadmin กำลังพรีวิว
-  const _dashHwDates = holidayWorkUnlockDates(currentUser.id, effectiveRole(), APP_SETTINGS);
-  days.forEach(d => {
-    if (deviceScanQualifiesForEarlyMorning(d, _dashHwDates)) {
-      const [h, m] = d.checkIn.split(':').map(Number);
-      const mins = h * 60 + m;
-      earlyCount += mins <= earlyThresholdMinsOf(_S, 2) ? 2 : mins <= earlyThresholdMinsOf(_S, 1) ? 1 : 0;
-    }
-    if (d.lateOut && deviceScanQualifiesForLateNight(d, _dashHwDates)) {
-      lateNightCount += lateNightPoints(d.lateOut, _ln2Thr);
-    }
-  });
+  // 2026-12-21: ตัวเลขการ์ด Early/Late/รถส่วนตัว มาจากที่เดียวกับกล่องสรุปและสลิป
+  const dp = dashOwnPayroll();
+  const earlyCount = dp.earlyCount, lateNightCount = dp.lateNightCount;
 
   const startStr = localDateStr(start);
   const endStr   = localDateStr(end);
-  const fullLeaveDash = new Set(days.filter(d => isFullDayPersonalLeaveStatus(d.status)).map(d => d.date));
   // 2026-10-28 (เจ้าของสั่งให้ตรงกับสลิป): การ์ดนี้เคยนับ **เรคอร์ด** ขณะที่รายการ
   // วันที่กดดูจากมันนับธงรายวัน ⇒ ตัวเลขกับรายการของตัวเองต่างกันได้ · ตอนนี้มาจากที่เดียวกัน
-  // (`fullLeaveDash` ยังใช้หลังจากนี้ต่อ จึงยังคงอยู่)
   const upcountryPaidDays = reportUpcountryDays(currentUser, days, APP_SETTINGS);
   const upcountryCount = upcountryPaidDays.length;
 
@@ -12981,15 +12966,7 @@ function renderDashboard() {
     isPaidLongDistance(l) && !isCompanyTripDay(l.dateFrom)
   ).length;
 
-  // 2026-08-16 (Opus audit L-5 + user confirmation): use the same eligibility table that
-  // governs whether the tile is shown at all (isAllowanceEligible), instead of a hardcoded
-  // role pair — a role granted personalCar via Settings used to see the tile but the count
-  // stuck at 0 forever, since this check never recognized it as eligible.
-  const personalCarDashCount = isAllowanceEligible(APP_SETTINGS.allowanceEligibility, effectiveRole(), 'personalCar') ? DATA_LEAVES.filter(l =>
-    l.userId === currentUser.id && l.type === 'personal-car' && l.status === 'approved' &&
-    l.dateFrom >= startStr && l.dateFrom <= endStr &&
-    !isCompanyTripDay(l.dateFrom)
-  ).length : 0;
+  const personalCarDashCount = dp.personalCarCount;
 
   const el2 = document.getElementById('dash-work-days');
   const el3 = document.getElementById('dash-late-days');
@@ -13335,6 +13312,18 @@ async function deleteAnnouncement(id) {
   }
 }
 
+// การ์ดและกล่องสรุปบน Dashboard ถามตัวนี้ตัวเดียว = สูตรเดียวกับสลิป · role ตาม effectiveRole()
+// เพื่อให้ superadmin พรีวิว role แล้วเห็นตาม role นั้น
+function dashOwnPayroll() {
+  const { start, end } = getPeriodBounds(selectedPeriodIndex);
+  return computePayroll({ ...currentUser, role: effectiveRole() }, start, end, selectedPeriodIndex);
+}
+// งวดที่ MD อนุมัติแล้ว สลิปใช้ยอดที่ตรึงไว้ ซึ่งอาจต่างจากที่คำนวณใหม่ (เช่นเรตถูกแก้ทีหลัง)
+function dashPaidSnapshot(start) {
+  const approved = finalizeData[getMdApprovalKey(start, currentUser.id)]?.approved === true;
+  return (approved && finalizeData[getSnapshotKey(start, currentUser.id)]) || null;
+}
+
 function showDashPeriodDetail(kind) {
   if (!currentUser) return;
   const { start, end } = getPeriodBounds(selectedPeriodIndex);
@@ -13342,9 +13331,6 @@ function showDashPeriodDetail(kind) {
   const startStr = localDateStr(start);
   const endStr = localDateStr(end);
   const uid = currentUser.id;
-  // 2026-10-28: `uid` คือ `currentUser.id` อยู่แล้ว ⇒ ใช้ effectiveRole() เหมือน Dashboard
-  const _dashHwDates = holidayWorkUnlockDates(uid, effectiveRole(), APP_SETTINGS);
-  const _S = APP_SETTINGS.allowances || {};
   const STD_START_MIN = (APP_SETTINGS.workSchedule?.standardStartHour ?? 8) * 60 + (APP_SETTINGS.workSchedule?.standardStartMinute ?? 30);
   const fmtLate = min => currentLang === 'ja' ? (min < 60 ? `${min}分` : `${Math.floor(min / 60)}時間${min % 60}分`) : (min < 60 ? L(`${min}m`, `${min} น.`) : L(`${Math.floor(min / 60)}h ${min % 60}m`, `${Math.floor(min / 60)} ชม. ${min % 60} น.`));
   const fmtHrs = h => { const wh = Math.floor(h), wm = Math.round((h - wh) * 60); return currentLang === 'ja' ? (wm > 0 ? `${wh}時間${wm}分` : `${wh}時間`) : (wm > 0 ? L(`${wh}h ${wm}m`, `${wh} ชม. ${wm} น.`) : L(`${wh}h`, `${wh} ชม.`)); };
@@ -13378,6 +13364,7 @@ function showDashPeriodDetail(kind) {
   let rows = [];
   let foot = '';
   let headers = '';
+  let paidNote = null; // [ยอดบนสลิปที่อนุมัติแล้ว, ยอดที่คำนวณตอนนี้]
   if (kind === 'work') {
     headers = TH(L('Date', 'วันที่'), c) + THC(L('Status', 'สถานะ'), c) + THC(L('Check In', 'เวลาเข้า'), c) + THC(L('Check Out', 'เวลาออก'), c);
     rows = days.filter(d => d.status === 'present' || d.status === 'late' || d.status === 'not-clocked-in').map(d =>
@@ -13409,51 +13396,49 @@ function showDashPeriodDetail(kind) {
         <td style="padding:9px 14px;font-weight:600">${fmtDate(new Date(d.date + 'T12:00:00'))}</td>
         <td style="padding:9px 14px;text-align:center">${statusLabel[d.status]}</td>
       </tr>`);
-  } else if (kind === 'early') {
-    headers = TH(L('Date', 'วันที่'), c) + THC(L('Check In', 'เวลาเข้า'), c) + THC(L('Count', 'จำนวนครั้ง'), c);
-    const t1 = earlyThresholdMinsOf(_S, 1);
-    const t2 = earlyThresholdMinsOf(_S, 2);
-    let tot = 0;
-    rows = days.filter(d => {
-      if (!deviceScanQualifiesForEarlyMorning(d, _dashHwDates)) return false;
-      const [h, m] = d.checkIn.split(':').map(Number);
-      return h * 60 + m <= t1;
-    }).map(d => {
-      const [h, m] = d.checkIn.split(':').map(Number);
-      const pts = h * 60 + m <= t2 ? 2 : 1;
-      tot += pts;
-      return `<tr style="border-bottom:1px solid #f1f5f9">
-        <td style="padding:9px 14px;font-weight:600">${fmtDate(new Date(d.date + 'T12:00:00'))}</td>
-        <td style="padding:9px 14px;text-align:center">${escapeHtml(d.checkIn)}</td>
-        <td style="padding:9px 14px;text-align:center;color:#d97706;font-weight:700">${pts} ${L('times', 'ครั้ง')}</td>
-      </tr>`;
-    });
-    if (rows.length) foot = `<tfoot><tr style="background:#fffbeb"><td colspan="2" style="padding:8px 14px;font-weight:700;color:#92400e">${L('Total', 'รวม')}</td><td style="padding:8px 14px;text-align:center;font-weight:700;color:#d97706">${tot} ${L('times', 'ครั้ง')}</td></tr></tfoot>`;
-  } else if (kind === 'latenight') {
-    headers = TH(L('Date', 'วันที่'), c) + THC(L('Check Out', 'เวลาออก'), c) + THC(L('Count', 'จำนวนครั้ง'), c);
-    const ln2 = lateNightThresholdHourOf(_S, 2);
-    let tot = 0;
-    rows = days.filter(d => deviceScanQualifiesForLateNight(d, _dashHwDates)).map(d => {
-      const pts = lateNightPoints(d.lateOut, ln2);
-      tot += pts;
-      return `<tr style="border-bottom:1px solid #f1f5f9">
-        <td style="padding:9px 14px;font-weight:600">${fmtDate(new Date(d.date + 'T12:00:00'))}</td>
-        <td style="padding:9px 14px;text-align:center">${escapeHtml(d.lateOut)}</td>
-        <td style="padding:9px 14px;text-align:center;color:#1d4ed8;font-weight:700">${pts} ${L('times', 'ครั้ง')}</td>
-      </tr>`;
-    });
-    if (rows.length) foot = `<tfoot><tr style="background:#eff6ff"><td colspan="2" style="padding:8px 14px;font-weight:700;color:#1e40af">${L('Total', 'รวม')}</td><td style="padding:8px 14px;text-align:center;font-weight:700;color:#1d4ed8">${tot} ${L('times', 'ครั้ง')}</td></tr></tfoot>`;
+  } else if (kind === 'early' || kind === 'latenight' || kind === 'personalcar') {
+    // 2026-12-21: วันและยอดมาจาก computePayroll ตรงๆ (ดู allowanceDays ที่นั่น)
+    const calc = dashOwnPayroll();
+    const list = calc.allowanceDays.filter(x => x.kind === kind).sort((a, b) => a.date.localeCompare(b.date));
+    const sum = list.reduce((s, x) => s + x.amount, 0);
+    const car = kind === 'personalcar';
+    headers = TH(L('Date', 'วันที่'), c) +
+      (car ? '' : THC(kind === 'early' ? L('Check In', 'เวลาเข้า') : L('Check Out', 'เวลาออก'), c) + THC(L('Count', 'จำนวนครั้ง'), c)) +
+      THC(L('Amount', 'ยอด'), c) + (car ? THC(L('Reason', 'เหตุผล'), c) : '');
+    rows = list.map(x =>
+      `<tr style="border-bottom:1px solid #f1f5f9">
+        <td style="padding:9px 14px;font-weight:600">${fmtDate(new Date(x.date + 'T12:00:00'))}</td>
+        ${car ? '' : `<td style="padding:9px 14px;text-align:center">${x.fromRequest ? L('Request', 'จากคำขอ') : escapeHtml(x.time)}</td>
+        <td style="padding:9px 14px;text-align:center">${x.points} ${L('times', 'ครั้ง')}</td>`}
+        <td style="padding:9px 14px;text-align:center;font-weight:700">฿${x.amount.toLocaleString()}</td>
+        ${car ? `<td style="padding:9px 14px;text-align:center;font-size:12px;color:#64748b">${escapeHtml(x.reason || '—')}</td>` : ''}
+      </tr>`);
+    if (rows.length) {
+      const points = list.reduce((s, x) => s + x.points, 0);
+      foot = `<tfoot><tr style="background:#f8fafc;font-weight:700">
+        <td style="padding:8px 14px"${car ? '' : ' colspan="2"'}>${L('Total', 'รวม')}</td>
+        ${car ? '' : `<td style="padding:8px 14px;text-align:center">${points} ${L('times', 'ครั้ง')}</td>`}
+        <td style="padding:8px 14px;text-align:center">฿${sum.toLocaleString()}</td>${car ? '<td></td>' : ''}</tr></tfoot>`;
+    }
+    const snap = dashPaidSnapshot(start);
+    if (snap) paidNote = car ? [snap.personalCarTotal, calc.personalCarTotal] : [snap.allowance2, calc.allowance2];
   } else if (kind === 'upcountry') {
-    headers = TH(L('Date', 'วันที่'), c) + THC(L('Type', 'ประเภท'), c);
+    headers = TH(L('Date', 'วันที่'), c) + THC(L('Type', 'ประเภท'), c) + THC(L('Amount', 'ยอด'), c);
     // 2026-10-28: รายการนี้มาจากฟังก์ชันเดียวกับตัวเลขบนการ์ด ⇒ สองอันต่างกันไม่ได้
     // และวันที่เบี้มาจากใบทำงานวันหยุด เขียนกำกับไว้ ไม่ให้พนักงานสงสัยว่ามาจากไหน
+    const rate = Number(APP_SETTINGS.allowances.upcountry) || 0;
     rows = reportUpcountryDays(currentUser, days, APP_SETTINGS).map(x =>
       `<tr style="border-bottom:1px solid #f1f5f9">
         <td style="padding:9px 14px;font-weight:600">${fmtDate(new Date(x.date + 'T12:00:00'))}</td>
         <td style="padding:9px 14px;text-align:center">🗺️ Upcountry${x.fromHolidayWork ? ` <span style="color:var(--text-muted);font-size:12px">(${L('from Holiday Work', 'จากใบทำงานวันหยุด')})</span>` : ''}</td>
+        <td style="padding:9px 14px;text-align:center;font-weight:700">฿${rate.toLocaleString()}</td>
       </tr>`);
-  } else if (kind === 'ot' || kind === 'longdistance' || kind === 'personalcar') {
-    const type = kind === 'ot' ? 'ot' : kind === 'longdistance' ? 'long-distance' : 'personal-car';
+    const sum = rows.length * rate;
+    if (rows.length) foot = `<tfoot><tr style="background:#f8fafc;font-weight:700"><td colspan="2" style="padding:8px 14px">${L('Total', 'รวม')}</td><td style="padding:8px 14px;text-align:center">฿${sum.toLocaleString()}</td></tr></tfoot>`;
+    const snap = dashPaidSnapshot(start);
+    if (snap) paidNote = [snap.allowance1, sum];
+  } else if (kind === 'ot' || kind === 'longdistance') {
+    const type = kind === 'ot' ? 'ot' : 'long-distance';
     // 2026-09-24 (round 7): the OT list uses the tile's own records (reportOtRecords: OT + paid
     // Holiday Work OT, each by its own eligibility) so the list matches the count.
     const leaves = (kind === 'ot' ? reportOtRecords(currentUser, startStr, endStr) : DATA_LEAVES.filter(l =>
@@ -13481,31 +13466,20 @@ function showDashPeriodDetail(kind) {
           <td style="padding:9px 14px;font-weight:600">${fmtDate(new Date(l.dateFrom + 'T12:00:00'))}</td>
           <td style="padding:9px 14px;text-align:center">${Number(l.distanceKm || l.longDistanceKm) || 0} ${L('km', 'กม.')}</td>
         </tr>`);
-    } else {
-      headers = TH(L('Date', 'วันที่'), c) + THC(L('Amount', 'ยอด'), c) + THC(L('Reason', 'เหตุผล'), c);
-      const defRate = APP_SETTINGS.allowances.personalCar != null ? APP_SETTINGS.allowances.personalCar : 1000;
-      let tot = 0;
-      rows = leaves.map(l => {
-        const amt = Number(l.personalCarRate != null ? l.personalCarRate : defRate);
-        tot += amt;
-        return `<tr style="border-bottom:1px solid #f1f5f9">
-          <td style="padding:9px 14px;font-weight:600">${fmtDate(new Date(l.dateFrom + 'T12:00:00'))}</td>
-          <td style="padding:9px 14px;text-align:center;font-weight:700;color:#854d0e">฿${amt.toLocaleString()}</td>
-          <td style="padding:9px 14px;text-align:center;font-size:12px;color:#64748b">${escapeHtml(l.reason || '—')}</td>
-        </tr>`;
-      });
-      if (rows.length) foot = `<tfoot><tr style="background:#fefce8"><td style="padding:8px 14px;font-weight:700;color:#854d0e">${L('Total', 'รวม')}</td><td style="padding:8px 14px;text-align:center;font-weight:700;color:#854d0e">฿${tot.toLocaleString()}</td><td></td></tr></tfoot>`;
     }
   }
 
   const title = document.getElementById('late-detail-title');
   const body = document.getElementById('late-detail-body');
   if (title) title.textContent = `${titles[kind] || kind} — ${getPeriodLabel(start, end)}`;
+  const note = paidNote && Number(paidNote[0]) !== Number(paidNote[1])
+    ? `<div class="dash-paid-note" style="padding:10px 16px;font-size:12px">⚠️ ${L('Approved payslip paid', 'สลิปที่อนุมัติแล้วจ่าย')} ฿${(Number(paidNote[0]) || 0).toLocaleString()}${kind === 'early' || kind === 'latenight' ? ` (${t('rpt_early')} + ${t('rpt_latenight')})` : ''}</div>`
+    : '';
   if (body) {
-    body.innerHTML = rows.length
+    body.innerHTML = note + (rows.length
       ? `<div style="padding:10px 16px 6px;font-weight:700;font-size:13px;color:#374151;background:#f8fafc;border-bottom:1px solid #e2e8f0">${titles[kind] || kind} — ${rows.length} ${L('items', 'รายการ')}</div>
          <table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr style="background:#f8fafc">${headers}</tr></thead><tbody>${rows.join('')}</tbody>${foot}</table>`
-      : `<p style="text-align:center;padding:28px;color:#94a3b8">${L('No data for this period', 'ไม่มีข้อมูลในรอบนี้')}</p>`;
+      : `<p style="text-align:center;padding:28px;color:#94a3b8">${L('No data for this period', 'ไม่มีข้อมูลในรอบนี้')}</p>`);
   }
   document.getElementById('late-detail-modal')?.classList.add('show');
 }
@@ -16321,6 +16295,12 @@ function computePayroll(user, start, end, periodIndex) {
   // is how the first version of that sweep ended up blind to the legend's own alias.
   const _r = { em1: _elRate('earlyMorning1'), em2: _elRate('earlyMorning2'), ln1: _elRate('lateNight1'), ln2: _elRate('lateNight2') };
   const earlyScanPaidDates = new Set();
+  // 2026-12-21 (เจ้าของสั่ง "เพิ่มยอดเงิน"): จดรายวันตรงจุดที่บวกเงิน ให้กล่องสรุปบน Dashboard อ่านจากที่นี่
+  // ของเดิมกล่องคัดวันเอง จึงไม่เห็นวันที่จ่ายจากคำขอ Early Morning · แสดงผลอย่างเดียว ไม่กระทบยอดจ่าย
+  // จึงไม่ต้องมีคู่ใน server.js
+  const allowanceDays = [];
+  const paidDay = (kind, date, time, points, amount, fromRequest) =>
+    allowanceDays.push({ kind, date, time: time || '', points, amount, fromRequest: !!fromRequest });
   if (canEarlyLate) {
     const _ln1Thr = lateNightThresholdHourOf(S.allowances, 1);
     const _ln2Thr = lateNightThresholdHourOf(S.allowances, 2);
@@ -16329,8 +16309,8 @@ function computePayroll(user, start, end, periodIndex) {
       if (deviceScanQualifiesForEarlyMorning(d, holidayWorkDates)) {
         const [h, m] = d.checkIn.split(':').map(Number);
         const mins = h * 60 + m;
-        if (mins <= S.allowances.earlyThreshold2Min) { earlyCount += 2; earlyLateBonus += _r.em2; early2Count++; early2Amount += _r.em2; earlyScanPaidDates.add(d.date); }
-        else if (mins <= S.allowances.earlyThreshold1Min) { earlyCount += 1; earlyLateBonus += _r.em1; early1Count++; early1Amount += _r.em1; earlyScanPaidDates.add(d.date); }
+        if (mins <= S.allowances.earlyThreshold2Min) { earlyCount += 2; earlyLateBonus += _r.em2; early2Count++; early2Amount += _r.em2; earlyScanPaidDates.add(d.date); paidDay('early', d.date, d.checkIn, 2, _r.em2); }
+        else if (mins <= S.allowances.earlyThreshold1Min) { earlyCount += 1; earlyLateBonus += _r.em1; early1Count++; early1Amount += _r.em1; earlyScanPaidDates.add(d.date); paidDay('early', d.date, d.checkIn, 1, _r.em1); }
       }
       if (deviceScanQualifiesForLateNight(d, holidayWorkDates)) {
         const lnPts = lateNightPoints(d.lateOut, _ln2Thr);
@@ -16340,6 +16320,7 @@ function computePayroll(user, start, end, periodIndex) {
         // earlyLateBonus/any paid amount either way.
         if (lnPts === 2) { lateNightCount += 2; earlyLateBonus += _r.ln2; lateNight2Count++; lateNight2Amount += _r.ln2; }
         else { lateNightCount += 1; earlyLateBonus += _r.ln1; lateNight1Count++; lateNight1Amount += _r.ln1; }
+        paidDay('latenight', d.date, d.lateOut, lnPts, lnPts === 2 ? _r.ln2 : _r.ln1);
       }
     });
     approvedEarlyMorning.forEach(l => {
@@ -16350,8 +16331,8 @@ function computePayroll(user, start, end, periodIndex) {
       // Rest-day web request pays only with approved holiday-work (user 2026-09-01).
       if (isHolidayWorkDay(l.dateFrom) && !holidayWorkDates.has(l.dateFrom)) return;
       const tier = Number(l.earlyMorningTier) || 0;
-      if (tier === 2) { earlyCount += 2; earlyLateBonus += _r.em2; early2Count++; early2Amount += _r.em2; }
-      else if (tier === 1) { earlyCount += 1; earlyLateBonus += _r.em1; early1Count++; early1Amount += _r.em1; }
+      if (tier === 2) { earlyCount += 2; earlyLateBonus += _r.em2; early2Count++; early2Amount += _r.em2; paidDay('early', l.dateFrom, '', 2, _r.em2, true); }
+      else if (tier === 1) { earlyCount += 1; earlyLateBonus += _r.em1; early1Count++; early1Amount += _r.em1; paidDay('early', l.dateFrom, '', 1, _r.em1, true); }
     });
   }
 
@@ -16395,8 +16376,12 @@ function computePayroll(user, start, end, periodIndex) {
   // 2026-07-31 fix: `||` treats a legitimate 0 (ineligible/refused, or admin deliberately
   // zeroing the rate) as "missing" and substitutes the fallback anyway. `!= null` only falls
   // back when truly absent. Mirrors the identical fix in server.js.
-  const personalCarTotal = approvedPC.reduce((sum, l) =>
-    sum + (l.personalCarRate != null ? l.personalCarRate : (S.allowances.personalCar != null ? S.allowances.personalCar : 1000)), 0);
+  const personalCarTotal = approvedPC.reduce((sum, l) => {
+    const amount = l.personalCarRate != null ? l.personalCarRate : (S.allowances.personalCar != null ? S.allowances.personalCar : 1000);
+    paidDay('personalcar', l.dateFrom, '', 1, Number(amount) || 0);
+    allowanceDays[allowanceDays.length - 1].reason = l.reason || '';
+    return sum + amount;
+  }, 0);
 
   const hourlyRate = base / 30 / 8;
   // 2026-09-24 (owner, round 7): hours per multiplier bucket, paid once per bucket below
@@ -16504,7 +16489,7 @@ function computePayroll(user, start, end, periodIndex) {
     early1Rate: _r.em1, early2Rate: _r.em2, lateNight1Rate: _r.ln1, lateNight2Rate: _r.ln2,
     ot15Amount, ot15Hours, ot20Amount, ot20Hours, ot30Amount, ot30Hours, otTotalHours,
     longDistanceCount, personalCarCount, holidayWorkOtCount,
-    approvedOTs, approvedLD, approvedPC,
+    approvedOTs, approvedLD, approvedPC, allowanceDays,
     periodStartStr, periodEndStr, hourlyRate, pDays
   };
 }
