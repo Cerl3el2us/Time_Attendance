@@ -98,7 +98,7 @@ const scanIn = t => ({ checkIn: t, checkInSource: 'device' });
 const scanOut = t => ({ lateOut: t, lateApproved: true, checkOutSource: 'device' });
 const rec = (id, type, dateFrom, over) => ({ id, userId: 1, type, dateFrom, status: 'approved', ...over });
 
-function popup(kind, { pDays, leaves = [], finalizeData = {}, settings = S }) {
+function makeCtx({ pDays, leaves = [], finalizeData = {}, settings = S }) {
   const els = { 'late-detail-title': {}, 'late-detail-body': {}, 'late-detail-modal': { classList: { add() {} } } };
   const ctx = {
     HHMM_RE, BUSINESS_DAY_START_MINS, APP_SETTINGS: settings, DATA_LEAVES: leaves, DATA_COMPANY_TRIP_DATES: TRIPS,
@@ -117,6 +117,10 @@ function popup(kind, { pDays, leaves = [], finalizeData = {}, settings = S }) {
   vm.runInContext(constDecl(APP_SRC, 'EARLY_LATE_RATE_KEYS') + '\n' +
     constDecl(APP_SRC, 'DEFAULT_ALLOWANCE_ELIGIBILITY') + '\n' +
     [...SHARED, ...MORE].map(n => extractFunction(APP_SRC, n)).join('\n'), ctx);
+  return { ctx, els };
+}
+function popup(kind, world) {
+  const { ctx, els } = makeCtx(world);
   ctx.showDashPeriodDetail(kind);
   const calc = ctx.computePayroll(USER, START, END, 1);
   return { html: els['late-detail-body'].innerHTML, calc };
@@ -187,6 +191,43 @@ test('งวดที่อนุมัติแล้วและยอดต�
   for (const kind of ['upcountry', 'early', 'personalcar']) {
     assert.ok(!popup(kind, world).html.includes('dash-paid-note'), kind + ' ขึ้นเตือนทั้งที่ยอดตรง');
   }
+});
+
+// หน้า Reports (2026-12-21 เจ้าของสั่ง "แก้ Reports") ต้องนับตรงกับสลิปเหมือน Dashboard
+const REPORTS = ['reportPayroll', 'computeReportPeriodStats', 'buildReportDetailTables', 'showReportDetail', 'lateReferenceMin', 'isPaidLongDistance', 'fmtHM'];
+function reports(world) {
+  const { ctx, els } = makeCtx(world);
+  Object.assign(ctx, { reportOtVisible: () => false, reportOtRecords: () => [] });
+  vm.runInContext(REPORTS.map(n => extractFunction(APP_SRC, n)).join('\n'), ctx);
+  const stats = ctx.computeReportPeriodStats(USER, START, END, 1);
+  ctx.showReportDetail(1);
+  return { stats, html: els['late-detail-body'].innerHTML };
+}
+const reportWorld = {
+  pDays: [day('2026-09-22', scanIn('06:00')), day('2026-09-23'), day('2026-09-24', { status: 'leave-annual' }),
+    day('2026-09-25', scanOut('20:30'))],
+  leaves: [rec(1, 'early-morning', '2026-09-23', { earlyMorningTier: 1 }),
+    rec(3, 'personal-car', '2026-09-22', { personalCarRate: 1500 }), rec(5, 'personal-car', '2026-09-24')],
+};
+
+test('Reports: ตัวเลขนับตรงสลิป (Early จากคำขอนับ, รถส่วนตัวบนวันลาเต็มวันไม่นับ)', () => {
+  const { stats } = reports(reportWorld);
+  assert.strictEqual(stats.earlyCount, 3);
+  assert.strictEqual(stats.lateNightCount, 2);
+  assert.strictEqual(stats.pcCount, 1);
+});
+
+test('Reports: กล่องรายคน การ์ดและตารางรายวันตรงกับแถว', () => {
+  const { html } = reports(reportWorld);
+  assert.ok(/>3 times<\/div>\s*<div[^>]*>rpt_early/.test(html), 'การ์ด Early ไม่ใช่ 3');
+  assert.ok(/>1 times<\/div>\s*<div[^>]*>Personal Car/.test(html), 'การ์ดรถส่วนตัวไม่ใช่ 1');
+  assert.ok(html.includes('rpt_early — 3 times') && html.includes('Request'), 'ตาราง Early ไม่มีวันจากคำขอ');
+  assert.ok(html.includes('Personal Car — 1 times') && html.includes('฿1,500') && !html.includes('฿2,500'), 'ตารางรถส่วนตัวไม่ตรงสลิป');
+});
+
+test('Reports รายปีใช้รายการจ่ายของแต่ละรอบ', () => {
+  const body = extractFunction(APP_SRC, 'showReportDetailYearly');
+  assert.ok(/stats\.paid/.test(body), 'รายปีไม่ได้ส่งรายการจ่ายเข้าตาราง');
 });
 
 test('การ์ดบน Dashboard นับจากที่เดียวกับกล่องสรุป', () => {
