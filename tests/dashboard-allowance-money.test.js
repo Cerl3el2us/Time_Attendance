@@ -171,10 +171,22 @@ test('รถส่วนตัว: แสดงเฉพาะใบที่ส
 });
 
 test('งวดที่ MD อนุมัติแล้วและยอดที่ตรึงไว้ต่างจากที่คำนวณใหม่ ต้องบอกยอดบนสลิป', () => {
-  const finalizeData = { md_20260921_1: { approved: true }, snap_20260921_1: { allowance1: 200, allowance2: 0, personalCarTotal: 0 } };
+  const finalizeData = { md_20260921_1: { approved: true }, snap_20260921_1: { calc: { allowance1: 200, allowance2: 0, personalCarTotal: 0 }, fin: {} } };
   const pDays = [day('2026-09-22', { upcountry: true })];
   assert.ok(popup('upcountry', { pDays, finalizeData }).html.includes('฿200'), 'ไม่บอกยอดที่จ่ายจริง');
   assert.ok(!popup('upcountry', { pDays }).html.includes('dash-paid-note'), 'งวดยังไม่ปิดต้องไม่มีหมายเหตุ');
+});
+
+// รูปร่างจริงของ snapshot คือ { calc, attendance, fin, ... } (getPayrollView ใน server.js) · เคยอ่านชั้นบนสุด
+// แล้วขึ้นเตือน "จ่าย ฿0" ทุกงวดที่อนุมัติแล้ว
+test('งวดที่อนุมัติแล้วและยอดตรงกัน ต้องไม่มีหมายเหตุ ทั้งสามแบบ', () => {
+  const finalizeData = { md_20260921_1: { approved: true },
+    snap_20260921_1: { calc: { allowance1: 240, allowance2: 480, personalCarTotal: 1000 }, fin: {} } };
+  const world = { finalizeData, pDays: [day('2026-09-22', { upcountry: true, ...scanIn('06:00') })],
+    leaves: [rec(3, 'personal-car', '2026-09-22')] };
+  for (const kind of ['upcountry', 'early', 'personalcar']) {
+    assert.ok(!popup(kind, world).html.includes('dash-paid-note'), kind + ' ขึ้นเตือนทั้งที่ยอดตรง');
+  }
 });
 
 test('การ์ดบน Dashboard นับจากที่เดียวกับกล่องสรุป', () => {

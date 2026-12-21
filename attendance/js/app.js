@@ -70,7 +70,7 @@
 // is already bumped on every deploy that touches the front-end -- so this is the deploy round,
 // not a semantic version. The old code set a hardcoded 'v1.0.0' into `.sidebar-footer > div`,
 // an element that does not exist in index.html, so no version was ever actually displayed.
-const APP_BUILD = 216;
+const APP_BUILD = 217;
 function renderBuildLabel() {
   const el = document.getElementById('sidebar-build');
   if (el) el.textContent = 'Build ' + APP_BUILD;
@@ -13321,7 +13321,8 @@ function dashOwnPayroll() {
 // งวดที่ MD อนุมัติแล้ว สลิปใช้ยอดที่ตรึงไว้ ซึ่งอาจต่างจากที่คำนวณใหม่ (เช่นเรตถูกแก้ทีหลัง)
 function dashPaidSnapshot(start) {
   const approved = finalizeData[getMdApprovalKey(start, currentUser.id)]?.approved === true;
-  return (approved && finalizeData[getSnapshotKey(start, currentUser.id)]) || null;
+  // ยอดเงินของ snapshot อยู่ใต้ .calc (รูปร่าง { calc, attendance, fin, ... } จาก getPayrollView)
+  return (approved && finalizeData[getSnapshotKey(start, currentUser.id)]?.calc) || null;
 }
 
 function showDashPeriodDetail(kind) {
@@ -13472,7 +13473,7 @@ function showDashPeriodDetail(kind) {
   const title = document.getElementById('late-detail-title');
   const body = document.getElementById('late-detail-body');
   if (title) title.textContent = `${titles[kind] || kind} — ${getPeriodLabel(start, end)}`;
-  const note = paidNote && Number(paidNote[0]) !== Number(paidNote[1])
+  const note = paidNote && Number.isFinite(paidNote[0]) && paidNote[0] !== Number(paidNote[1])
     ? `<div class="dash-paid-note" style="padding:10px 16px;font-size:12px">⚠️ ${L('Approved payslip paid', 'สลิปที่อนุมัติแล้วจ่าย')} ฿${(Number(paidNote[0]) || 0).toLocaleString()}${kind === 'early' || kind === 'latenight' ? ` (${t('rpt_early')} + ${t('rpt_latenight')})` : ''}</div>`
     : '';
   if (body) {
