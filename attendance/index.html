@@ -25,7 +25,7 @@
   <meta name="theme-color" content="#2563eb">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/style.css?v=20261221a">
+  <link rel="stylesheet" href="css/style.css?v=20261223a">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.css" integrity="sha384-MinO0mNliZ3vwppuPOUnGa+iq619pfMhLVUXfC4LHwSCvF9H+6P/KO4Q7qBOYV5V" crossorigin="anonymous"/>
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/flatpickr@4.6.13/dist/flatpickr.min.css" integrity="sha384-RkASv+6KfBMW9eknReJIJ6b3UnjKOKC5bOUaNgIY778NFbQ8MtWq9Lr/khUgqtTt" crossorigin="anonymous">
 </head>
@@ -2153,9 +2153,20 @@
       <div id="longdistance-result-display" style="display:none;border:1px solid;border-radius:10px;padding:10px 14px;font-size:13px;font-weight:600">
         <span id="longdistance-result-text"></span>
       </div>
+      <!-- 2026-12-23 (owner): places visited, like Upcountry's rows. 5 rows to start, "+ Add row" for more.
+           The rows themselves are built by resetLongDistanceLocations() in app.js. Optional. -->
+      <div class="form-field" style="margin-bottom:0">
+        <label data-en="Customer / Location (if any)">ชื่อลูกค้า / สถานที่ที่ไป (ถ้ามี)</label>
+        <div style="display:flex;gap:8px;font-size:11px;color:#94a3b8;margin-bottom:4px">
+          <div class="upc-loc-time" data-en="Time">เวลา</div>
+          <div data-en="Customer / Location">ชื่อลูกค้า / สถานที่</div>
+        </div>
+        <div id="longdistance-locations" style="display:flex;flex-direction:column;gap:6px"></div>
+        <button type="button" class="btn btn-ghost btn-sm" id="longdistance-add-loc" onclick="addLongDistanceLocRow()" style="margin-top:8px" data-en="＋ Add row">＋ เพิ่มแถว</button>
+      </div>
       <div class="form-field" style="margin-bottom:0">
         <label data-en="Reason / Notes (if any)">เหตุผล / หมายเหตุ (ถ้ามี)</label>
-        <textarea id="longdistance-reason" rows="2" placeholder="ระบุปลายทาง หรือรายละเอียดอื่นๆ (ถ้ามี)" data-en-ph="Specify destination or other details (optional)"></textarea>
+        <textarea id="longdistance-reason" rows="2" placeholder="รายละเอียดอื่นๆ (ถ้ามี)" data-en-ph="Other details (optional)"></textarea>
       </div>
       <div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:10px;padding:10px 14px;font-size:13px;color:#1e40af">
         <div id="longdistance-approval-note">📋 คำขอจะถูกส่งไปยัง Accounting เพื่อขออนุมัติ</div>
@@ -2932,6 +2943,6 @@
   <script src="https://cdn.jsdelivr.net/npm/flatpickr@4.6.13/dist/l10n/ja.js" integrity="sha384-mKor8U8jwukUkfxaFPCsxKF9S62PXq4gG7zcZ5yQ2x3KL1msprJZeFlKFEDeeb5V" crossorigin="anonymous"></script>
   <script src="https://cdn.jsdelivr.net/npm/flatpickr@4.6.13/dist/l10n/th.js" integrity="sha384-E6OVFg1zUc/pckGxry0YZ6VeZ1E17l7Jl8ZQx58jbEfxxkz9LqknQhiIrA9zg/8b" crossorigin="anonymous"></script>
 
-<script src="js/app.js?v=20261223s"></script>
+<script src="js/app.js?v=20261223u"></script>
 </body>
 </html>

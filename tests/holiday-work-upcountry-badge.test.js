@@ -782,7 +782,8 @@ const SERVER_SRC = fs.readFileSync(path.join(ROOT, 'attendance-server/backend/se
 const vctx = { HHMM_RE, LOCATION_NAME_MAX: 200, console };
 vm.createContext(vctx);
 vm.runInContext(extractFunction(SERVER_SRC, 'validateHolidayWorkLocation') + '\n' +
-  extractFunction(SERVER_SRC, 'validateUpcountryLocations'), vctx);
+  extractFunction(SERVER_SRC, 'validateUpcountryLocations') + '\n' +
+  extractFunction(SERVER_SRC, 'validateLocationEntries'), vctx); // 2026-12-23: the entry loop was split out so Long Distance can share it
 
 test('ตัวตรวจของ holiday-work ยอมรับ "ไม่มีสถานที่" ทุกรูปแบบที่ฝั่งเว็บส่งได้', () => {
   assert.strictEqual(vctx.validateHolidayWorkLocation([]), null, '[] (ทำงานที่ออฟฟิศ) ต้องผ่าน');

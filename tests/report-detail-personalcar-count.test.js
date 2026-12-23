@@ -59,4 +59,13 @@ test('วันที่ยังแสดงครบทั้งสองว�
   const html = render(paid);
   assert.ok(html.includes('2026-12-02') && html.includes('2026-12-09'));
 });
+// เจ้าของ 2026-12-23 (ข้อความที่สอง): "ใช้รถส่วนตัวไปไหน เหตุผล" ต้องยังเห็นในหน้าสรุป · ตอนเปลี่ยนเป็นนับครั้งผมทำคอลัมน์นี้หายไปเอง
+test('แต่ละแถวยังมีเหตุผล/ไปไหน (คอลัมน์ "เหตุผล") ครบ และเป็นข้อความที่ escape แล้ว', () => {
+  const html = render(paid);
+  assert.ok(html.includes('เหตุผล'), 'ต้องมีหัวคอลัมน์เหตุผล');
+  assert.ok(html.includes('SIK') && html.includes('ABC'), 'ต้องมีเหตุผลของทั้งสองวัน');
+  const noReason = render([{ kind: 'personalcar', date: '2026-12-02', amount: 1000, points: 1 }]);
+  assert.ok(noReason.includes('—'), 'ไม่มีเหตุผล (เช่นของเพื่อนร่วมงานที่ถูกซ่อน) ⇒ ขีด —');
+  assert.ok(!noReason.includes('฿'), 'ยังห้ามมี ฿');
+});
 console.log(`\n${passed} passed`);

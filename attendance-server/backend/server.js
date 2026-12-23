@@ -6279,7 +6279,9 @@ const TYPE_SCOPED_LEAVE_FIELDS = {
   sick:                ['hourlyStart', 'hourlyEnd'],
   business:            ['hourlyStart', 'hourlyEnd'],
   upcountry:           ['locations'],
-  'long-distance':     ['mileageStart', 'mileageEnd', 'distanceKm', 'longDistanceAllowance'],
+  // 2026-12-23 (owner): stops visited, entered like Upcountry's (time + name) and shown on the
+  // Mileage Summary. Optional -- a mileage-only request has none. Validator: validateLongDistanceLocations.
+  'long-distance':     ['mileageStart', 'mileageEnd', 'distanceKm', 'longDistanceAllowance', 'locations'],
   'personal-car':      ['personalCarRate'],
   'late-out':          ['lateOutTime'],
   ot:                  ['otEndTime', 'otHours', 'otMultiplier', 'isDriverOT', 'otHours20', 'otHours30'],
@@ -6771,11 +6773,26 @@ function annualLeaveServiceError(user, type, dateFrom, leaves, exceptId) {
   }
   return null;
 }
+// 2026-12-23 (owner): Long Distance takes a list of stops like Upcountry, but it is OPTIONAL (a
+// mileage-only request has none; `[]` is how an edit clears them) and the ceiling is higher (the form
+// starts with 5 rows and has an "add row" button). MUST match LONG_DISTANCE_LOC_MAX in app.js.
+const LONG_DISTANCE_LOCATIONS_MAX = 20;
+function validateLongDistanceLocations(locations) {
+  if (locations === undefined) return null;
+  if (Array.isArray(locations) && locations.length === 0) return null;
+  if (!Array.isArray(locations) || locations.length > LONG_DISTANCE_LOCATIONS_MAX) {
+    return `locations must be an array of at most ${LONG_DISTANCE_LOCATIONS_MAX} entries`;
+  }
+  return validateLocationEntries(locations);
+}
 function validateUpcountryLocations(locations) {
   if (locations === undefined) return null;
   if (!Array.isArray(locations) || locations.length === 0 || locations.length > 6) {
     return 'locations must be an array of 1-6 entries';
   }
+  return validateLocationEntries(locations);
+}
+function validateLocationEntries(locations) {
   for (const loc of locations) {
     if (!loc || typeof loc.name !== 'string' || !loc.name.trim()) {
       return 'each location entry needs a non-empty name';
@@ -7201,8 +7218,11 @@ app.post('/api/leaves', withLeavesLock((req, res) => {
     // upcountry validator over it as well would reject the empty list that "worked at the office"
     // now sends, with a message about upcountry requests that would make no sense on this form.
     // One type, one validator.
-    const locErr = type === 'holiday-work' ? null : validateUpcountryLocations(body.locations);
+    // 2026-12-23: long-distance has its own (optional, up to 20) list -- see validateLongDistanceLocations.
+    const locErr = type === 'holiday-work' || type === 'long-distance' ? null : validateUpcountryLocations(body.locations);
     if (locErr) return res.status(400).json({ success:false, message:locErr });
+    const ldLocErr = type === 'long-distance' ? validateLongDistanceLocations(body.locations) : null;
+    if (ldLocErr) return res.status(400).json({ success:false, message:ldLocErr });
     const freeFieldErr = validateLeaveFreeFields(body);
     if (freeFieldErr) return res.status(400).json({ success:false, message:freeFieldErr });
     // SECURITY FIX 2026-08-10 (round-9 re-audit): validateLeaveFreeFields() only checks
@@ -7839,9 +7859,12 @@ app.put('/api/leaves/:id', withLeavesLock((req, res) => {
     // The type is resolved inline rather than reusing `newType`, which is declared ~75 lines BELOW
     // this point: referencing it here is a TDZ ReferenceError at runtime that `node --check` and
     // eslint both pass over in silence. Same expression, evaluated where it is needed.
-    const locErr = (updates.type || leave.type) === 'holiday-work'
+    // 2026-12-23: long-distance is exempt too and checked by its own validator right below.
+    const locErr = (updates.type || leave.type) === 'holiday-work' || (updates.type || leave.type) === 'long-distance'
       ? null : validateUpcountryLocations(updates.locations);
     if (locErr) return res.status(400).json({ success:false, message:locErr });
+    const ldLocErr = (updates.type || leave.type) === 'long-distance' ? validateLongDistanceLocations(updates.locations) : null;
+    if (ldLocErr) return res.status(400).json({ success:false, message:ldLocErr });
     const freeFieldErr = validateLeaveFreeFields(updates);
     if (freeFieldErr) return res.status(400).json({ success:false, message:freeFieldErr });
     // SECURITY FIX 2026-08-09 (Opus audit finding 2.1): same dateFrom requirement as POST

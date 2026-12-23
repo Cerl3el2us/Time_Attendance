@@ -70,7 +70,7 @@
 // is already bumped on every deploy that touches the front-end -- so this is the deploy round,
 // not a semantic version. The old code set a hardcoded 'v1.0.0' into `.sidebar-footer > div`,
 // an element that does not exist in index.html, so no version was ever actually displayed.
-const APP_BUILD = 237;
+const APP_BUILD = 239;
 function renderBuildLabel() {
   const el = document.getElementById('sidebar-build');
   if (el) el.textContent = 'Build ' + APP_BUILD;
@@ -15724,8 +15724,13 @@ function mileageSummaryGroups(leaves, users, startStr, endStr, onlyUserId) {
     const start = Number(l.mileageStart) || 0;
     const end = Number(l.mileageEnd) || 0;
     if (!byUser.has(l.userId)) byUser.set(l.userId, []);
+    // 2026-12-23 (owner): the places visited. Only when the request has some, so a mileage-only row
+    // keeps exactly the shape it always had. Deliberately NOT falling back to `reason`.
+    const stops = Array.isArray(l.locations)
+      ? l.locations.filter(x => x && x.name).map(x => ({ time: x.time || '', name: String(x.name) })) : [];
     byUser.get(l.userId).push({ date: l.dateFrom, start, end, km: Number(l.distanceKm) || (end - start),
       pay: Number(l.longDistanceAllowance) || 0, pending: !voided && l.status !== 'approved',
+      ...(stops.length ? { stops } : {}),
       ...(voided ? { voided: l.status,
         voidedBy: (l.status === 'revoked' ? l.revokedBy : l.cancelledBy) || '',
         voidedAt: (l.status === 'revoked' ? l.revokedAt : l.cancelledAt) || '' } : {}) });
@@ -15748,8 +15753,10 @@ function mileageSummaryHtml(groups, openAll) {
     const rows = g.rows.map(r => {
       const date = new Date(r.date + 'T12:00:00');
       const voidNote = r.voided ? `<br><span class="badge badge-danger">${r.voided === 'revoked' ? L('Revoked', 'เพิกถอนแล้ว') : L('Cancelled', 'ยกเลิกแล้ว')}</span><br><span class="mls-pay">${escapeHtml(r.voidedBy)}${r.voidedAt ? ` · ${fmtDate(new Date(r.voidedAt))}` : ''}</span>` : '';
+      const stopsHtml = (r.stops || []).map(s =>
+        `<div class="mls-stop">${s.time ? `<span class="mls-stop-time">${escapeHtml(s.time)}</span> ` : ''}${escapeHtml(s.name)}</div>`).join('');
       return `<tr${r.voided ? ' class="mls-void"' : ''}>
-        <td>${date.toLocaleDateString(locale, { weekday: 'short' })} ${fmtDate(date)}${r.pending ? `<br><span class="badge badge-warning">${L('Pending', 'รออนุมัติ')}</span>` : ''}${voidNote}</td>
+        <td>${date.toLocaleDateString(locale, { weekday: 'short' })} ${fmtDate(date)}${r.pending ? `<br><span class="badge badge-warning">${L('Pending', 'รออนุมัติ')}</span>` : ''}${voidNote}${stopsHtml}</td>
         <td class="mls-num">${num(r.start)}</td>
         <td class="mls-num">${num(r.end)}</td>
         <td class="mls-num"><strong>${num(r.km)}</strong>${r.pay > 0 && !r.voided ? `<br><span class="mls-pay">+฿${num(r.pay)}</span>` : ''}</td>
@@ -16190,11 +16197,11 @@ function buildReportDetailTables(u, days, startStr, endStr, paid) {
     // (หน้านี้เปิดให้พนักงานทุกคนเห็น ยอดเงินรายคนอยู่ที่สลิปเท่านั้น)
     const pcCountTotal = pcRows.reduce((sum, x) => sum + (x.points || 1), 0);
     const rows = pcRows.map(x=>
-      `<tr style="border-bottom:1px solid #f1f5f9"><td style="padding:9px 14px;font-weight:600">${fmtDate(new Date(x.date+'T12:00:00'))}</td><td style="padding:9px 14px;text-align:center;color:#854d0e;font-weight:700">${x.points || 1} ${L('times','ครั้ง')}</td></tr>`
+      `<tr style="border-bottom:1px solid #f1f5f9"><td style="padding:9px 14px;font-weight:600">${fmtDate(new Date(x.date+'T12:00:00'))}</td><td style="padding:9px 14px;text-align:center;color:#854d0e;font-weight:700">${x.points || 1} ${L('times','ครั้ง')}</td><td style="padding:9px 14px;text-align:center;font-size:12px;color:#64748b">${escapeHtml(x.reason||'—')}</td></tr>`
     ).join('');
     html += `<div style="padding:10px 16px 6px;font-weight:700;font-size:13px;color:#854d0e;background:#fefce8;border-top:2px solid #e2e8f0;border-bottom:1px solid #fde68a">🚙 ${L('Personal Car','รถส่วนตัว')} — ${pcCountTotal} ${L('times','ครั้ง')}</div>
-    <table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr style="background:#fffef0">${TH(L('Date','วันที่'),'#fde68a')}${THC(L('Count','จำนวนครั้ง'),'#fde68a')}</tr></thead><tbody>${rows}</tbody>
-    <tfoot><tr style="background:#fefce8"><td style="padding:8px 14px;font-weight:700;color:#854d0e">${L('Total','รวม')}</td><td style="padding:8px 14px;text-align:center;font-weight:700;color:#854d0e">${pcCountTotal} ${L('times','ครั้ง')}</td></tr></tfoot></table>`;
+    <table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr style="background:#fffef0">${TH(L('Date','วันที่'),'#fde68a')}${THC(L('Count','จำนวนครั้ง'),'#fde68a')}${THC(L('Reason','เหตุผล'),'#fde68a')}</tr></thead><tbody>${rows}</tbody>
+    <tfoot><tr style="background:#fefce8"><td style="padding:8px 14px;font-weight:700;color:#854d0e">${L('Total','รวม')}</td><td style="padding:8px 14px;text-align:center;font-weight:700;color:#854d0e">${pcCountTotal} ${L('times','ครั้ง')}</td><td></td></tr></tfoot></table>`;
   }
 
   return html;
@@ -20282,6 +20289,7 @@ function editLeaveRequest(id) {
     document.getElementById('longdistance-mileage-start').value = l.mileageStart || '';
     document.getElementById('longdistance-mileage-end').value = l.mileageEnd || '';
     document.getElementById('longdistance-reason').value = l.reason && l.reason !== '-' ? l.reason : '';
+    resetLongDistanceLocations(l.locations);
     calcLongDistance();
   } else if (l.type === 'late-out') {
     openLateOutModal(l.dateFrom);
@@ -21122,8 +21130,58 @@ async function clearLongDistanceSavedStart(date) {
     console.error('[APP] clearLongDistanceSavedStart error:', e.message);
   }
 }
+// 2026-12-23 (owner): where the drive went -- rows of time + customer/place, like Upcountry's, but
+// optional. Starts at 5 rows; "+ Add row" appends one more up to the ceiling. Rows are built here
+// (not written out in index.html) so a request edited with more than 5 stops gets as many rows as it
+// needs. DUAL-SYNC (value): server.js LONG_DISTANCE_LOCATIONS_MAX. Guard: tests/long-distance-locations.test.js
+const LONG_DISTANCE_LOC_DEFAULT_ROWS = 5;
+const LONG_DISTANCE_LOC_MAX = 20;
+let longDistanceLocRowCount = 0;
+function longDistanceLocRowHtml(i) {
+  const ph = i === 1
+    ? L('e.g. ABC Co., Korat, Amata Industrial Estate...', 'เช่น บริษัท ABC, โคราช, นิคมอมตะ...')
+    : L('(optional)', '(ถ้ามี)');
+  return `<div class="upc-loc-row">
+            <input type="time" id="longdistance-loc-time-${i}" class="upc-loc-time">
+            <input type="text" id="longdistance-loc-name-${i}" maxlength="200" placeholder="${ph}" class="upc-loc-name">
+          </div>`;
+}
+function addLongDistanceLocRow() {
+  const box = document.getElementById('longdistance-locations');
+  if (!box || longDistanceLocRowCount >= LONG_DISTANCE_LOC_MAX) return;
+  longDistanceLocRowCount++;
+  box.insertAdjacentHTML('beforeend', longDistanceLocRowHtml(longDistanceLocRowCount));
+  const btn = document.getElementById('longdistance-add-loc');
+  if (btn) btn.disabled = longDistanceLocRowCount >= LONG_DISTANCE_LOC_MAX;
+}
+// Rebuilds the rows and fills them from `locs` (a request being edited); pass [] for a blank form.
+function resetLongDistanceLocations(locs) {
+  const box = document.getElementById('longdistance-locations');
+  if (!box) return;
+  const list = (Array.isArray(locs) ? locs : []).filter(x => x && x.name).slice(0, LONG_DISTANCE_LOC_MAX);
+  box.innerHTML = '';
+  longDistanceLocRowCount = 0;
+  const rows = Math.max(LONG_DISTANCE_LOC_DEFAULT_ROWS, list.length);
+  for (let i = 0; i < rows; i++) addLongDistanceLocRow();
+  list.forEach((loc, i) => {
+    document.getElementById(`longdistance-loc-time-${i + 1}`).value = loc.time || '';
+    document.getElementById(`longdistance-loc-name-${i + 1}`).value = loc.name || '';
+  });
+}
+// Rows with a name only (a time on its own means nothing); time is optional per row.
+function readLongDistanceLocations() {
+  const locs = [];
+  for (let i = 1; i <= longDistanceLocRowCount; i++) {
+    const t = document.getElementById(`longdistance-loc-time-${i}`);
+    const n = document.getElementById(`longdistance-loc-name-${i}`);
+    const name = n ? String(n.value).trim() : '';
+    if (name) locs.push({ time: t ? String(t.value).trim() : '', name });
+  }
+  return locs;
+}
 function openLongDistanceModal(date) {
   initLongDistanceDatePicker();
+  resetLongDistanceLocations([]);
   const targetDate = resolveSelectableDate(date || businessDateStr(), canSubmitLongDistanceForDate);
   setLongDistanceDate(targetDate);
   document.getElementById('longdistance-mileage-start').value = '';
@@ -21251,6 +21309,7 @@ async function submitLongDistance() {
   if (blockIfObserver()) return;
   const date   = document.getElementById('longdistance-date').value;
   const reason = document.getElementById('longdistance-reason').value.trim();
+  const locations = readLongDistanceLocations();
   const mStart = parseFloat(document.getElementById('longdistance-mileage-start').value);
   const mEnd   = parseFloat(document.getElementById('longdistance-mileage-end').value);
   if (!date) { showToast(L('⚠️ Please specify the date', '⚠️ กรุณาระบุวันที่'), 'warning'); return; }
@@ -21273,6 +21332,8 @@ async function submitLongDistance() {
   const leaveData = {
     userId: currentUser.id, type: 'long-distance', dateFrom: date, dateTo: date, days: 0,
     mileageStart: mStart, mileageEnd: mEnd, distanceKm, longDistanceAllowance,
+    // 2026-12-23: optional stops. Sent when there are some, or when EDITING (an empty list then clears the old ones).
+    ...(locations.length || editingLeaveId ? { locations } : {}),
     reason: reason || '-', status: getInitialStatus('long-distance'), approvalRoute: getApprovalRouteForRequester('long-distance'), approver: null,
     submittedAt: fmtDateTime(new Date()), note: '',
   };
