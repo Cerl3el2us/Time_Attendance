@@ -70,7 +70,7 @@
 // is already bumped on every deploy that touches the front-end -- so this is the deploy round,
 // not a semantic version. The old code set a hardcoded 'v1.0.0' into `.sidebar-footer > div`,
 // an element that does not exist in index.html, so no version was ever actually displayed.
-const APP_BUILD = 234;
+const APP_BUILD = 235;
 function renderBuildLabel() {
   const el = document.getElementById('sidebar-build');
   if (el) el.textContent = 'Build ' + APP_BUILD;
@@ -16145,7 +16145,6 @@ function buildReportDetailTables(u, days, startStr, endStr, paid) {
   // 2026-09-24: includes paid Holiday Work OT (reportOtRecords).
   const otLeaves = canOTRpt ? reportOtRecords(u, startStr, endStr) : [];
   const pcRows = paidOf('personalcar');
-  const pcTotal = pcRows.reduce((sum, x) => sum + x.amount, 0);
 
   let html = '';
 
@@ -16186,12 +16185,15 @@ function buildReportDetailTables(u, days, startStr, endStr, paid) {
   }
 
   if (pcRows.length > 0) {
+    // 2026-12-23 (เจ้าของสั่ง): แสดงเป็นวันที่ใช้ + จำนวนครั้ง เหมือน Early/Late Night -- ไม่โชว์ยอด ฿ ในหน้ารายงาน
+    // (หน้านี้เปิดให้พนักงานทุกคนเห็น ยอดเงินรายคนอยู่ที่สลิปเท่านั้น)
+    const pcCountTotal = pcRows.reduce((sum, x) => sum + (x.points || 1), 0);
     const rows = pcRows.map(x=>
-      `<tr style="border-bottom:1px solid #f1f5f9"><td style="padding:9px 14px;font-weight:600">${fmtDate(new Date(x.date+'T12:00:00'))}</td><td style="padding:9px 14px;text-align:center;color:#854d0e;font-weight:700">฿${x.amount.toLocaleString()}</td><td style="padding:9px 14px;text-align:center;font-size:12px;color:#64748b">${escapeHtml(x.reason||'—')}</td></tr>`
+      `<tr style="border-bottom:1px solid #f1f5f9"><td style="padding:9px 14px;font-weight:600">${fmtDate(new Date(x.date+'T12:00:00'))}</td><td style="padding:9px 14px;text-align:center;color:#854d0e;font-weight:700">${x.points || 1} ${L('times','ครั้ง')}</td></tr>`
     ).join('');
-    html += `<div style="padding:10px 16px 6px;font-weight:700;font-size:13px;color:#854d0e;background:#fefce8;border-top:2px solid #e2e8f0;border-bottom:1px solid #fde68a">🚙 ${L('Personal Car','รถส่วนตัว')} — ${pcRows.length} ${L('times','ครั้ง')}</div>
-    <table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr style="background:#fffef0">${TH(L('Date','วันที่'),'#fde68a')}${THC(L('Amount','ยอด'),'#fde68a')}${THC(L('Reason','เหตุผล'),'#fde68a')}</tr></thead><tbody>${rows}</tbody>
-    <tfoot><tr style="background:#fefce8"><td style="padding:8px 14px;font-weight:700;color:#854d0e">${L('Total','รวม')}</td><td style="padding:8px 14px;text-align:center;font-weight:700;color:#854d0e">฿${pcTotal.toLocaleString()}</td><td></td></tr></tfoot></table>`;
+    html += `<div style="padding:10px 16px 6px;font-weight:700;font-size:13px;color:#854d0e;background:#fefce8;border-top:2px solid #e2e8f0;border-bottom:1px solid #fde68a">🚙 ${L('Personal Car','รถส่วนตัว')} — ${pcCountTotal} ${L('times','ครั้ง')}</div>
+    <table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr style="background:#fffef0">${TH(L('Date','วันที่'),'#fde68a')}${THC(L('Count','จำนวนครั้ง'),'#fde68a')}</tr></thead><tbody>${rows}</tbody>
+    <tfoot><tr style="background:#fefce8"><td style="padding:8px 14px;font-weight:700;color:#854d0e">${L('Total','รวม')}</td><td style="padding:8px 14px;text-align:center;font-weight:700;color:#854d0e">${pcCountTotal} ${L('times','ครั้ง')}</td></tr></tfoot></table>`;
   }
 
   return html;
