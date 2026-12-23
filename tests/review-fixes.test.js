@@ -216,6 +216,7 @@ test('broadcastLeaveUpdated: plain colleague sockets get LEAVE_DELETED {id} only
   const X = sandbox(SERVER_SRC, ['isHiddenFromColleaguesStatus', 'leaveVisibleToViewer', 'broadcastLeaveUpdated', 'toPublicLeaveProjection'], {
     clients: new Set([owner, colleague, manager, anon]), refreshWsViewers: () => {},
     PUBLIC_LEAVE_FIELDS: ['id', 'userId', 'type', 'status', 'dateFrom', 'dateTo', 'days', 'hourlyStart', 'hourlyEnd'],
+    PUBLIC_LEAVE_TYPE_FIELDS: { ot: ['otHours'] }, // 2026-12-23: the projection now also reads the per-type list
   });
   X.broadcastLeaveUpdated({ id: 42, userId: 5, type: 'ot', status: 'revoked', dateFrom: THU, reason: 'secret', revokeReason: 'x' });
   assert.deepStrictEqual(colleague.got, [{ type: 'LEAVE_DELETED', id: 42 }]);

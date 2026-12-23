@@ -70,7 +70,7 @@
 // is already bumped on every deploy that touches the front-end -- so this is the deploy round,
 // not a semantic version. The old code set a hardcoded 'v1.0.0' into `.sidebar-footer > div`,
 // an element that does not exist in index.html, so no version was ever actually displayed.
-const APP_BUILD = 235;
+const APP_BUILD = 236;
 function renderBuildLabel() {
   const el = document.getElementById('sidebar-build');
   if (el) el.textContent = 'Build ' + APP_BUILD;
@@ -9798,7 +9798,9 @@ function applyRolePermissions() {
   updateEarlyMorningEntryVisibility();
   updateAbroadEntryVisibility();
   if (role === 'user' || role === 'driver' || role === 'marketing') {
+    // 2026-12-23: .nav-admin ซ่อนทั้งกลุ่ม (ใบเงินเดือน/ส่วนการเงิน/วันหยุด) แต่ 'รายงาน' กับ 'สรุปวันลา' เปิดให้ทุกคน จึงเปิดคืนสองเมนูนี้
     document.querySelectorAll('.nav-admin').forEach(el => el.style.display = 'none');
+    ['reports', 'leave-summary'].forEach(pg => document.querySelectorAll(`.nav-item[data-page="${pg}"]`).forEach(el => el.style.display = ''));
     document.querySelectorAll('.nav-manager').forEach(el => el.style.display = 'none');
     document.querySelectorAll('.nav-approval').forEach(el => el.style.display = 'none');
     document.querySelectorAll('.nav-accounting-only').forEach(el => el.style.display = 'none');
@@ -9806,8 +9808,7 @@ function applyRolePermissions() {
     document.querySelectorAll('.nav-payslip').forEach(el => el.style.display = 'none');
     // Manager submits OT/leave/etc. too — keep My Requests (nav-staff-only) visible
     document.querySelectorAll('.nav-accounting-only').forEach(el => el.style.display = 'none');
-    // Company-wide leave summary is MD/Accounting only (navigateTo already blocks; hide nav too)
-    document.querySelectorAll('.nav-item[data-page="leave-summary"]').forEach(el => el.style.display = 'none');
+    // 2026-12-23 (เจ้าของสั่ง): สรุปวันลาเปิดให้ทุกคน รวมผู้จัดการ -- ไม่ซ่อนเมนูแล้ว
   } else if (role === 'md') {
     document.querySelectorAll('.nav-staff-only').forEach(el => el.style.display = 'none');
     document.querySelectorAll('.nav-no-md').forEach(el => el.style.display = 'none');
@@ -9920,7 +9921,8 @@ function navigateTo(page, opts) {
   // Match applyRolePermissions() nav visibility: staff must not reach admin pages via
   // console / stale localStorage ta_page even though API already strips salary/PII.
   const isStaffRole = viewRole === 'user' || viewRole === 'driver' || viewRole === 'marketing';
-  if (isStaffRole && ['reports', 'leave-summary', 'employees', 'holidays', 'approval', 'payroll-history'].includes(page)) {
+  // 2026-12-23 (เจ้าของสั่ง): reports + leave-summary เปิดให้พนักงานทุกคน (เห็นทุกอย่างแต่ไม่เห็นจำนวนเงิน) -- เหลือ 4 หน้านี้ที่ยังปิด
+  if (isStaffRole && ['employees', 'holidays', 'approval', 'payroll-history'].includes(page)) {
     showToast(L('⛔ This page is not available for your role', '⛔ หน้านี้ไม่เปิดสำหรับสิทธิ์ของคุณ'), 'danger');
     return;
   }
@@ -9932,7 +9934,7 @@ function navigateTo(page, opts) {
     showToast(L('⛔ This page is not available for your role', '⛔ หน้านี้ไม่เปิดสำหรับสิทธิ์ของคุณ'), 'danger');
     return;
   }
-  if (viewRole === 'manager' && (page === 'holidays' || page === 'payroll-history' || page === 'leave-summary')) {
+  if (viewRole === 'manager' && (page === 'holidays' || page === 'payroll-history')) {
     showToast(L('⛔ This page is not available for your role', '⛔ หน้านี้ไม่เปิดสำหรับสิทธิ์ของคุณ'), 'danger');
     return;
   }
@@ -15560,9 +15562,10 @@ function leaveSummaryMobileStack(bal) {
 // 2026-12-17 (เจ้าของสั่ง): พนักงานที่ได้สิทธิ์ Upcountry เปิดหน้านี้ดูของตัวเองได้ · ทุก role ที่ไม่ใช่
 // md/accounting/manager/superadmin เห็นเฉพาะของตัวเอง · ของเดิมปิดตาย user/driver/marketing ทั้งหมด
 // ผู้ที่ไม่มีสิทธิ์ Upcountry (เช่น คนขับตามตารางสิทธิ์จริง) ไม่เห็นเมนู ทำตามแบบ canSeeMileageSummary
+// 2026-12-23 (เจ้าของสั่ง "เปิดให้พนักงานทุกคนเห็น · เห็นทุกอย่างแค่ไม่เห็นจำนวนเงิน"): ทุก role เห็นหน้านี้
+// และเห็นของทุกคน (เดิม 2026-12-17 เห็นเฉพาะของตัวเอง) · หน้านี้ไม่มียอดเงินอยู่แล้ว · ยังคงเป็นฟังก์ชันเพื่อให้ด่านทุกจุดเรียกชื่อเดิม
 function canSeeUpcountrySummary(role) {
-  return ['md', 'accounting', 'manager', 'superadmin'].includes(role)
-    || isAllowanceEligible(APP_SETTINGS.allowanceEligibility, role, 'upcountry');
+  return !!role;
 }
 // 2026-12-17 (ผู้ตรวจอิสระ): ตอนเปิดแอป navigateTo(หน้าที่จำไว้) รันก่อนค่าตั้งสิทธิ์จริงโหลดเสร็จ ⇒ ด่านอ่านค่าเริ่มต้น
 // ซึ่งให้คนขับมีสิทธิ์ Upcountry ⇒ คนขับที่ค้างหน้าสรุปไว้ไม่เห็นเมนู แต่ยังค้างอยู่บนหน้านั้นหลังค่าจริงมา
@@ -15689,15 +15692,14 @@ function renderUpcountrySummary() {
   if (!box || !sel) return;
   const viewRole = effectiveRole();
   if (!canSeeUpcountrySummary(viewRole)) { box.innerHTML = ''; return; }
-  if (summaryNeedsPersonPicked(viewRole)) { box.innerHTML = summaryPickPersonHtml(); return; }
   const options = getPeriodOptions(12);
   const picked = parseInt(sel.value, 10) || 0;
   sel.innerHTML = options.map(o => `<option value="${o.index}">${o.label}${o.index === 0 ? '  ' + L('← Current Period', '← รอบปัจจุบัน') : ''}</option>`).join('');
   sel.value = String(picked);
   const { start, end } = getPeriodBounds(picked);
   const query = document.getElementById('ucs-search')?.value || '';
-  const onlyOwn = ['md', 'accounting', 'manager', 'superadmin'].includes(viewRole) ? null : currentUser.id;
-  const groups = upcountrySummaryGroups(DATA_LEAVES, DATA_USERS, localDateStr(start), localDateStr(end), query, onlyOwn);
+  // 2026-12-23 (เจ้าของสั่ง): ทุกคนเห็นของทุกคน (ไม่กรองเฉพาะของตัวเองแล้ว) · เซิร์ฟเวอร์ส่งใบของเพื่อนมาเฉพาะฟิลด์ที่ไม่ใช่เงิน/เหตุผล (toPublicLeaveProjection)
+  const groups = upcountrySummaryGroups(DATA_LEAVES, DATA_USERS, localDateStr(start), localDateStr(end), query, null);
   ['person', 'date'].forEach(v => document.getElementById('ucs-view-' + v)?.setAttribute('aria-pressed', String(v === upcountrySummaryView)));
   box.innerHTML = groups.length
     ? (upcountrySummaryView === 'date' ? upcountrySummaryDateHtml(upcountrySummaryByDate(groups)) : upcountrySummaryHtml(groups, !!query.trim()))
@@ -15786,7 +15788,6 @@ function printSummaryList(listId) {
 }
 
 function renderLeaveSummary() {
-  if (!isMdAccountingView()) return;
   const tbody = document.getElementById('leave-summary-tbody');
   if (!tbody) return;
   syncLeaveSummaryYearDropdown();
@@ -15865,7 +15866,6 @@ function leaveSummaryGroupHtml(cfg, leaves) {
 }
 
 function showLeaveSummaryDetail(userId) {
-  if (!isMdAccountingView()) return;
   const u = DATA_USERS.find(x => x.id === userId);
   const modal = document.getElementById('leave-summary-detail-modal');
   const body = document.getElementById('leave-summary-detail-body');

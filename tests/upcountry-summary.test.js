@@ -96,14 +96,14 @@ test('หน้าและเมนูมีอยู่จริง · ไม�
   assert.ok(/!canSeeUpcountrySummary\(viewRole\)\) \{ box\.innerHTML = ''/.test(APP), 'หน้าเรนเดอร์ไม่เช็กสิทธิ์');
 });
 
-test('canSeeUpcountrySummary: ผู้บริหารเห็นเสมอ · ที่เหลือตามตารางสิทธิ์ Upcountry', () => {
+// 2026-12-23 (เจ้าของสั่ง "เปิดให้พนักงานทุกคนเห็น"): ทุก role เห็นหน้านี้ ไม่ขึ้นกับตารางสิทธิ์ Upcountry อีกต่อไป
+// (ตารางสิทธิ์ยังใช้กับปุ่ม "ยื่น Upcountry" แต่ไม่ใช้กับการดูสรุป)
+test('canSeeUpcountrySummary: ทุก role เห็น ไม่ว่าตารางสิทธิ์ Upcountry จะเป็นอย่างไร', () => {
   const ctx = load('canSeeUpcountrySummary', 'isAllowanceEligible');
-  ctx.DEFAULT_ALLOWANCE_ELIGIBILITY = { upcountry: ['md', 'manager', 'user', 'driver'] };
+  ctx.DEFAULT_ALLOWANCE_ELIGIBILITY = { upcountry: [] };
   const all = ['md', 'accounting', 'manager', 'superadmin', 'user', 'driver', 'marketing'];
-  ctx.APP_SETTINGS = { allowanceEligibility: { upcountry: ['manager', 'user'] } }; // ค่าจริงบนระบบ 2026-12-17
-  assert.deepStrictEqual(all.map(ctx.canSeeUpcountrySummary), [true, true, true, true, true, false, false]);
-  ctx.APP_SETTINGS = { allowanceEligibility: { upcountry: ['driver'] } };
-  assert.deepStrictEqual(all.map(ctx.canSeeUpcountrySummary), [true, true, true, true, false, true, false]);
+  ctx.APP_SETTINGS = { allowanceEligibility: { upcountry: [] } };
+  assert.deepStrictEqual(all.map(ctx.canSeeUpcountrySummary), all.map(() => true));
 });
 
 test('onlyUserId: ได้เฉพาะของคนนั้น แม้ค้นด้วยชื่อสถานที่ของอีกคน', () => {
@@ -139,12 +139,11 @@ function renderAs(role, userId, extra) {
   ctx.renderUpcountrySummary();
   return els['ucs-list'].innerHTML;
 }
-test('renderUpcountrySummary: พนักงานที่ได้สิทธิ์เห็นเฉพาะของตัวเอง · ผู้จัดการเห็นทุกคน · role ไม่มีสิทธิ์ได้หน้าว่าง', () => {
-  const own = renderAs('user', 1);
-  assert.ok(own.includes('ของสมหญิง') && !own.includes('ของสมชาย'), 'พนักงานเห็นของคนอื่น');
-  const mgr = renderAs('manager', 99);
-  assert.ok(mgr.includes('ของสมหญิง') && mgr.includes('ของสมชาย'), 'ผู้จัดการไม่เห็นทุกคน');
-  assert.strictEqual(renderAs('driver', 2), '', 'คนขับ (ไม่มีสิทธิ์) ต้องไม่เห็นอะไร');
+test('renderUpcountrySummary: ทุก role (รวมพนักงาน/คนขับ) เห็นของทุกคน (เจ้าของสั่ง 2026-12-23)', () => {
+  for (const [role, id] of [['user', 1], ['driver', 2], ['marketing', 3], ['manager', 99]]) {
+    const out = renderAs(role, id);
+    assert.ok(out.includes('ของสมหญิง') && out.includes('ของสมชาย'), `${role} ต้องเห็นของทุกคน`);
+  }
 });
 
 // 2026-12-17 (ผู้ตรวจอิสระ): ตอนเปิดแอป applyRolePermissions() รันก่อนค่าตั้งจริงโหลดเสร็จ จึงใช้ค่าเริ่มต้นที่ให้
@@ -159,7 +158,7 @@ test('leaveSummaryPageIfNotAllowed: หลังโหลดค่าตั้�
     ctx.leaveSummaryPageIfNotAllowed();
     return calls;
   };
-  assert.deepStrictEqual(run('upcountry-summary', 'driver', ['manager', 'user']), ['checkin']);
+  assert.deepStrictEqual(run('upcountry-summary', 'driver', ['manager', 'user']), []); // 2026-12-23: เปิดทุก role
   assert.deepStrictEqual(run('upcountry-summary', 'user', ['manager', 'user']), []);
   assert.deepStrictEqual(run('upcountry-summary', 'accounting', []), []);
   assert.deepStrictEqual(run('mileage-summary', 'user', ['user']), ['checkin']);
@@ -171,13 +170,11 @@ test('leaveSummaryPageIfNotAllowed: หลังโหลดค่าตั้�
 
 // 2026-12-17 (ผู้ตรวจอิสระข้อ 2 · เจ้าของสั่งแก้): superadmin สลับดู role พนักงาน/คนขับ/การตลาดโดยไม่เลือกคน ⇒ ตัวกรอง "ของตัวเอง"
 // ใช้ไอดีของ superadmin ซึ่งไม่มีรายการ ⇒ หน้าว่างโดยไม่บอกเหตุผล · ต้องขึ้นข้อความให้ไปเลือกคนในช่อง "ดูเป็น"
-test('superadmin ดูแทน role พนักงานโดยไม่เลือกคน ได้ข้อความให้เลือกคน ไม่ใช่หน้าว่างเฉยๆ', () => {
+test('superadmin ดูแทน role พนักงานโดยไม่เลือกคน เห็นของทุกคนเหมือนพนักงานจริง (ไม่ต้องเลือกคนแล้ว)', () => {
   const sa = { isSuperAdmin: () => true, isImpersonatingPerson: () => false };
-  assert.ok(renderAs('user', 99, sa).includes('ucs-pick-person'), 'ไม่มีข้อความให้เลือกคน');
-  assert.ok(!renderAs('manager', 99, sa).includes('ucs-pick-person'), 'role ที่เห็นทุกคนไม่ควรถูกขอให้เลือกคน');
-  const picked = renderAs('user', 1, { isSuperAdmin: () => true, isImpersonatingPerson: () => true });
-  assert.ok(picked.includes('ของสมหญิง') && !picked.includes('ucs-pick-person'), 'เลือกคนแล้วต้องเห็นของคนนั้น');
-  assert.ok(!renderAs('user', 1).includes('ucs-pick-person'), 'พนักงานจริงต้องไม่เห็นข้อความนี้');
+  const out = renderAs('user', 99, sa);
+  assert.ok(!out.includes('ucs-pick-person'), 'หน้านี้ไม่ต้องขอให้เลือกคนแล้ว');
+  assert.ok(out.includes('ของสมหญิง') && out.includes('ของสมชาย'));
 });
 
 // ข้อ 1: สลับ role/คนตอนอยู่หน้าสรุป ⇒ navigateTo ของ role ใหม่ปฏิเสธแล้ว return ทิ้งหน้าเก่าค้าง ⇒ ต้องเด้งออกก่อน navigateTo

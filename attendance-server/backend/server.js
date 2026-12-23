@@ -3813,11 +3813,9 @@ function handleGetCheckinTimeEdits(req, res) {
   if (all === null) return res.status(503).json({ success: false, message: CHECKIN_EDITS_UNAVAILABLE });
   // An employee sees the corrections on their OWN days -- the corrected time is their attendance,
   // so hiding it from them would mean the page shows a number they cannot account for.
-  if (isLeaveFullAccess(live)) return res.json({ success: true, edits: all });
-  const prefix = `${live.id}_`;
-  const own = {};
-  Object.keys(all).forEach(k => { if (k.startsWith(prefix)) own[k] = all[k]; });
-  return res.json({ success: true, edits: own });
+  // 2026-12-23 (owner): everyone gets the day-by-day corrections, but a colleague's come without the
+  // reason / who / history (toPublicCheckinEdit) -- see the note above toPublicLeaveProjection.
+  return res.json({ success: true, edits: scopeKeyedStoreForViewer(all, live, isLeaveFullAccess(live), toPublicCheckinEdit) });
 }
 function handlePutCheckinTimeEdit(req, res) {
   try {
@@ -3915,11 +3913,8 @@ function handleGetCheckoutReviews(req, res) {
   if (!live) return res.status(403).json({ success: false, message: 'Forbidden' });
   const all = readCheckoutReviews();
   if (all === null) return res.status(503).json({ success: false, message: CHECKOUT_REVIEWS_UNAVAILABLE });
-  if (isLeaveFullAccess(live)) return res.json({ success: true, reviews: all });
-  const prefix = `${live.id}_`;
-  const own = {};
-  Object.keys(all).forEach(k => { if (k.startsWith(prefix)) own[k] = all[k]; });
-  return res.json({ success: true, reviews: own });
+  // 2026-12-23 (owner): see handleGetCheckinTimeEdits -- decision + time only for a colleague's day.
+  return res.json({ success: true, reviews: scopeKeyedStoreForViewer(all, live, isLeaveFullAccess(live), toPublicCheckoutReview) });
 }
 // Accounting/MD Allow / Deny / clear (decision:null) a web check-out at/after the Late Night time.
 // requireRole('md','accounting') already refuses observers/inactive accounts (superadmin inherits,
@@ -4167,11 +4162,8 @@ function handleGetMorningReviews(req, res) {
   if (!live) return res.status(403).json({ success: false, message: 'Forbidden' });
   const all = readMorningReviews();
   if (all === null) return res.status(503).json({ success: false, message: MORNING_REVIEWS_UNAVAILABLE });
-  if (isLeaveFullAccess(live)) return res.json({ success: true, reviews: all });
-  const prefix = `${live.id}_`;
-  const own = {};
-  Object.keys(all).forEach(k => { if (k.startsWith(prefix)) own[k] = all[k]; });
-  return res.json({ success: true, reviews: own });
+  // 2026-12-23 (owner): decision + time only for a colleague's day (no reason, reviewer or door-scan places).
+  return res.json({ success: true, reviews: scopeKeyedStoreForViewer(all, live, isLeaveFullAccess(live), toPublicMorningReview) });
 }
 // Accounting/MD Allow / Deny / clear (decision:null) a flagged morning. Never on one's own record;
 // never in a locked / Accounting-confirmed / MD-approved period, including a clear. The check-in
@@ -4338,31 +4330,11 @@ function stripSensitiveSettingsForRole(settings, live) {
   delete out.cfExpiryRemindersSent;
   delete out.absenceReminderLastSent;   // 2026-12-23: รหัสพนักงาน -> วันที่ถูกเตือนขาดงาน · พนักงานคนอื่นห้ามเห็นว่าใครถูกเตือน
   delete out.cfRunOverdueRemindersSent;
-  if (out.leaveCarryForward && live) {
-    const year = bangkokYmd().y;
-    const mine = {};
-    for (const y of [year, year + 1]) {
-      for (const k of [`${y}_${live.id}`, `comp_${y}_${live.id}`]) {
-        if (out.leaveCarryForward[k] !== undefined) mine[k] = out.leaveCarryForward[k];
-      }
-    }
-    out.leaveCarryForward = mine;
-  } else if (out.leaveCarryForward) {
-    out.leaveCarryForward = {};
-  }
-  if (out.leaveOpeningUsed && live) {
-    const year = bangkokYmd().y;
-    const mine = {};
-    for (const y of [year, year + 1]) {
-      for (const type of ['annual', 'sick', 'business']) {
-        const k = `${y}_${live.id}_${type}`;
-        if (out.leaveOpeningUsed[k] !== undefined) mine[k] = out.leaveOpeningUsed[k];
-      }
-    }
-    out.leaveOpeningUsed = mine;
-  } else if (out.leaveOpeningUsed) {
-    out.leaveOpeningUsed = {};
-  }
+  // 2026-12-23 (owner: the Leave Summary page is open to every employee, "see everything, just not the
+  // money"): the carried-forward days and the days used before go-live are DAY COUNTS, and the page cannot
+  // show a colleague's annual-leave balance without them -- it would silently show too little left. They
+  // used to be cut down to the caller's own current/next-year keys here. Kept private: the edit AUDIT above
+  // (it names who changed whose balance) and the run log.
   return out;
 }
 app.get('/api/settings', (req, res) => {
@@ -6190,10 +6162,56 @@ function isApprovalDelegationActiveForType(type) {
 // projection for everyone else's -- deliberately WITHOUT `reason`/`note`/`attachment` per user
 // decision 2026-08-13 (stricter than keeping the Today-on-Leave popup's reason display; that popup
 // now only shows type/dates for a non-privileged viewer, see openTodayLeaveModal() in app.js).
-const PUBLIC_LEAVE_FIELDS = ['id', 'userId', 'type', 'status', 'dateFrom', 'dateTo', 'days', 'hourlyStart', 'hourlyEnd'];
+// 2026-12-23 (owner): the Reports / Leave Summary / Upcountry Summary pages are open to every employee
+// -- "see everything, just not the money". Those pages recompute each colleague's counts from the same
+// records the payroll engine reads, so a colleague's record must carry the NON-money fields of its own
+// type (OT hours, Upcountry places, holiday-work times, late-out time, early-morning tier, a time
+// correction's times). Still never sent to a colleague: reason / note / attachment (the 2026-08-13
+// decision above stands), anything money (personalCarRate, longDistanceAllowance), approver data.
+// An ALLOW-list per type, not a deny-list: a field added to a record tomorrow stays private until
+// someone lists it here. Guard: tests/colleague-projection.test.js. WS broadcasts use this too, and
+// that socket is authenticated (handleWsConnection), so the wider shape reaches signed-in staff only.
+const PUBLIC_LEAVE_FIELDS = ['id', 'userId', 'type', 'status', 'dateFrom', 'dateTo', 'days', 'hourlyStart', 'hourlyEnd', 'timePart', 'approver'];
+const PUBLIC_LEAVE_TYPE_FIELDS = {
+  upcountry: ['locations'],
+  'holiday-work': ['workStartTime', 'workEndTime', 'locations', 'compensationMode', 'otHours20', 'otHours30'],
+  ot: ['otEndTime', 'otHours', 'otMultiplier', 'isDriverOT', 'otHours20', 'otHours30'],
+  'late-out': ['lateOutTime'],
+  'early-morning': ['earlyMorningTier'],
+  'time-correction': ['correctionField', 'originalTime', 'correctedTime'],
+};
 function toPublicLeaveProjection(l) {
   const out = {};
   PUBLIC_LEAVE_FIELDS.forEach(f => { if (f in l) out[f] = l[f]; });
+  (PUBLIC_LEAVE_TYPE_FIELDS[l.type] || []).forEach(f => { if (f in l) out[f] = l[f]; });
+  return out;
+}
+// 2026-12-23 (owner): MD/Accounting's per-day decisions (a corrected check-in, an allowed/denied late
+// check-out or early morning) change a colleague's Early/Late-Night counts. If a plain employee did not
+// see them, the Reports page would show them a different number from the one Accounting sees. They get
+// the decision and the time -- never the reason, the reviewer, the history or the door-scan places.
+function toPublicCheckinEdit(e) {
+  const out = {};
+  ['checkIn', 'rawCheckIn'].forEach(f => { if (e && f in e) out[f] = e[f]; });
+  return out;
+}
+function toPublicCheckoutReview(r) {
+  const out = {};
+  ['decision', 'checkOut', 'rawCheckOut'].forEach(f => { if (r && f in r) out[f] = r[f]; });
+  return out;
+}
+function toPublicMorningReview(r) {
+  const out = {};
+  ['decision', 'checkIn'].forEach(f => { if (r && f in r) out[f] = r[f]; });
+  return out;
+}
+// Keys look like `${userId}_${date}`. Full access: everything. Everyone else: own entries whole,
+// everyone else's through `project`.
+function scopeKeyedStoreForViewer(all, live, fullAccess, project) {
+  if (fullAccess) return all;
+  const prefix = `${live.id}_`;
+  const out = {};
+  Object.keys(all).forEach(k => { out[k] = k.startsWith(prefix) ? all[k] : project(all[k]); });
   return out;
 }
 app.get('/api/leaves', (req, res) => {
