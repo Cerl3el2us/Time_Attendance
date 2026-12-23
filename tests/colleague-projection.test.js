@@ -95,6 +95,19 @@ test('Long Distance / รถส่วนตัว: ไม่มียอดเ�
   assert.ok(!('personalCarRate' in ctx.leaf(rec('personal-car'))));
 });
 
+// Opus review 2026-12-23: หน้ารายงานนับ Long Distance จาก longDistanceAllowance>0 ซึ่งเป็นเงินที่ถูกตัด
+// ⇒ พนักงานเห็น "—" ของคนขับ · ส่งเป็นธง จริง/เท็จ (ไม่ใช่ตัวเงิน) แทน
+test('Long Distance: ส่งธง longDistancePaid (จริงเมื่อมีเบี้ยเลี้ยง) โดยไม่ส่งยอดเงิน', () => {
+  const paid = ctx.leaf(rec('long-distance', { distanceKm: 120 }));
+  assert.strictEqual(paid.longDistancePaid, true);
+  assert.ok(!('longDistanceAllowance' in paid));
+  assert.strictEqual(ctx.leaf(rec('long-distance', { longDistanceAllowance: 0 })).longDistancePaid, false);
+  assert.ok(!('longDistancePaid' in ctx.leaf(rec('sick'))), 'ธงนี้มีเฉพาะใบ long-distance');
+});
+test('ธงสิทธิ์รถส่วนตัวรายคน (personalCarEligible) อยู่ในฟิลด์สาธารณะของพนักงาน', () => {
+  assert.ok(/const PUBLIC_USER_FIELDS = \[[^\]]*'personalCarEligible'/.test(SERVER_SRC));
+});
+
 console.log('\nการรีวิว/แก้เวลาของ MD/บัญชี: ส่งให้ทุกคนแต่ตัดข้อความส่วนตัว');
 test('แก้เวลาเข้า: เหลือแค่เวลา (ไม่มีเหตุผล/ประวัติ/ชื่อผู้แก้)', () => {
   const out = ctx.edit({ checkIn: '08:30', rawCheckIn: '09:10', reason: 'ลืมสแกน', by: 'X', byId: 3, at: 't', history: [{ reason: 'a' }] });

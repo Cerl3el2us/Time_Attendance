@@ -2137,7 +2137,10 @@ app.post('/api/hikvision/event', hikAuth, webScanLimiter, withEventsLock((req, r
 // the over-exposure this fix removes; those fields will now render as "-" for manager viewing a
 // colleague, which is the intended fix, not a regression -- salary/bank were already gated
 // separately by canSeeSalary in that same modal.)
-const PUBLIC_USER_FIELDS = ['id', 'employeeNo', 'username', 'name', 'facePhoto', 'role', 'dept', 'position', 'active', 'isObserver', 'annualLeave', 'sickLeave', 'businessLeave', 'startDate'];
+const PUBLIC_USER_FIELDS = ['id', 'employeeNo', 'username', 'name', 'facePhoto', 'role', 'dept', 'position', 'active', 'isObserver', 'annualLeave', 'sickLeave', 'businessLeave', 'startDate',
+  // 2026-12-23: a yes/no flag (not money). The Reports page needs it to count a colleague's Personal Car days
+  // the same way Accounting sees them (computePayroll/approvedPC require it).
+  'personalCarEligible'];
 function toPublicUserProjection(u) {
   const out = {};
   PUBLIC_USER_FIELDS.forEach(f => { if (f in u) out[f] = u[f]; });
@@ -6167,7 +6170,7 @@ function isApprovalDelegationActiveForType(type) {
 // records the payroll engine reads, so a colleague's record must carry the NON-money fields of its own
 // type (OT hours, Upcountry places, holiday-work times, late-out time, early-morning tier, a time
 // correction's times). Still never sent to a colleague: reason / note / attachment (the 2026-08-13
-// decision above stands), anything money (personalCarRate, longDistanceAllowance), approver data.
+// decision above stands), anything money (personalCarRate, longDistanceAllowance). The approver NAME is sent (Leave Summary shows it).
 // An ALLOW-list per type, not a deny-list: a field added to a record tomorrow stays private until
 // someone lists it here. Guard: tests/colleague-projection.test.js. WS broadcasts use this too, and
 // that socket is authenticated (handleWsConnection), so the wider shape reaches signed-in staff only.
@@ -6184,6 +6187,9 @@ function toPublicLeaveProjection(l) {
   const out = {};
   PUBLIC_LEAVE_FIELDS.forEach(f => { if (f in l) out[f] = l[f]; });
   (PUBLIC_LEAVE_TYPE_FIELDS[l.type] || []).forEach(f => { if (f in l) out[f] = l[f]; });
+  // The Reports page counts a Long Distance day only when it paid an allowance (isPaidLongDistance reads
+  // longDistanceAllowance > 0). The amount stays private; only the yes/no goes out (Opus review 2026-12-23).
+  if (l.type === 'long-distance') out.longDistancePaid = Number(l.longDistanceAllowance) > 0;
   return out;
 }
 // 2026-12-23 (owner): MD/Accounting's per-day decisions (a corrected check-in, an allowed/denied late

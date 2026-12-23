@@ -70,7 +70,7 @@
 // is already bumped on every deploy that touches the front-end -- so this is the deploy round,
 // not a semantic version. The old code set a hardcoded 'v1.0.0' into `.sidebar-footer > div`,
 // an element that does not exist in index.html, so no version was ever actually displayed.
-const APP_BUILD = 236;
+const APP_BUILD = 237;
 function renderBuildLabel() {
   const el = document.getElementById('sidebar-build');
   if (el) el.textContent = 'Build ' + APP_BUILD;
@@ -4539,7 +4539,8 @@ function autoMileageCancelBlockCode(l) {
 // 2026-12-13 (ตรวจบั๊ก): "Long Distance กี่ครั้ง" นับเฉพาะวันที่ได้เบี้ย ตรงกับสลิปเงินเดือน
 // ของเดิมนับทุกใบที่ approved ซึ่งตอนนี้รวมใบบันทึกเลขไมล์ที่ไม่มีเงินด้วย
 function isPaidLongDistance(l) {
-  return l.longDistanceAllowance > 0;
+  // longDistancePaid: a colleague's record carries only this yes/no (the amount is private) -- 2026-12-23
+  return l.longDistanceAllowance > 0 || l.longDistancePaid === true;
 }
 function isLegacyAutoApprovedPersonalCar(l) {
   return !!(l && l.type === 'personal-car' && l.status === 'approved' && !l.approver);
