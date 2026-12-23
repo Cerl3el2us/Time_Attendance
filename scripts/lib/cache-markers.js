@@ -91,6 +91,7 @@ const GUARDED = [
       'attendance/manifest.json',
       'attendance/images/logo-short.jpg',
       'attendance/images/logo-long.png',
+      'attendance/images/logo-tb-192.png',
       'attendance/images/icon-192.png',
       'attendance/images/icon-512.png',
       // 2026-12-23: ชุดไอคอน TB ใหม่ (ต้องตรงกับ SHELL_URLS ใน sw.js -- เทสต์ cache-buster-bump เทียบสองรายการนี้)

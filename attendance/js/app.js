@@ -70,7 +70,7 @@
 // is already bumped on every deploy that touches the front-end -- so this is the deploy round,
 // not a semantic version. The old code set a hardcoded 'v1.0.0' into `.sidebar-footer > div`,
 // an element that does not exist in index.html, so no version was ever actually displayed.
-const APP_BUILD = 233;
+const APP_BUILD = 234;
 function renderBuildLabel() {
   const el = document.getElementById('sidebar-build');
   if (el) el.textContent = 'Build ' + APP_BUILD;
@@ -14209,7 +14209,7 @@ function renderLeaveBalanceCard(type, emoji, label, u, maxDays) {
 // helpers -- `prefix` is 'my' (an employee editing their own) or 'emp' (MD/Accounting editing
 // someone's from the employee modal). Nothing here talks to the door scanner: the endpoint writes
 // a file and users[].facePhoto and stops there, so the enrolled face stays as it is.
-const PHOTO_PLACEHOLDER = 'images/logo-short.jpg';
+const PHOTO_PLACEHOLDER = 'images/logo-tb-192.png';
 function setPhotoPreview(prefix, facePhoto) {
   const img = document.getElementById(`${prefix}-photo-preview`);
   if (!img) return;
