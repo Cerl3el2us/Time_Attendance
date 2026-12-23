@@ -30,11 +30,12 @@ function constLine(src, name) {
   return m[0];
 }
 const CONSTS = ['LUNCH_START_MIN', 'LUNCH_END_MIN', 'STD_END_MIN', 'HALFDAY_TOL_MIN', 'PM_HALFDAY_LATEST_START_MIN', 'BUSINESS_DAY_START_MINS'];
-const SHARED_FNS = ['leaveDayCoverage', 'mergeAdjacentHourlyLeaves', 'absenceForDay', 'lateReferenceMin',
+const SHARED_FNS = ['leaveDayCoverage', 'mergeAdjacentHourlyLeaves', 'absenceForDay', 'absenceRulesOn', 'lateReferenceMin',
   'lateNightCheckoutMins', 'isFullDayPersonalLeaveStatus', 'generatePeriodDays'];
 
 const TODAY = '2027-01-12';                       // วันอังคาร ตอน 10:00 เวลาไทย
-const SETTINGS = { workSchedule: { standardStartHour: 8, standardStartMinute: 30 } };
+const POLICY_ON = { enabled: true, effectiveFromPeriod: '20261221' };
+const SETTINGS = { workSchedule: { standardStartHour: 8, standardStartMinute: 30 }, absenceDeductPolicy: POLICY_ON };
 const p2 = n => String(n).padStart(2, '0');
 const ymdStr = d => `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
 
@@ -48,7 +49,7 @@ function run(side, world, dateStr) {
   const ctx = { ...common, HHMM_RE: /^([01]\d|2[0-3]):[0-5]\d$/ };
   if (side === 'client') {
     Object.assign(ctx, {
-      APP_SETTINGS: SETTINGS, DATA_LEAVES: world.leaves, DATA_USERS: [world.user], currentUser: world.user,
+      APP_SETTINGS: { ...SETTINGS, ...(world.settings || {}) }, DATA_LEAVES: world.leaves, DATA_USERS: [world.user], currentUser: world.user,
       DATA_HOLIDAYS: [], DATA_CHECKOUT_REVIEWS: {}, DATA_MORNING_REVIEWS: {},
       attKey: (u, d) => `${u}|${d}`, localDateStr: ymdStr,
       attendanceLog: Object.fromEntries(Object.entries(att).map(([d, r]) => [`${world.user.id}|${d}`, r])),
@@ -70,7 +71,7 @@ function run(side, world, dateStr) {
   const rows = side === 'client'
     ? ctx.gpd(d0, d0, true, world.user.id)
     : ctx.gpd(d0, d0, true, world.user, Object.fromEntries(Object.entries(att).map(([d, r]) => [d, r])),
-        world.leaves, SETTINGS, {}, {});
+        world.leaves, { ...SETTINGS, ...(world.settings || {}) }, {}, {});
   return rows[0];
 }
 
@@ -159,6 +160,32 @@ for (const side of ['client', 'server']) {
   test('เช็กเอาต์ข้ามเที่ยงคืนไม่ถูกมองว่าไม่กลับมา (R4)', () => {
     const r = abs({ leaves: [lv('annual', '13:30', '15:30')], att: scanned('08:25', '01:00') });
     assert.strictEqual(r.absentMinutes, 0);
+  });
+
+  console.log(`${side}: ก่อนวันที่มีผล / ปิดค่าตั้ง ต้องเหมือนเดิมทุกอย่าง`);
+  const OLD_DAY = '2026-12-14';          // วันจันทร์ก่อน 2026-12-21
+  const lvOld = (type, from, to) => ({ id: nextId++, userId: 7, type, status: 'approved', dateFrom: OLD_DAY, dateTo: OLD_DAY, days: 0, hourlyStart: from, hourlyEnd: to });
+  test('ก่อนวันที่มีผล: ไม่มีชั่วโมงขาด แม้ไม่สแกนเลย', () => {
+    assert.strictEqual(abs({}, OLD_DAY).absentMinutes, 0);
+  });
+  test('ก่อนวันที่มีผล: พักร้อนครึ่งเช้าไม่สแกน = ลาเต็มวันตามกฎเดิม (ไม่ใช่ขาด)', () => {
+    const r = abs({ leaves: [lvOld('annual', '08:30', '13:30')] }, OLD_DAY);
+    assert.strictEqual(r.status, 'leave-annual'); assert.strictEqual(r.absentMinutes, 0);
+  });
+  test('ก่อนวันที่มีผล: ใบ am ล้างสายให้ไม่ว่ามากี่โมง (กฎเดิม)', () => {
+    const r = abs({ leaves: [lvOld('annual', '08:30', '13:30')], att: { [OLD_DAY]: { checkIn: '15:00', checkOut: '17:40', status: 'late' } } }, OLD_DAY);
+    assert.strictEqual(r.status, 'present');
+  });
+  test('ปิดค่าตั้ง (enabled=false): พฤติกรรมเดิมแม้เป็นวันหลังวันที่มีผล', () => {
+    const r = abs({ settings: { absenceDeductPolicy: { enabled: false, effectiveFromPeriod: '20261221' } }, leaves: [lv('annual', '08:30', '13:30')] });
+    assert.strictEqual(r.status, 'leave-annual'); assert.strictEqual(r.absentMinutes, 0);
+  });
+  test('ไม่มีค่าตั้งเลย: พฤติกรรมเดิม (ไม่เปลี่ยนผลของระบบที่ยังไม่ได้ตั้งค่า)', () => {
+    const r = abs({ settings: { absenceDeductPolicy: undefined }, leaves: [lv('annual', '08:30', '13:30')] });
+    assert.strictEqual(r.status, 'leave-annual'); assert.strictEqual(r.absentMinutes, 0);
+  });
+  test('วันที่มีผลวันแรก (2026-12-21) เริ่มนับ', () => {
+    assert.strictEqual(abs({}, '2026-12-21').absentMinutes, 480);
   });
 
   console.log(`${side}: ลาครึ่งเช้า มาสาย`);

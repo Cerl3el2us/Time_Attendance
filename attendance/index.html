@@ -849,6 +849,12 @@
                   <span class="item" id="payslip-lbl-pit">Personal Income Tax (PIT)<span class="detail" id="payslip-lbl-pit-detail">หัก ณ ที่จ่าย</span></span>
                   <span class="amount minus" id="payslip-pit">—</span>
                 </div>
+                <!-- 2026-12-23 (เจ้าของสั่ง): หักเงินเดือนจากการขาดงาน -- อยู่ฝั่งเดียวกับ SSF/PVD/PIT · แถวโชว์เฉพาะ
+                     เมื่อมียอดหัก (เหมือนโบนัส) ข้อความใส่โดย renderPayslip() -->
+                <div class="pay-row" id="payslip-absence-row" style="display:none">
+                  <span class="item" id="payslip-lbl-absence">Absence deduction<span class="detail" id="payslip-absence-detail"></span></span>
+                  <span class="amount minus" id="payslip-absence">—</span>
+                </div>
                 <div class="table-total-row">
                   <span id="payslip-lbl-total-deduct" data-en="TOTAL DEDUCTIONS">TOTAL DEDUCTIONS</span>
                   <span id="payslip-total-deduct">—</span>
@@ -919,6 +925,7 @@
                   <th id="fin-th-diligence" class="col-hide-mobile" style="text-align:center" title="แก้ไขได้เฉพาะ role Driver — ปิดได้ถ้าการมาทำงานรอบนั้นไม่เข้าเงื่อนไข role อื่นจะจ่ายอัตโนมัติเสมอ" data-en-title="Only editable for Drivers — toggle off if attendance that period doesn't qualify. Other roles always get it paid automatically.">เบี้ยขยันรอบนี้</th>
                   <th class="col-hide-mobile" style="text-align:right;color:#dc2626">SSF (฿)</th>
                   <th class="col-hide-mobile" style="text-align:right;color:#dc2626">PVD (฿)</th>
+                  <th id="fin-th-absence" class="col-hide-mobile" style="text-align:right;color:#dc2626" data-en="Absence (฿)" title="หักเงินเดือนจากการขาดงาน (ฐาน ÷ 30 ÷ 8 ต่อชั่วโมง)" data-en-title="Salary deduction for absence (base ÷ 30 ÷ 8 per hour)">หักขาดงาน (฿)</th>
                   <th id="fin-th-tax" style="text-align:right;color:#b45309" title="ประมาณอัตโนมัติจากเงินเดือนพื้นฐานเท่านั้น (ไม่รวมโบนัส) แก้ไขได้ — Accounting ปรับเป็นยอดหักจริงได้" data-en-title="Auto-estimated from base pay only (excludes bonus). Editable — Accounting can override with the actual withholding amount.">ภาษี ณ ที่จ่าย (฿)</th>
                   <th id="fin-th-net" style="text-align:right;color:var(--primary)">สุทธิ (฿)</th>
                   <th id="fin-th-status" style="text-align:center">สถานะ</th>
@@ -2920,6 +2927,6 @@
   <script src="https://cdn.jsdelivr.net/npm/flatpickr@4.6.13/dist/l10n/ja.js" integrity="sha384-mKor8U8jwukUkfxaFPCsxKF9S62PXq4gG7zcZ5yQ2x3KL1msprJZeFlKFEDeeb5V" crossorigin="anonymous"></script>
   <script src="https://cdn.jsdelivr.net/npm/flatpickr@4.6.13/dist/l10n/th.js" integrity="sha384-E6OVFg1zUc/pckGxry0YZ6VeZ1E17l7Jl8ZQx58jbEfxxkz9LqknQhiIrA9zg/8b" crossorigin="anonymous"></script>
 
-<script src="js/app.js?v=20261223c"></script>
+<script src="js/app.js?v=20261223d"></script>
 </body>
 </html>

@@ -292,6 +292,10 @@ function buildPayslipWorkbook({ companyInfo, user, calc, fin, period, attendance
     ['Social Security Fund (SSF)', calc.ssf || 0],
     ['Provident Fund (PVD)', calc.pvd || 0],
     ['Personal Income Tax (PIT)', fin.pit || 0],
+    // 2026-12-23 (เจ้าของสั่ง): หักเงินเดือนจากการขาดงาน -- ต่างจาก SSF/PVD/PIT ตรงที่เป็นรายการไม่ประจำ จึงโชว์เมื่อ
+    // มียอดหักจริงเท่านั้น (กฎเดียวกับโบนัส) · สแนปช็อตเก่าไม่มีฟิลด์ => ไม่แสดง · ผลรวมและสุทธิใช้สูตร SUM ของแถว
+    // จึงตามแถวนี้เอง
+    ...((calc.absenceDeduction || 0) > 0 ? [['Absence Deduction', calc.absenceDeduction]] : []),
     ...(fin.manualAllowances || []).filter(ma => (ma.advance || 0) > 0).map(ma => [`Advance Deducted: ${ma.type || ''}`, ma.advance]),
   ];
 

@@ -710,4 +710,54 @@ test('ยามการันตี OT มีเขี้ยว: กฎที�
   });
 });
 
+// ===== 2026-12-23 (เจ้าของสั่ง): ขาดงาน = หักเงินเดือน · ฐาน ÷ 30 ÷ 8 ต่อชั่วโมง · ปัดที่ยอดรวม =====
+// ฐาน 24,000 => 800/วัน => 100/ชม. · ยอดหักอยู่ฝั่งเดียวกับ SSF/PVD/ภาษี ไม่ลดฐานของสามตัวนั้น
+console.log('T5 absence deduction (2026-12-23)');
+test('computePayroll: หักเงินเดือนตามชั่วโมงที่ขาด ฐาน÷30÷8 ทั้งสองเครื่องยนต์ และไม่ลดฐาน SSF/PVD', () => {
+  const pDays = [
+    { date: '2026-12-22', status: 'absent', absentMinutes: 360 },     // ขาด 6 ชม. = 600
+    { date: '2026-12-23', status: 'present', checkIn: '08:25', checkOut: '17:40', absentMinutes: 120 }, // 2 ชม. = 200
+    { date: '2026-12-24', status: 'present', checkIn: '08:25', checkOut: '17:40' },
+  ];
+  const w = world({ pDays });
+  const start = new Date('2026-12-21T12:00:00'), end = new Date('2027-01-20T12:00:00');
+  const base = world({ pDays: [] });
+  const c0 = makeClient(base).computePayroll(base.user, start, end, 1);
+  const s0 = makeServer(base).computePayroll(base.user, start, end, 1);
+  for (const [side, r, r0] of [['client', makeClient(w).computePayroll(w.user, start, end, 1), c0],
+                                ['server', makeServer(w).computePayroll(w.user, start, end, 1), s0]]) {
+    assert.strictEqual(r.absentMinutes, 480, `${side} absentMinutes`);
+    assert.strictEqual(r.absenceDeduction, 800, `${side} 8 ชม. x 100 = 800`);
+    assert.strictEqual(r0.absenceDeduction, 0, `${side} ไม่มีชั่วโมงขาด = 0`);
+    assert.strictEqual(r.grossIncome, r0.grossIncome, `${side} รายได้รวมไม่ถูกลด (ยอดหักอยู่ฝั่งรายการหัก)`);
+    assert.strictEqual(r.ssf, r0.ssf, `${side} SSF คิดจากฐานเต็ม`);
+    assert.strictEqual(r.pvd, r0.pvd, `${side} PVD คิดจากฐานเต็ม`);
+    assert.strictEqual(r.autoPit, r0.autoPit, `${side} ภาษีคิดจากฐานเต็ม`);
+  }
+});
+test('computePayroll: ปัดเศษครั้งเดียวที่ยอดรวม ไม่ปัดรายวัน (ฐาน 25,000 ขาด 10+10+10 นาที)', () => {
+  // ชั่วโมงละ 104.1666… · 30 นาที = 52.0833… => 52.08 · ปัดรายวันได้ 17.36 x 3 = 52.08 เท่ากันโดยบังเอิญ
+  // จึงใช้ 7+7+7 นาที: รวม 21 นาที = 36.4583… => 36.46 แต่ปัดรายวัน (12.15) x 3 = 36.45
+  const pDays = ['2026-12-22', '2026-12-23', '2026-12-24'].map(date => ({ date, status: 'present', absentMinutes: 7 }));
+  const w = world({ user: { ...USER, salary: 25000 }, pDays });
+  const start = new Date('2026-12-21T12:00:00'), end = new Date('2027-01-20T12:00:00');
+  for (const [side, r] of [['client', makeClient(w).computePayroll(w.user, start, end, 1)],
+                            ['server', makeServer(w).computePayroll(w.user, start, end, 1)]]) {
+    assert.strictEqual(r.absenceDeduction, 36.46, side);
+  }
+});
+test('ทุกสูตรเงินสุทธิใน app.js / server.js ที่ลบ SSF-PVD-ภาษี ต้องลบยอดหักขาดงานด้วย', () => {
+  // ตัวจับข้อความ (เจตนาให้เตือนเมื่อมีสูตรสุทธิใหม่โผล่มาโดยไม่ลบยอดหัก) · จับสามรูปที่โค้ดชุดนี้เขียน
+  const NET = /(?:calc|c)\.ssf\s*-\s*(?:calc|c)\.pvd\s*-\s*pit|-\s*(?:calc|c)\.ssf\s*-\s*(?:calc|c)\.pvd\s*-\s*pit|totalDeduct\s*=\s*ssf\s*\+\s*pvd/;
+  for (const [side, src] of [['app.js', APP_SRC], ['server.js', SERVER_SRC]]) {
+    const missing = [];
+    src.split('\n').forEach((line, i) => {
+      if (/^\s*\/\//.test(line)) return;                       // บรรทัดคอมเมนต์
+      // absDeduct = ตัวแปรท้องถิ่นใน exportPayrollSummaryCSV ที่ประกาศจาก c.absenceDeduction (ต้องใช้เป็นคอลัมน์ของตัวเองด้วย)
+      if (NET.test(line) && !/absenceDeduction|absDeduct/.test(line)) missing.push(`${side}:${i + 1}: ${line.trim().slice(0, 110)}`);
+    });
+    assert.deepStrictEqual(missing, [], `สูตรเงินสุทธิที่ยังไม่ลบยอดหักขาดงาน:\n${missing.join('\n')}`);
+  }
+});
+
 console.log(`\n${passed} passed${process.exitCode ? ', some FAILED' : ', 0 failed'}`);

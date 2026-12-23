@@ -130,4 +130,8 @@ test('absenceForDay เหมือนกันทุกตัวอักษร
   assert.strictEqual(extractFunction(APP_SRC, 'absenceForDay'), extractFunction(SERVER_SRC, 'absenceForDay'));
 });
 
+test('absenceRulesOn เหมือนกันทุกตัวอักษรใน app.js และ server.js', () => {
+  assert.strictEqual(extractFunction(APP_SRC, 'absenceRulesOn'), extractFunction(SERVER_SRC, 'absenceRulesOn'));
+});
+
 console.log(`\n${passed} passed`);

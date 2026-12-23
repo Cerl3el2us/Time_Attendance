@@ -70,7 +70,7 @@
 // is already bumped on every deploy that touches the front-end -- so this is the deploy round,
 // not a semantic version. The old code set a hardcoded 'v1.0.0' into `.sidebar-footer > div`,
 // an element that does not exist in index.html, so no version was ever actually displayed.
-const APP_BUILD = 221;
+const APP_BUILD = 222;
 function renderBuildLabel() {
   const el = document.getElementById('sidebar-build');
   if (el) el.textContent = 'Build ' + APP_BUILD;
@@ -1821,6 +1821,9 @@ let APP_SETTINGS = {
       { fromMin: 11, toMin: 20, deductMin: 20 }
     ]
   },
+  // 2026-12-23 (เจ้าของสั่ง): ขาดงานรายชั่วโมง = หักเงินเดือน มีผลตั้งแต่งวด 21 ธ.ค. 2026 · ตัวคู่ใน server.js
+  // (DEFAULT_APP_SETTINGS) · ต้องอ่านค่าที่บันทึกกลับมาใน loadSettingsFromBackend ด้วย ไม่งั้นสองจอใช้ค่าต่างกัน
+  absenceDeductPolicy: { enabled: true, effectiveFromPeriod: '20261221' },
   tax: {
     personalAllowanceAnnual: 60000,
     brackets: [
@@ -4311,6 +4314,9 @@ async function loadSettingsFromBackend() {
       }
       if (s.allowanceTypes) APP_SETTINGS.allowanceTypes = s.allowanceTypes;
       if (s.lateDeductPolicy) APP_SETTINGS.lateDeductPolicy = s.lateDeductPolicy;
+      if (s.absenceDeductPolicy && typeof s.absenceDeductPolicy === 'object' && !Array.isArray(s.absenceDeductPolicy)) {
+        APP_SETTINGS.absenceDeductPolicy = { ...APP_SETTINGS.absenceDeductPolicy, ...s.absenceDeductPolicy };
+      }
       // 2026-07-31: optimistic-concurrency stamp -- echoed back on the next save so the server
       // can detect "someone else saved appSettings since I loaded it" and reject instead of
       // silently merging over their change. See PUT /api/settings for the check.
@@ -6081,7 +6087,8 @@ function exportBankCSV() {
     const pit = calc.fin.pit;
     const bonus = calc.fin.bonus;
     const manualNet = calc.fin.manualAllowances.reduce((s, ma) => s + (ma.amount || 0) - (ma.advance || 0), 0);
-    const net = round2HalfUp(calc.grossIncome + bonus + manualNet - calc.ssf - calc.pvd - pit);
+    // 2026-12-23: ยอดโอนธนาคารต้องลบยอดหักขาดงานด้วย (สลิปสุทธิกับยอดโอนต้องเป็นตัวเลขเดียวกัน) · `|| 0` สำหรับสแนปช็อตเก่า
+    const net = round2HalfUp(calc.grossIncome + bonus + manualNet - calc.ssf - calc.pvd - pit - (calc.absenceDeduction || 0));
     rows.push([u.bankAccount || '', u.name, net, u.bankName || APP_SETTINGS.company.bankName || 'Bangkok Bank', u.bankBranch || '', `เงินเดือน ${p2(start.getDate())}/${p2(start.getMonth()+1)}/${start.getFullYear()}`]);
   });
   downloadCSV(`Bangkok_Bank_${dateStr}.csv`, rows);
@@ -6115,7 +6122,7 @@ function exportPayrollSummaryCSV() {
     'เงินเดือน', 'ค่าเดินทาง', 'ค่าตำแหน่ง', 'ค่าที่พัก', 'เบี้ยขยัน',
     'A1 Upcountry', 'A2 Early/LateNight', 'A3 โทรศัพท์', 'OT', 'Long Distance', 'Personal Car',
     'รวมรับ (Gross)', 'โบนัส', 'Manual Adj. (สุทธิ)',
-    'SSF', 'PVD', 'PIT', 'สุทธิ (Net)',
+    'SSF', 'PVD', 'PIT', 'หักขาดงาน', 'สุทธิ (Net)',
     'สถานะ'
   ];
   const rows = [header];
@@ -6131,7 +6138,9 @@ function exportPayrollSummaryCSV() {
     const pit = c.fin.pit;
     const bonus = c.fin.bonus;
     const manualNet = c.fin.manualAllowances.reduce((s, ma) => s + (ma.amount || 0) - (ma.advance || 0), 0);
-    const net = round2HalfUp(c.grossIncome + bonus + manualNet - c.ssf - c.pvd - pit);
+    // 2026-12-23: คอลัมน์ "หักขาดงาน" เพิ่มก่อน Net เพื่อให้คอลัมน์ที่เห็นรวมกันได้ตรงกับ Net · `|| 0` สำหรับสแนปช็อตเก่า
+    const absDeduct = c.absenceDeduction || 0;
+    const net = round2HalfUp(c.grossIncome + bonus + manualNet - c.ssf - c.pvd - pit - absDeduct);
     rows.push([
       u.name, u.position || '',
       c.base, c.transport || 0, c.posAllowance || 0, c.housingAllowance || 0, c.diligenceAllowance || 0,
@@ -6140,7 +6149,7 @@ function exportPayrollSummaryCSV() {
       // earning either, a reconciliation gap for accounting/drivers.
       c.allowance1 || 0, c.earlyLateBonus || 0, c.allowance3 || 0, c.otAmount || 0, c.longDistanceTotal || 0, c.personalCarTotal || 0,
       c.grossIncome, bonus, manualNet,
-      c.ssf, c.pvd, pit, net,
+      c.ssf, c.pvd, pit, absDeduct, net,
       saved.confirmed ? (currentLang==='en' ? 'Confirmed' : 'ยืนยันแล้ว') : (currentLang==='en' ? 'Pending' : 'รอยืนยัน')
     ]);
   });
@@ -8286,6 +8295,17 @@ function absenceForDay(dayLeaves, stdStartMin, hadScan, lastScanMin) {
   return { absentMinutes: auto ? 0 : afterEnd, coveredAsFull: false };
 }
 
+// 2026-12-23 (เจ้าของสั่ง): กติกาขาดงานรายชั่วโมงมีผลตั้งแต่งวด 21 ธ.ค. 2026 -- ก่อนวันนั้น หรือเมื่อปิดค่าตั้ง
+// หรือยังไม่มีค่าตั้งเลย ต้องทำงานเหมือนเดิมทุกประการ (งวดที่ยังไม่ถูกแช่แข็งจะได้ไม่เปลี่ยนผลย้อนหลัง)
+// policy = appSettings.absenceDeductPolicy { enabled, effectiveFromPeriod 'YYYYMMDD' } · dateStr 'YYYY-MM-DD'
+// DUAL-SYNC: เหมือนกันทุกตัวอักษรกับอีกไฟล์ · ยาม: tests/absence-hours.test.js
+function absenceRulesOn(policy, dateStr) {
+  if (!policy || policy.enabled !== true) return false;
+  const eff = String(policy.effectiveFromPeriod || '');
+  if (!/^\d{8}$/.test(eff)) return true;
+  return dateStr >= `${eff.slice(0, 4)}-${eff.slice(4, 6)}-${eff.slice(6, 8)}`;
+}
+
 // Day-mode (or hourly spanning the whole work day) approved annual/sick/business leave.
 // Raw attendanceLog may still have a scan; generatePeriodDays wipes it for display. Claim
 // calendars must use this, not attendanceTimesForDate alone.
@@ -8448,7 +8468,8 @@ function generatePeriodDays(start, end, isCurrent, userId) {
     const _absWs = APP_SETTINGS.workSchedule;
     const _absStd = (_absWs?.standardStartHour ?? 8) * 60 + (_absWs?.standardStartMinute ?? 30);
     const _absAbroad = _approvedDay.some(l => l.type === 'abroad' && l.dateFrom <= dateStr && (l.dateTo || l.dateFrom) >= dateStr);
-    const _absEligible = !isCompanyTrip && !isFuture && !isWeekend && !isPubHoliday && !!uid && dateStr < bizTodayStr &&
+    const _absOn = absenceRulesOn(APP_SETTINGS.absenceDeductPolicy, dateStr);
+    const _absEligible = _absOn && !isCompanyTrip && !isFuture && !isWeekend && !isPubHoliday && !!uid && dateStr < bizTodayStr &&
       !_absAbroad && !!_absUser && _absUser.role !== 'md' && (!_absUser.startDate || dateStr >= _absUser.startDate);
     const _absCorrections = _approvedDay.filter(l => l.type === 'time-correction' && l.dateFrom === dateStr);
     const _absScanMins = [checkIn, checkOut, ..._absCorrections.map(l => l.correctedTime)]
@@ -8500,7 +8521,7 @@ function generatePeriodDays(start, end, isCurrent, userId) {
           // 2026-12-23 (เจ้าของสั่ง): เดิมเงื่อนไขนี้ใช้กับ "ลาครึ่งเช้า + ไม่สแกนเลย" ทุกประเภท ตอนนี้เหลือเฉพาะ
           // ลาป่วย/ลากิจรายชั่วโมงที่เริ่มตอนเข้างาน (absenceForDay ตัดสิน) · ลาพักร้อนไม่ใช่ลาเต็มวันอีก
           // ขึ้น "ขาดกี่ชั่วโมง" เพื่อให้พนักงานยื่นลาเพิ่ม
-          const treatAsFull = coverage === 'full' || (_abs.coveredAsFull && coverage !== 'none');
+          const treatAsFull = coverage === 'full' || (_absOn ? (_abs.coveredAsFull && coverage !== 'none') : (status === 'absent' && coverage === 'am'));
           if (treatAsFull && !isPubHoliday) {
             status = l.type === 'annual' ? 'leave-annual' : l.type === 'sick' ? 'leave-sick' : 'leave-business';
             checkIn = null; checkOut = null; upcountry = false;
@@ -8568,7 +8589,7 @@ function generatePeriodDays(start, end, isCurrent, userId) {
       // 2026-12-23 (เจ้าของสั่ง): ใบ 'am' เคยล้างสายให้ไม่ว่ามากี่โมง ตอนนี้ต้องมาไม่เกินเวลาที่ลาจบ (ลาครึ่งเช้า
       // 4 ชม. = 13:30) เกินนั้นคือสาย · ใช้เกณฑ์เดียวกับใบ 'partial' (lateReferenceMin) · ไม่มีเวลาเข้าให้เทียบ
       // (สถานะสายแต่ไม่มี checkIn / not-clocked-in) คงของเดิมคือล้างเป็น present
-      if (partialLeave && partialLeave.coverage === 'am' && (status === 'not-clocked-in' || (status === 'late' && !checkIn))) {
+      if (partialLeave && partialLeave.coverage === 'am' && (!_absOn ? (status === 'late' || status === 'not-clocked-in') : (status === 'not-clocked-in' || (status === 'late' && !checkIn)))) {
         status = 'present';
       } else if (partialLeave && (partialLeave.coverage === 'partial' || partialLeave.coverage === 'am') && status === 'late' && checkIn) {
         // 2026-08-07: 'partial' coverage never got the automatic clearing 'am' has -- a check-in
@@ -16603,12 +16624,20 @@ function computePayroll(user, start, end, periodIndex) {
   // 2026-09-24 (owner): tax is kept to 2 decimal places, half-up (was whole baht). Dual-sync.
   const autoPit = round2HalfUp(calcAnnualTax(annualTaxable) / 12);
 
+  // 2026-12-23 (เจ้าของสั่ง): ขาดงาน = หักเงินเดือน · อัตรา ฐาน ÷ 30 วัน ÷ 8 ชม. (= hourlyRate ข้างบน เช่น 30,000
+  // => 1,000/วัน => 125/ชม.) · ปัดเศษครั้งเดียวที่ยอดรวมของงวด (ไม่ปัดรายวัน) เหมือนที่ grossIncome ทำ
+  // ยอดหักนี้อยู่ฝั่งรายการหักข้าง SSF/PVD/ภาษี และ "ไม่ลดฐาน" ของสามตัวนั้น (เจ้าของตัดสิน) · นาทีที่ขาดมาจาก
+  // pDays[].absentMinutes ซึ่งเป็น 0 อยู่แล้วเมื่อก่อนวันที่มีผลหรือปิดค่าตั้ง (absenceRulesOn) · MD เป็น 0 ตั้งแต่ต้นทาง
+  // DUAL-SYNC: ต้องเหมือน server.js · ทุกสูตรเงินสุทธิต้องลบ absenceDeduction (ยามใน tests/payroll-rules.test.js)
+  const absentMinutes = pDays.reduce((s, d) => s + (d.absentMinutes || 0), 0);
+  const absenceDeduction = round2HalfUp(hourlyRate * absentMinutes / 60);
+
   return {
     base, transport, posAllowance, housingAllowance, diligenceAllowance,
     allowance1, allowance2, allowance3: allowance3val,
     otAmount, longDistanceTotal, personalCarTotal, holidayTransportTotal,
     abroadDays, abroadTotal,
-    grossIncome, ssf, pvd, autoPit,
+    grossIncome, ssf, pvd, autoPit, absentMinutes, absenceDeduction,
     upcountryCount: totalUpcountryCount, holidayWorkUpcountryCount, earlyLateBonus, earlyCount, lateNightCount,
     early2Count, early2Amount, early1Count, early1Amount, lateNight2Count, lateNight2Amount, lateNight1Count, lateNight1Amount,
     // 2026-10-13: the rate actually used for this employee, so anything printing "rate x days"
@@ -16942,7 +16971,9 @@ async function renderPayslip() {
   const manualIncomeTotal = manualAllowances.reduce((s, ma) => s + (ma.amount || 0), 0);
   const manualAdvanceTotal = manualAllowances.reduce((s, ma) => s + (ma.advance || 0), 0);
   const bonus = view.fin.bonus;
-  const totalDeduct = ssf + pvd + pit + manualAdvanceTotal;
+  // 2026-12-23 (เจ้าของสั่ง): หักเงินเดือนจากการขาดงาน · สแนปช็อตเก่าไม่มีฟิลด์นี้ => 0 (งวดที่แช่แข็งไปแล้วไม่เปลี่ยน)
+  const absenceDeduction = view.calc.absenceDeduction || 0;
+  const totalDeduct = ssf + pvd + pit + manualAdvanceTotal + absenceDeduction;
   const totalEarn = grossIncome + manualIncomeTotal + bonus;
   const netPay = totalEarn - totalDeduct;
   const el = id => document.getElementById(id);
@@ -17148,6 +17179,16 @@ async function renderPayslip() {
   el('payslip-pvd').textContent = fmtB(pvd);
   el('payslip-pvd-rate').textContent = isMD ? (currentLang==='en'?'N/A':'ไม่มี') : `${pvdRate}%`;
   el('payslip-pit').textContent = fmtB(pit);
+  // 2026-12-23: แถวหักขาดงานโชว์เมื่อมียอดหักจริง (กฎเดียวกับโบนัส/Excel: โชว์ตามเงิน ไม่ใช่ตามสิทธิ์)
+  const absenceRowEl = el('payslip-absence-row');
+  if (absenceRowEl) absenceRowEl.style.display = absenceDeduction > 0 ? '' : 'none';
+  if (el('payslip-absence')) el('payslip-absence').textContent = absenceDeduction > 0 ? fmtB(absenceDeduction) : '—';
+  if (el('payslip-lbl-absence')) el('payslip-lbl-absence').childNodes[0].textContent =
+    currentLang === 'ja' ? '欠勤控除' : L('Absence deduction', 'หักเงินเดือนจากการขาดงาน');
+  if (el('payslip-absence-detail')) el('payslip-absence-detail').textContent = absenceDeduction > 0
+    ? (currentLang === 'ja' ? `${absentHoursText(view.calc.absentMinutes)} 時間 × 時給 ${fmtB(view.calc.hourlyRate)}`
+      : L(`${absentHoursText(view.calc.absentMinutes)} h × ${fmtB(view.calc.hourlyRate)}/h`, `${absentHoursText(view.calc.absentMinutes)} ชม. × ${fmtB(view.calc.hourlyRate)}/ชม.`))
+    : '';
   const totalEarnEl = el('payslip-total-earn');
   if (totalEarnEl) totalEarnEl.textContent = fmtB(totalEarn);
   el('payslip-total-deduct').textContent = fmtB(totalDeduct);
@@ -27586,6 +27627,16 @@ function _faqRulesItems() {
             `มาสายจะหักออกจากวันลาพักร้อน: สาย ${p1.fromMin}–${p1.toMin} นาที → หัก ${minToStr(p1.deductMin)}, สาย ${p2.fromMin}–${p2.toMin} นาที → หัก ${minToStr(p2.deductMin)} เกินกว่านั้นตามเกณฑ์ปัจจุบันไม่หัก มีผลเฉพาะการเข้างานตั้งแต่รอบ ${S.lateDeductPolicy.effectiveFromPeriod || '—'} เป็นต้นไป`,
             `遅刻した分数は年次有給休暇の残日数から控除されます：${p1.fromMin}〜${p1.toMin}分の遅刻 → −${minToStr(p1.deductMin)}、${p2.fromMin}〜${p2.toMin}分の遅刻 → −${minToStr(p2.deductMin)}。現行の区分ではそれ以上の遅刻は控除されません。${S.lateDeductPolicy.effectiveFromPeriod || '—'}以降の出勤にのみ適用されます。`
           ) },
+    // 2026-12-23 (เจ้าของสั่ง): กติกาขาดงาน · ตัวเลขอัตรา (ฐาน ÷ 30 ÷ 8) คือสิ่งที่ computePayroll หักจริง · ปิดค่าตั้งอยู่
+    // => บอกว่าปิด · สามภาษาไปด้วยกัน · MD ไม่ถูกนับขาดจึงไม่ใส่ในรายชื่อบทบาท
+    { icon: '⏱️', roles: ['accounting','manager','user','driver','marketing'], q: _faq('What counts as absence, and is it deducted from my pay?', 'ขาดงานนับยังไง และถูกหักเงินเดือนไหม?', '欠勤はどう数えられ、給与から控除されますか？'),
+      a: !(S.absenceDeductPolicy && S.absenceDeductPolicy.enabled)
+        ? _faq('Absence hours are not deducted from salary right now (the policy is OFF).', 'ตอนนี้ยังไม่หักเงินเดือนจากการขาดงาน (นโยบายปิดอยู่)', '現在、欠勤による給与控除は行われていません（ポリシーはオフです）。')
+        : _faq(
+            `Time you were not at work and no leave covers counts as absent, in hours. A day with no scan at all is 8 h. If your leave ends and you do not scan again, the rest of the day is absent (sick/business leave that starts at 08:30 with no scan counts as a full leave day; sick/business leave in the afternoon is covered automatically). Arriving after your leave ends is late, not absent. File extra leave (annual, sick or business — the MD decides) to cover it before the MD approves your payroll. Uncovered absence is deducted from your salary at base salary ÷ 30 ÷ 8 per hour (e.g. 30,000 → 125/h), shown beside SSF/PVD/PIT on your payslip. Applies from ${S.absenceDeductPolicy.effectiveFromPeriod || '—'} onward; the current day is decided after it ends.`,
+            `เวลาที่ไม่ได้มาทำงานและไม่มีใบลาครอบ นับเป็นขาดงานเป็นชั่วโมง วันที่ไม่สแกนเลยคือ 8 ชม. หากลาไปแล้วไม่สแกนหลังเวลาที่ลา เวลาที่เหลือของวันนับเป็นขาด (ลาป่วย/ลากิจที่เริ่ม 08:30 แล้วไม่สแกนนับเป็นลาเต็มวัน ลาป่วย/ลากิจช่วงบ่ายระบบครอบให้อัตโนมัติ) มาหลังเวลาที่ลาจบนับเป็นมาสาย ไม่ใช่ขาด ให้ยื่นลาเพิ่ม (พักร้อน ลาป่วย หรือลากิจ MD เป็นผู้พิจารณา) ให้ครอบก่อนที่ MD จะอนุมัติเงินเดือนของคุณ ส่วนที่ไม่มีใบลาครอบจะถูกหักเงินเดือนในอัตราเงินเดือนฐาน ÷ 30 ÷ 8 ต่อชั่วโมง (เช่น 30,000 → ชั่วโมงละ 125) แสดงข้าง SSF/PVD/PIT บนสลิป มีผลตั้งแต่รอบ ${S.absenceDeductPolicy.effectiveFromPeriod || '—'} เป็นต้นไป และตัดสินหลังสิ้นวันนั้นแล้วเท่านั้น`,
+            `勤務しておらず休暇でもカバーされていない時間は、時間単位で欠勤になります。打刻が一切ない日は8時間です。休暇の終了後に打刻がない場合、その日の残りは欠勤です（08:30開始の病気・私用休暇で打刻なしは全日休暇、午後の病気・私用休暇は自動でカバーされます）。休暇終了後に出勤した場合は欠勤ではなく遅刻です。MDが給与を承認する前に、追加の休暇（年次・病気・私用、MDが判断）を申請してください。カバーされない欠勤は基本給÷30÷8の時間単価で給与から控除され（例：30,000 → 125/時間）、給与明細ではSSF/PVD/PITの横に表示されます。${S.absenceDeductPolicy.effectiveFromPeriod || '—'}以降に適用され、当日は終了後に判定されます。`
+          ) },
     { icon: '🏥', roles: ['md','accounting','manager','user','driver','marketing'], q: _faq('How is Social Security (SSO) calculated?', 'ประกันสังคม (SSO) คำนวณยังไง?', '社会保険（SSO）はどう計算されますか？'),
       a: _faq(
         `${S.sso.rate}% of your base salary (your share only, not the employer's), capped at ฿${S.sso.maxAmount.toLocaleString()}/month. Salary below ฿${S.sso.minSalary.toLocaleString()} is exempt; salary above ฿${S.sso.maxSalary.toLocaleString()} doesn't increase the deduction further.`,
@@ -28198,8 +28249,9 @@ async function renderPayrollHistory() {
       const manualIncome  = c.fin.manualAllowances.reduce((s, ma) => s + (ma.amount || 0), 0);
       const manualAdvance = c.fin.manualAllowances.reduce((s, ma) => s + (ma.advance || 0), 0);
       totalGross  += c.grossIncome + bonus + manualIncome;
-      totalDeduct += c.ssf + c.pvd + pit + manualAdvance;
-      totalNet    += c.grossIncome + bonus + manualIncome - c.ssf - c.pvd - pit - manualAdvance;
+      // 2026-12-23: หักขาดงานรวมอยู่ในยอดหักและยอดสุทธิ (`|| 0` สำหรับสแนปช็อตเก่า)
+      totalDeduct += c.ssf + c.pvd + pit + manualAdvance + (c.absenceDeduction || 0);
+      totalNet    += c.grossIncome + bonus + manualIncome - c.ssf - c.pvd - pit - manualAdvance - (c.absenceDeduction || 0);
     });
 
     const allConfirmed = headcount > 0 && confirmedCount === headcount;
@@ -28342,7 +28394,8 @@ async function renderFinalize() {
     // 2026-07-31: amount is now company-wide (Settings -> Allowance Rates), not per-employee.
     const hasDiligence = isAllowanceEligible(APP_SETTINGS.allowanceEligibility, u.role, 'diligence') && (APP_SETTINGS.allowances.diligence || 0) > 0;
     const manualNet = calc.fin.manualAllowances.reduce((s, ma) => s + (ma.amount || 0) - (ma.advance || 0), 0);
-    const net = round2HalfUp(calc.grossIncome + bonus + manualNet - calc.ssf - calc.pvd - pit);
+    // 2026-12-23: ยอดหักขาดงานลบจากสุทธิ (`|| 0` สำหรับสแนปช็อตเก่า) และมีคอลัมน์ของตัวเองให้ตัวเลขที่เห็นรวมกันได้
+    const net = round2HalfUp(calc.grossIncome + bonus + manualNet - calc.ssf - calc.pvd - pit - (calc.absenceDeduction || 0));
     const tr = document.createElement('tr');
     tr.id = `finalize-row-${u.id}`;
     if (confirmed) tr.classList.add('finalize-row-confirmed');
@@ -28368,6 +28421,7 @@ async function renderFinalize() {
       </td>
       <td class="col-hide-mobile" style="text-align:right;color:#dc2626">${fmt2dp(calc.ssf)}</td>
       <td class="col-hide-mobile" style="text-align:right;color:#dc2626">${fmt2dp(calc.pvd)}</td>
+      <td class="col-hide-mobile" style="text-align:right;color:#dc2626" id="finalize-absence-${u.id}"${(calc.absentMinutes || 0) > 0 ? ` title="${escapeHtml(absentHoursText(calc.absentMinutes))} ${escapeHtml(L('h', 'ชม.'))}"` : ''}>${fmt2dp(calc.absenceDeduction || 0)}</td>
       <td style="text-align:right">
         <input type="number" id="finalize-pit-${u.id}" value="${pit}" min="0" step="0.01"
           ${confirmed ? 'disabled' : ''}
@@ -28438,7 +28492,7 @@ async function renderFinalize() {
     const adjRow = document.createElement('tr');
     adjRow.id = `finalize-adj-row-${u.id}`;
     adjRow.style.display = (saved.manualAllowances||[]).length > 0 ? '' : 'none';
-    adjRow.innerHTML = `<td colspan="10" style="padding:0 8px 8px 8px">
+    adjRow.innerHTML = `<td colspan="11" style="padding:0 8px 8px 8px">
       <div style="background:#f0f9ff;border:1px solid #bae6fd;border-radius:8px;padding:12px 14px">
         <div style="font-size:12px;font-weight:700;color:#0c4a6e;margin-bottom:10px">💰 ${L('Manual Allowances','ค่าเบี้ยเลี้ยงพิเศษ')} — ${escapeHtml(u.name)}</div>
         <div id="manual-adj-list-${u.id}"></div>
@@ -28619,7 +28673,7 @@ function refreshFinalizeNetDisplay(userId, key) {
   const pit = pitInput ? parseMoney2(pitInput.value) : (finalizeData[key]?.pit ?? calc.autoPit);
   const bonusInput = document.getElementById(`finalize-bonus-${userId}`);
   const bonus = bonusInput ? (parseInt(bonusInput.value) || 0) : (finalizeData[key]?.bonus || 0);
-  netEl.textContent = fmt2dp(calc.grossIncome + bonus + _getFinalizeManualNet(key) - calc.ssf - calc.pvd - pit);
+  netEl.textContent = fmt2dp(calc.grossIncome + bonus + _getFinalizeManualNet(key) - calc.ssf - calc.pvd - pit - (calc.absenceDeduction || 0));
 }
 
 function updateFinalizeNet(userId, key) {

@@ -5024,7 +5024,7 @@ app.put('/api/settings', requireRole('md', 'accounting', 'manager'), (req, res) 
   // 2026-10-13: 'allowanceRoleRates' MUST stay on this list. The deep-merge further down rebuilds
   // current.appSettings from this list alone, so a section missing from it is silently DELETED
   // from disk by the next unrelated Settings save -- not merely refused on the way in.
-  const ALLOWED_APPSETTINGS_KEYS = ['company', 'payroll', 'sso', 'allowances', 'workSchedule', 'geofence', 'leave', 'allowanceTypes', 'lateDeductPolicy', 'tax', 'allowanceEligibility', 'allowanceRoleRates', 'webClock', 'map', 'updatedAt'];
+  const ALLOWED_APPSETTINGS_KEYS = ['company', 'payroll', 'sso', 'allowances', 'workSchedule', 'geofence', 'leave', 'allowanceTypes', 'lateDeductPolicy', 'absenceDeductPolicy', 'tax', 'allowanceEligibility', 'allowanceRoleRates', 'webClock', 'map', 'updatedAt'];
   if (body.appSettings) {
     const A = body.appSettings;
     if (Object.keys(A).length > 30) {
@@ -5041,7 +5041,7 @@ app.put('/api/settings', requireRole('md', 'accounting', 'manager'), (req, res) 
     // further below) only guards `incoming`/`existing` being non-array objects at the point it
     // decides whether to merge -- a scalar `incoming` still gets stored verbatim as that key's new
     // value, corrupting every downstream reader that expects an object.
-    for (const sub of ['company', 'payroll', 'sso', 'allowances', 'workSchedule', 'geofence', 'leave', 'allowanceEligibility', 'allowanceRoleRates', 'webClock', 'lateDeductPolicy', 'tax', 'map']) {
+    for (const sub of ['company', 'payroll', 'sso', 'allowances', 'workSchedule', 'geofence', 'leave', 'allowanceEligibility', 'allowanceRoleRates', 'webClock', 'lateDeductPolicy', 'absenceDeductPolicy', 'tax', 'map']) {
       if (A[sub] !== undefined && (!A[sub] || typeof A[sub] !== 'object' || Array.isArray(A[sub]))) {
         return res.status(400).json({ success: false, message: `appSettings.${sub} must be an object` });
       }
@@ -5157,6 +5157,17 @@ app.put('/api/settings', requireRole('md', 'accounting', 'manager'), (req, res) 
       );
       if (!validTiers) {
         return res.status(400).json({ success: false, message: 'appSettings.lateDeductPolicy.tiers must be an array of 20 or fewer {fromMin, toMin, deductMin} non-negative numbers, with fromMin < toMin' });
+      }
+    }
+    // 2026-12-23 (เจ้าของสั่ง): นโยบายหักเงินเดือนจากการขาดงาน -- enabled ต้องเป็น boolean และงวดที่มีผลเป็น ''
+    // หรือ YYYYMMDD เท่านั้น (ค่าเพี้ยนจะทำให้ absenceRulesOn() ตีความผิดแล้วหักเงินพนักงานผิดงวดโดยไม่มีใครเห็น)
+    if (A.absenceDeductPolicy) {
+      const P = A.absenceDeductPolicy;
+      if (P.enabled !== undefined && typeof P.enabled !== 'boolean') {
+        return res.status(400).json({ success: false, message: 'appSettings.absenceDeductPolicy.enabled must be true or false' });
+      }
+      if (P.effectiveFromPeriod !== undefined && !(P.effectiveFromPeriod === '' || /^\d{8}$/.test(String(P.effectiveFromPeriod)))) {
+        return res.status(400).json({ success: false, message: 'appSettings.absenceDeductPolicy.effectiveFromPeriod must be empty or YYYYMMDD' });
       }
     }
     // SECURITY/CORRECTNESS FIX 2026-08-12 (2nd comprehensive audit, F9 interaction bug):
@@ -10481,6 +10492,9 @@ const DEFAULT_APP_SETTINGS = {
     enabled: false, effectiveFromPeriod: '',
     tiers: [ { fromMin: 1, toMin: 10, deductMin: 10 }, { fromMin: 11, toMin: 20, deductMin: 20 } ]
   },
+  // 2026-12-23 (เจ้าของสั่ง): ขาดงานรายชั่วโมง = หักเงินเดือน (ฐาน ÷ 30 ÷ 8 ต่อชั่วโมง) มีผลตั้งแต่งวด 21 ธ.ค. 2026
+  // (งวดแรกของรอบปี 2027) · เก็บเป็นค่าตั้ง ไม่ฝังตัวเลขในสูตร · ตัวคู่ฝั่งหน้าเว็บ: APP_SETTINGS ใน app.js
+  absenceDeductPolicy: { enabled: true, effectiveFromPeriod: '20261221' },
   tax: {
     personalAllowanceAnnual: 60000,
     brackets: [
@@ -10885,6 +10899,7 @@ function getAppSettings() {
     leave:        { ...DEFAULT_APP_SETTINGS.leave,        ...(raw.leave       || {}) },
     allowanceTypes:   raw.allowanceTypes   || DEFAULT_APP_SETTINGS.allowanceTypes,
     lateDeductPolicy: raw.lateDeductPolicy || DEFAULT_APP_SETTINGS.lateDeductPolicy,
+    absenceDeductPolicy: raw.absenceDeductPolicy || DEFAULT_APP_SETTINGS.absenceDeductPolicy,
     // 2026-10-13 (review C1): this object is built from an explicit key list with no spread of
     // `raw`, so a section missing HERE is invisible to every engine that runs off getAppSettings()
     // -- computePayroll included. The section was on both PUT allowlists and still unreachable:
@@ -11434,6 +11449,17 @@ function absenceForDay(dayLeaves, stdStartMin, hadScan, lastScanMin) {
   return { absentMinutes: auto ? 0 : afterEnd, coveredAsFull: false };
 }
 
+// 2026-12-23 (เจ้าของสั่ง): กติกาขาดงานรายชั่วโมงมีผลตั้งแต่งวด 21 ธ.ค. 2026 -- ก่อนวันนั้น หรือเมื่อปิดค่าตั้ง
+// หรือยังไม่มีค่าตั้งเลย ต้องทำงานเหมือนเดิมทุกประการ (งวดที่ยังไม่ถูกแช่แข็งจะได้ไม่เปลี่ยนผลย้อนหลัง)
+// policy = appSettings.absenceDeductPolicy { enabled, effectiveFromPeriod 'YYYYMMDD' } · dateStr 'YYYY-MM-DD'
+// DUAL-SYNC: เหมือนกันทุกตัวอักษรกับอีกไฟล์ · ยาม: tests/absence-hours.test.js
+function absenceRulesOn(policy, dateStr) {
+  if (!policy || policy.enabled !== true) return false;
+  const eff = String(policy.effectiveFromPeriod || '');
+  if (!/^\d{8}$/.test(eff)) return true;
+  return dateStr >= `${eff.slice(0, 4)}-${eff.slice(4, 6)}-${eff.slice(6, 8)}`;
+}
+
 // Port of app.js's lateReferenceMin() (~line 2547) -- a day's "late" minutes/status should be
 // measured from whichever is later: the standard start time, or the end of an approved
 // partial leave that covers the standard start time. Only applies when the leave's own start
@@ -11551,7 +11577,8 @@ function generatePeriodDays(start, end, isCurrent, user, attLog, leaves, appSett
     const _absWs = appSettings.workSchedule;
     const _absStd = (_absWs?.standardStartHour ?? 8) * 60 + (_absWs?.standardStartMinute ?? 30);
     const _absAbroad = _approvedDay.some(l => l.type === 'abroad' && l.dateFrom <= dateStr && (l.dateTo || l.dateFrom) >= dateStr);
-    const _absEligible = !isCompanyTrip && !isFuture && !isWeekend && !isPubHoliday && dateStr < bizTodayStr &&
+    const _absOn = absenceRulesOn(appSettings.absenceDeductPolicy, dateStr);
+    const _absEligible = _absOn && !isCompanyTrip && !isFuture && !isWeekend && !isPubHoliday && dateStr < bizTodayStr &&
       !_absAbroad && user.role !== 'md' && (!user.startDate || dateStr >= user.startDate);
     const _absCorrections = _approvedDay.filter(l => l.type === 'time-correction' && l.dateFrom === dateStr);
     const _absScanMins = [checkIn, checkOut, ..._absCorrections.map(l => l.correctedTime)]
@@ -11591,7 +11618,7 @@ function generatePeriodDays(start, end, isCurrent, user, attLog, leaves, appSett
           // 'partial'. See app.js's copy for the full rationale.
           // 2026-12-23 (เจ้าของสั่ง): ตัวคู่ของ app.js -- ลาป่วย/ลากิจรายชั่วโมงที่เริ่มตอนเข้างาน + ไม่สแกนเลย
           // = ลาเต็มวัน (absenceForDay ตัดสิน) · ลาพักร้อนไม่ใช่ลาเต็มวันอีก ขึ้นเป็นชั่วโมงที่ขาด
-          const treatAsFull = coverage === 'full' || (_abs.coveredAsFull && coverage !== 'none');
+          const treatAsFull = coverage === 'full' || (_absOn ? (_abs.coveredAsFull && coverage !== 'none') : (status === 'absent' && coverage === 'am'));
           if (treatAsFull && !isPubHoliday) {
             status = l.type === 'annual' ? 'leave-annual' : l.type === 'sick' ? 'leave-sick' : 'leave-business';
             checkIn = null; checkOut = null; upcountry = false;
@@ -11642,7 +11669,7 @@ function generatePeriodDays(start, end, isCurrent, user, attLog, leaves, appSett
       // the AM-coverage late-clearing no longer depends on record iteration order relative to a
       // same-day time-correction record. See app.js's copy for the full rationale.
       // 2026-12-23 (เจ้าของสั่ง): dual-sync twin of app.js -- ใบ 'am' ล้างสายได้ก็ต่อเมื่อมาไม่เกินเวลาที่ลาจบ
-      if (partialLeave && partialLeave.coverage === 'am' && (status === 'not-clocked-in' || (status === 'late' && !checkIn))) {
+      if (partialLeave && partialLeave.coverage === 'am' && (!_absOn ? (status === 'late' || status === 'not-clocked-in') : (status === 'not-clocked-in' || (status === 'late' && !checkIn)))) {
         status = 'present';
       } else if (partialLeave && (partialLeave.coverage === 'partial' || partialLeave.coverage === 'am') && status === 'late' && checkIn) {
         // 2026-08-07: 'partial' coverage never got the automatic clearing 'am' has -- a check-in
@@ -12053,12 +12080,20 @@ function computePayroll(user, start, end, periodIndex) {
   // 2026-09-24 (owner): tax is kept to 2 decimal places, half-up (was whole baht). Dual-sync.
   const autoPit = round2HalfUp(calcAnnualTax(annualTaxable) / 12);
 
+  // 2026-12-23 (เจ้าของสั่ง): ขาดงาน = หักเงินเดือน · อัตรา ฐาน ÷ 30 วัน ÷ 8 ชม. (= hourlyRate ข้างบน เช่น 30,000
+  // => 1,000/วัน => 125/ชม.) · ปัดเศษครั้งเดียวที่ยอดรวมของงวด (ไม่ปัดรายวัน) เหมือนที่ grossIncome ทำ
+  // ยอดหักนี้อยู่ฝั่งรายการหักข้าง SSF/PVD/ภาษี และ "ไม่ลดฐาน" ของสามตัวนั้น (เจ้าของตัดสิน) · นาทีที่ขาดมาจาก
+  // pDays[].absentMinutes ซึ่งเป็น 0 อยู่แล้วเมื่อก่อนวันที่มีผลหรือปิดค่าตั้ง (absenceRulesOn) · MD เป็น 0 ตั้งแต่ต้นทาง
+  // DUAL-SYNC: ต้องเหมือน app.js · ทุกสูตรเงินสุทธิต้องลบ absenceDeduction (ยามใน tests/payroll-rules.test.js)
+  const absentMinutes = pDays.reduce((s, d) => s + (d.absentMinutes || 0), 0);
+  const absenceDeduction = round2HalfUp(hourlyRate * absentMinutes / 60);
+
   return {
     base, transport, posAllowance, housingAllowance, diligenceAllowance,
     allowance1, allowance2, allowance3: allowance3val,
     otAmount, longDistanceTotal, personalCarTotal, holidayTransportTotal,
     abroadDays, abroadTotal,
-    grossIncome, ssf, pvd, autoPit,
+    grossIncome, ssf, pvd, autoPit, absentMinutes, absenceDeduction,
     upcountryCount: totalUpcountryCount, earlyLateBonus, earlyCount, lateNightCount,
     ot15Amount, ot15Hours, ot20Amount, ot20Hours, ot30Amount, ot30Hours, otTotalHours,
     longDistanceCount, personalCarCount,
@@ -12335,6 +12370,8 @@ function buildPayslipHtml(payslip, lang) {
     [t.payslipSSF, -payslip.ssf],
     [t.payslipPVD, -payslip.pvd],
     [t.payslipPIT, -payslip.pit],
+    // 2026-12-23: หักขาดงาน แสดงเมื่อมียอดหักจริงเท่านั้น (กฎเดียวกับโบนัส) · สแนปช็อตเก่าไม่มีฟิลด์ => ไม่แสดง
+    ...((payslip.absenceDeduction || 0) > 0 ? [[t.payslipAbsence, -payslip.absenceDeduction]] : []),
     ...payslip.manualAllowances.filter(ma => (ma.advance||0) > 0).map(ma => [t.payslipAdvance(escapeHtml(ma.type)), -ma.advance]),
   ];
   const rows = [
@@ -12426,7 +12463,9 @@ app.post('/api/send-payslip', requireRole('md', 'accounting'), blockSuperAdminPa
     const manualIncome  = manualAllowances.reduce((s, ma) => s + (ma.amount || 0), 0);
     const manualAdvance = manualAllowances.reduce((s, ma) => s + (ma.advance || 0), 0);
     const totalIncome = calc.grossIncome + bonus + manualIncome;
-    const netIncome = totalIncome - calc.ssf - calc.pvd - pit - manualAdvance;
+    // 2026-12-23: หักขาดงานลบจากสุทธิ (ตัวคู่ของ renderPayslip ใน app.js) · `|| 0` สำหรับสแนปช็อตเก่า
+    const absenceDeduction = calc.absenceDeduction || 0;
+    const netIncome = totalIncome - calc.ssf - calc.pvd - pit - manualAdvance - absenceDeduction;
 
     const lang = emailLangOf(user.notifyLangEmail);
     // SECURITY/CORRECTNESS FIX 2026-08-13 (P-3): was `start.toLocaleDateString('th-TH', {...})` --
@@ -12438,7 +12477,7 @@ app.post('/api/send-payslip', requireRole('md', 'accounting'), blockSuperAdminPa
     const payslip = {
       employeeName: user.name, periodLabel,
       grossIncome: calc.grossIncome, bonus, manualAllowances,
-      totalIncome, ssf: calc.ssf, pvd: calc.pvd, pit, netIncome,
+      totalIncome, ssf: calc.ssf, pvd: calc.pvd, pit, netIncome, absenceDeduction,
     };
 
     const transport = getEmailTransport();
@@ -12935,7 +12974,7 @@ const EMAIL_I18N = {
     lblCorrectedTime: 'เวลาที่แก้ไข', lblOtHours: 'ชั่วโมง OT', lblRate: 'อัตรา', lblReason: 'เหตุผล', lblRequestedBy: 'ผู้ขอ',
     payslipTitle: 'สลิปเงินเดือน', payslipSubject: (name, period) => `สลิปเงินเดือน ${period} — ${name}`,
     payslipGross: 'เงินเดือนและเบี้ยเลี้ยงต่างๆ', payslipBonus: 'โบนัส', payslipTotalIncome: 'รวมรายได้',
-    payslipSSF: 'ประกันสังคม', payslipPVD: 'กองทุนสำรองเลี้ยงชีพ', payslipPIT: 'ภาษีหัก ณ ที่จ่าย',
+    payslipSSF: 'ประกันสังคม', payslipPVD: 'กองทุนสำรองเลี้ยงชีพ', payslipPIT: 'ภาษีหัก ณ ที่จ่าย', payslipAbsence: 'หักเงินเดือนจากการขาดงาน',
     payslipAdvance: type => `เบิกล่วงหน้า — ${type}`, payslipNet: 'รายได้สุทธิ',
     payslipCurrency: 'บาท', payslipSubtitle: (name, period) => `${name} — งวด ${period}`,
   },
@@ -12961,7 +13000,7 @@ const EMAIL_I18N = {
     lblCorrectedTime: 'Corrected time', lblOtHours: 'OT hours', lblRate: 'Rate', lblReason: 'Reason', lblRequestedBy: 'Requested by',
     payslipTitle: 'Payslip', payslipSubject: (name, period) => `Payslip ${period} — ${name}`,
     payslipGross: 'Salary & Allowances', payslipBonus: 'Bonus', payslipTotalIncome: 'Total Income',
-    payslipSSF: 'Social Security (SSF)', payslipPVD: 'Provident Fund (PVD)', payslipPIT: 'Income Tax (PIT)',
+    payslipSSF: 'Social Security (SSF)', payslipPVD: 'Provident Fund (PVD)', payslipPIT: 'Income Tax (PIT)', payslipAbsence: 'Absence deduction',
     payslipAdvance: type => `Advance — ${type}`, payslipNet: 'Net Income',
     payslipCurrency: 'THB', payslipSubtitle: (name, period) => `${name} — ${period}`,
   },
@@ -12987,7 +13026,7 @@ const EMAIL_I18N = {
     lblCorrectedTime: '修正後の時刻', lblOtHours: '残業時間', lblRate: 'レート', lblReason: '理由', lblRequestedBy: '申請者',
     payslipTitle: '給与明細', payslipSubject: (name, period) => `給与明細 ${period} — ${name}`,
     payslipGross: '給与・諸手当', payslipBonus: 'ボーナス', payslipTotalIncome: '収入合計',
-    payslipSSF: '社会保険料', payslipPVD: '積立基金 (PVD)', payslipPIT: '源泉徴収税',
+    payslipSSF: '社会保険料', payslipPVD: '積立基金 (PVD)', payslipPIT: '源泉徴収税', payslipAbsence: '欠勤控除',
     payslipAdvance: type => `前渡し — ${type}`, payslipNet: '差引支給額',
     payslipCurrency: 'バーツ', payslipSubtitle: (name, period) => `${name} — ${period}`,
   }
