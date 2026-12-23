@@ -70,7 +70,7 @@
 // is already bumped on every deploy that touches the front-end -- so this is the deploy round,
 // not a semantic version. The old code set a hardcoded 'v1.0.0' into `.sidebar-footer > div`,
 // an element that does not exist in index.html, so no version was ever actually displayed.
-const APP_BUILD = 225;
+const APP_BUILD = 226;
 function renderBuildLabel() {
   const el = document.getElementById('sidebar-build');
   if (el) el.textContent = 'Build ' + APP_BUILD;
@@ -20321,6 +20321,7 @@ function setLeaveType(type) {
     return;
   }
   document.getElementById('leave-form-type').value = type;
+  try { updateLeaveReturnWarning(); } catch (e) { /* คำเตือนเสริม ห้ามทำให้ฟอร์มลาพัง */ }
   const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
   const cfgs = {
     annual:   { id:'ltab-annual',   border:'#bfdbfe', bg: isDark ? 'rgba(59,130,246,0.15)'  : '#eff6ff', color: isDark ? '#93c5fd' : '#1d4ed8', title:L('🏖️ Annual Leave','🏖️ ขอลาพักร้อน') },
@@ -20358,6 +20359,7 @@ function setLeaveType(type) {
 
 function setLeaveMode(mode) {
   _leaveMode = mode;
+  setTimeout(() => { try { updateLeaveReturnWarning(); } catch (e) { /* คำเตือนเสริม ห้ามทำให้ฟอร์มลาพัง */ } }, 0);
   const dayDiv  = document.getElementById('leave-mode-days');
   const hourDiv = document.getElementById('leave-mode-hours');
   const dayBtn  = document.getElementById('lmode-days-btn');
@@ -20413,7 +20415,48 @@ function calcLeaveDays() {
   sumEl.style.borderColor = _isDarkLD ? (days > 0 ? 'rgba(16,185,129,0.3)' : 'rgba(245,158,11,0.3)') : (days > 0 ? '#bbf7d0' : '#fde68a');
 }
 
+// 2026-12-23 (เจ้าของสั่ง: "ถ้าพนักงานจะคีย์แบบนั้นให้ขึ้นเตือนตอนคีย์ข้อมูล"): ลารายชั่วโมงที่ "ต้องกลับมาทำงาน" ต้องบอกก่อนกดยื่น
+// ว่าต้องสแกนหลังเวลาลาจบ ไม่งั้นผลต่างกันตามประเภท (กติกาขาดงานของเจ้าของ ข้อเดียวกับ absenceForDay) · แสดงเฉพาะวันที่กติกามีผล
+// ไม่แตะข้อมูลหรือการยื่น เป็นข้อความเตือนอย่างเดียว · ไม่แสดงเมื่อเป็นใบลาที่จบเลิกงาน (ไม่กลับมาแล้ว)
+function updateLeaveReturnWarning() {
+  const el = document.getElementById('leave-return-warning');
+  if (!el) return;
+  const hide = () => { el.style.display = 'none'; el.textContent = ''; };
+  if (_leaveMode !== 'hours') return hide();
+  const start = document.getElementById('leave-form-start')?.value || '';
+  const end = document.getElementById('leave-form-end')?.value || '';
+  const dateVal = document.getElementById('leave-form-date')?.value || '';
+  const type = document.getElementById('leave-form-type')?.value || 'annual';
+  if (!start || !end || !dateVal || !['annual', 'sick', 'business'].includes(type)) return hide();
+  if (!absenceRulesOn(APP_SETTINGS.absenceDeductPolicy, dateVal)) return hide();
+  const toMin = s => { const [h, m] = s.split(':').map(Number); return h * 60 + m; };
+  const ws = APP_SETTINGS.workSchedule;
+  const stdStart = (ws?.standardStartHour ?? 8) * 60 + (ws?.standardStartMinute ?? 30);
+  const s = toMin(start), e = toMin(end);
+  if (!(e > s) || e >= STD_END_MIN - HALFDAY_TOL_MIN) return hide();      // ลาจนเลิกงาน = ไม่ต้องกลับมา
+  const morningStart = s <= stdStart + HALFDAY_TOL_MIN;
+  const auto = type !== 'annual';
+  let msg;
+  if (morningStart) {
+    msg = currentLang === 'ja'
+      ? `⚠️ ${end} までの休暇です。その後は出勤して打刻してください（昼休みの時計も進みます）。${end} より後に出勤すると遅刻になります。${auto ? '打刻が全くない場合は全日休暇として扱われます。' : '打刻がない場合、残りの時間は欠勤として給与から控除されます（追加の休暇申請が必要）。'}`
+      : L(`⚠️ This leave ends at ${end}. Come back and scan after that (the clock keeps running over lunch). Arriving after ${end} counts as late. ${auto ? 'If you do not scan at all, it is treated as a full leave day.' : 'If you do not scan after it, the remaining time is absent and deducted from salary unless you file extra leave.'}`,
+          `⚠️ ลานี้สิ้นสุด ${end} ต้องกลับมาสแกนเข้าทำงานหลังจากนั้น (พักเที่ยงนาฬิกายังเดิน) ถ้ามาหลัง ${end} นับเป็นมาสาย ${auto ? 'ถ้าไม่สแกนเลย ระบบนับเป็นลาเต็มวัน' : 'ถ้าไม่สแกนหลังลาจบ เวลาที่เหลือนับเป็นขาดงานและถูกหักเงินเดือน ต้องยื่นลาเพิ่มครอบ'}`);
+  } else {
+    msg = currentLang === 'ja'
+      ? `⚠️ ${end} までの休暇です。その後に必ず打刻してください。${auto ? '打刻がなければ午後は自動で休暇として扱われます。' : '打刻がなければ残りの時間は欠勤になり給与から控除されます。'}午前中の出勤打刻も必要です（なければ午前が欠勤になります）。`
+      : L(`⚠️ This leave ends at ${end}. You must scan after that. ${auto ? 'With no scan, the afternoon is treated as leave automatically.' : 'With no scan, the remaining time is absent and deducted from salary.'} You also need a morning scan, otherwise the morning counts as absent.`,
+          `⚠️ ลานี้สิ้นสุด ${end} ต้องสแกนหลังจากนั้น ${auto ? 'ถ้าไม่สแกน ระบบนับช่วงบ่ายเป็นลาให้อัตโนมัติ' : 'ถ้าไม่สแกน เวลาที่เหลือนับเป็นขาดงานและถูกหักเงินเดือน'} และต้องสแกนเข้าตอนเช้าด้วย ไม่งั้นช่วงเช้านับเป็นขาดงาน`);
+  }
+  el.textContent = msg;
+  el.style.display = '';
+  const dark = document.documentElement.getAttribute('data-theme') === 'dark';
+  el.style.color = dark ? '#fcd34d' : '#92400e';
+  el.style.background = dark ? 'rgba(245,158,11,0.15)' : '#fef3c7';
+  el.style.borderColor = dark ? 'rgba(245,158,11,0.3)' : '#fde68a';
+}
 function calcLeaveHours() {
+  try { updateLeaveReturnWarning(); } catch (e) { /* คำเตือนเสริม ห้ามทำให้ฟอร์มลาพัง */ }
   const start = document.getElementById('leave-form-start').value;
   const end   = document.getElementById('leave-form-end').value;
   const sumEl = document.getElementById('leave-hours-summary');
