@@ -70,7 +70,7 @@
 // is already bumped on every deploy that touches the front-end -- so this is the deploy round,
 // not a semantic version. The old code set a hardcoded 'v1.0.0' into `.sidebar-footer > div`,
 // an element that does not exist in index.html, so no version was ever actually displayed.
-const APP_BUILD = 232;
+const APP_BUILD = 233;
 function renderBuildLabel() {
   const el = document.getElementById('sidebar-build');
   if (el) el.textContent = 'Build ' + APP_BUILD;
@@ -9415,8 +9415,8 @@ function closeInstallAppModal() { document.getElementById('install-app-modal').c
 function showBrowserNotification(title, body, { tag = 'ta', url } = {}) {
   if (!('Notification' in window) || Notification.permission !== 'granted') return;
   const opts = {
-    body, icon: '/images/logo-short.jpg',
-    badge: '/images/logo-short.jpg', tag, data: { url },
+    body, icon: '/images/icon-192.png',
+    badge: '/images/badge-96.png', tag, data: { url },
   };
   if (window._swReg) {
     window._swReg.showNotification(title, opts);

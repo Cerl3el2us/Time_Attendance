@@ -8,7 +8,7 @@
 // are served from cache, but anything that WRITES (check-in, leave request, approval) is never
 // queued or replayed -- a time record invented from a phone's clock hours after the fact is worse
 // than an error message. Non-GET requests simply fail while offline and the UI says so.
-const SHELL_CACHE = 'ta-shell-v17';   // app shell: html/js/css/images, cache-first
+const SHELL_CACHE = 'ta-shell-v18';   // app shell: html/js/css/images, cache-first
 const DATA_CACHE  = 'ta-data-v11';    // GET /api responses, network-first
 
 // Query strings are part of the key, so a `?v=` bump is a cache miss and fetches the new file --
@@ -20,10 +20,18 @@ const SHELL_URLS = [
   './images/logo-short.jpg',
   // logo-long.jpg (663 KB) was dropped 2026-09-26: the login card now uses the PNG (67 KB)
   // like every other site, so the JPG is referenced nowhere and was pure install weight.
-  // logo-short.jpg stays -- it is still the favicon and the notification icon.
+  // logo-short.jpg stays -- other pages still use it. 2026-12-23: favicon/notification icons moved to the
+  // new TB icon set below.
   './images/logo-long.png',
   './images/icon-192.png',
   './images/icon-512.png',
+  './images/icon-maskable-192.png',
+  './images/icon-maskable-512.png',
+  './images/apple-touch-icon.png',
+  './images/favicon-32.png',
+  './images/favicon-48.png',
+  './images/favicon.ico',
+  './images/badge-96.png',
 ];
 
 self.addEventListener('install', e => {
@@ -182,8 +190,8 @@ self.addEventListener('push', e => {
     }
     return self.registration.showNotification(d.title, {
       body:  d.body,
-      icon:  '/images/logo-short.jpg',
-      badge: '/images/logo-short.jpg',
+      icon:  '/images/icon-192.png',
+      badge: '/images/badge-96.png',
       tag:   d.tag || 'ta',
       renotify: true,
       data:  d,
@@ -210,8 +218,8 @@ self.addEventListener('message', e => {
   if (!e.data || e.data.type !== 'SHOW') return;
   self.registration.showNotification(e.data.title || 'Time Attendance', {
     body:  e.data.body  || '',
-    icon:  '/images/logo-short.jpg',
-    badge: '/images/logo-short.jpg',
+    icon:  '/images/icon-192.png',
+    badge: '/images/badge-96.png',
     tag:   e.data.tag   || 'ta',
     data:  e.data,
   });
