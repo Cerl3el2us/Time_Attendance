@@ -91,4 +91,22 @@ test('บันทึกวันที่ส่งก่อนส่งจร�
   assert.ok(!/\bcc\s*:/.test(body), 'ส่งเจ้าตัวคนเดียว ห้าม cc');
 });
 
+test('Opus หลัง deploy: รายการเตือนล่าสุด (รหัสพนักงาน->วันที่) ถูกซ่อนจากพนักงานทั่วไป', () => {
+  const i = SERVER_SRC.indexOf('delete out.cfExpiryRemindersSent;');
+  assert.ok(i > 0 && SERVER_SRC.slice(i, i + 200).includes('delete out.absenceReminderLastSent;'));
+});
+test('Opus หลัง deploy: เขียน settings.json จากสำเนาที่อ่านใหม่หลัง await และข้ามวันที่ทุกคนขาดพร้อมกัน', () => {
+  const i = SERVER_SRC.indexOf('async function runAbsenceReminders');
+  const body = SERVER_SRC.slice(i, SERVER_SRC.indexOf('// Manual button (Settings -> Year-End', i));
+  assert.ok(body.includes('setImmediate'), 'ต้องคืนคิวให้ event loop');
+  assert.ok(body.indexOf("const fresh = readJSON('settings.json'") > body.indexOf('setImmediate'));
+  assert.ok(!/writeJSON\('settings.json', settings\)/.test(body), 'ห้ามเขียนทับจากสำเนาเก่า');
+  assert.ok(body.includes('outageDates'));
+});
+test('Opus หลัง deploy: ตั้ง effectiveFromPeriod ว่าง/วันที่ปลอมไม่ได้', () => {
+  const i = SERVER_SRC.indexOf('if (A.absenceDeductPolicy) {');
+  const blk = SERVER_SRC.slice(i, i + 1400);
+  assert.ok(blk.includes('must be a real date as YYYYMMDD') && !blk.includes("=== ''"));
+});
+
 console.log(`\n${passed} passed`);

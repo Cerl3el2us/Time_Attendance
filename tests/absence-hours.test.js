@@ -65,6 +65,13 @@ for (const [side, src] of [['server', SERVER_SRC], ['client', APP_SRC]]) {
   const abs = (leaves, [had, last]) => E.absenceForDay(leaves, STD, had, last);
 
   console.log(`${side}: absenceForDay`);
+  test('Opus หลัง deploy: ลาเช้า 08:30-10:30 เช็กอิน 10:20 ไม่เช็กเอาต์ => กลับมาแล้ว ไม่ขาด (มาเร็วต้องไม่ถูกหักมากกว่ามาสาย)', () => {
+    assert.strictEqual(abs([hl('annual', '08:30', '10:30')], scan('10:20')).absentMinutes, 0);
+    assert.strictEqual(abs([hl('annual', '08:30', '10:30')], scan('10:45')).absentMinutes, 0);
+  });
+  test('ใบลาบ่ายเริ่ม 13:30 สแกนแค่ช่วงเช้า => ยังขาดตามกติกาเดิม (ต้องมีสแกนหลังเวลาลาจบ)', () => {
+    assert.strictEqual(abs([hl('annual', '13:30', '15:30')], scan('12:00')).absentMinutes, 120);
+  });
   test('ไม่มีใบลา ไม่สแกน => ขาดทั้งวัน 480 นาที', () => {
     assert.deepStrictEqual({ ...abs([], NO_SCAN) }, { absentMinutes: 480, coveredAsFull: false });
   });

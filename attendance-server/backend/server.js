@@ -4336,6 +4336,7 @@ function stripSensitiveSettingsForRole(settings, live) {
   delete out.leaveCarryForwardEdits;
   // 2026-09-24 (round 7): server-owned reminder logs (T2 / T4) -- md/accounting only too.
   delete out.cfExpiryRemindersSent;
+  delete out.absenceReminderLastSent;   // 2026-12-23: รหัสพนักงาน -> วันที่ถูกเตือนขาดงาน · พนักงานคนอื่นห้ามเห็นว่าใครถูกเตือน
   delete out.cfRunOverdueRemindersSent;
   if (out.leaveCarryForward && live) {
     const year = bangkokYmd().y;
@@ -5166,8 +5167,14 @@ app.put('/api/settings', requireRole('md', 'accounting', 'manager'), (req, res) 
       if (P.enabled !== undefined && typeof P.enabled !== 'boolean') {
         return res.status(400).json({ success: false, message: 'appSettings.absenceDeductPolicy.enabled must be true or false' });
       }
-      if (P.effectiveFromPeriod !== undefined && !(P.effectiveFromPeriod === '' || /^\d{8}$/.test(String(P.effectiveFromPeriod)))) {
-        return res.status(400).json({ success: false, message: 'appSettings.absenceDeductPolicy.effectiveFromPeriod must be empty or YYYYMMDD' });
+      // 2026-12-23 (Opus หลัง deploy): ห้ามเว้นว่าง/วันที่ปลอม -- ว่างแล้ว absenceRulesOn ถือว่ามีผลทุกวัน
+      // ย้อนไปทุกงวดที่ MD ยังไม่อนุมัติ
+      if (P.effectiveFromPeriod !== undefined) {
+        const e = String(P.effectiveFromPeriod);
+        const dt = /^\d{8}$/.test(e) ? new Date(`${e.slice(0, 4)}-${e.slice(4, 6)}-${e.slice(6, 8)}T00:00:00Z`) : null;
+        if (!dt || Number.isNaN(dt.getTime()) || dt.toISOString().slice(0, 10).replace(/-/g, '') !== e) {
+          return res.status(400).json({ success: false, message: 'appSettings.absenceDeductPolicy.effectiveFromPeriod must be a real date as YYYYMMDD' });
+        }
       }
     }
     // SECURITY/CORRECTNESS FIX 2026-08-12 (2nd comprehensive audit, F9 interaction bug):
@@ -8957,26 +8964,50 @@ async function runAbsenceReminders() {
   if (!transport) return { sent: 0, reason: 'no-transport' };
   const lastMap = { ...plainObj(settings.absenceReminderLastSent) };
   const todo = [];
+  const absentCountByDate = {}, seenByDate = {};   // วันที่ "ทุกคน" ขาดพร้อมกัน = เครื่องสแกน/NAS ล่ม ไม่ใช่พนักงานขาด
   for (const user of employeeActiveRecords(users)) {
     if (user.role === 'md' || user.isObserver === true || isSystemAccountUser(user) || !user.email) continue;
+    // 2026-12-23 (Opus หลัง deploy): งานนี้หนัก (computePayroll ต่อคนต่อรอบ อ่าน events.json ทั้งก้อน) และรัน 08:30 ซึ่งเป็นช่วงสแกนเข้างาน
+    // => คืนคิวให้ event loop ระหว่างคน · เพราะมี await แล้ว ตอนเขียน settings.json ด้านล่างต้องอ่านใหม่ก่อนเสมอ
+    await new Promise(r => setImmediate(r));
     const periods = [];
     for (const idx of [0, 1]) {
       const { start, end } = getPeriodBounds(idx);
       if (plainObj(fin)[getMdApprovalKey(start, user.id)]?.approved) continue;
       let calc;
       try { calc = computePayroll(user, start, end, idx); } catch (e) { console.error('[ABSENCE] payroll error user', user.id, e && e.message); continue; }
+      (calc.pDays || []).forEach(d => {
+        if (d.date >= today || !['present', 'late', 'absent', 'not-clocked-in'].includes(d.status)) return;
+        seenByDate[d.date] = (seenByDate[d.date] || 0) + 1;
+        if ((d.absentMinutes || 0) > 0) absentCountByDate[d.date] = (absentCountByDate[d.date] || 0) + 1;
+      });
       const days = (calc.pDays || []).filter(d => (d.absentMinutes || 0) > 0 && d.date < today && !hasPendingCoverOn(leaves, user.id, d.date))
         .map(d => ({ date: d.date, minutes: d.absentMinutes }));
-      if (days.length) periods.push({ days, deduction: round2HalfUp((calc.hourlyRate || 0) * days.reduce((s, d) => s + d.minutes, 0) / 60) });
+      if (days.length) periods.push({ days, rate: calc.hourlyRate || 0 });
     }
     if (!periods.length) continue;
     if (!absenceReminderDue({ today, lastSent: lastMap[user.id], hasOutstanding: true, isHoliday: isPublicHoliday })) continue;
     todo.push({ user, periods });
   }
+  // วันที่ทุกคนที่ตรวจขาดหมด (อย่างน้อย 3 คน) ถือเป็นเหตุระบบ ไม่เตือน
+  const outageDates = new Set(Object.keys(seenByDate).filter(d => seenByDate[d] >= 3 && absentCountByDate[d] === seenByDate[d]));
+  if (outageDates.size) console.log('[ABSENCE] skipping company-wide no-scan dates:', [...outageDates].join(','));
+  for (const t of todo) {
+    t.periods = t.periods.map(p => {
+      const days = p.days.filter(d => !outageDates.has(d.date));
+      return { days, deduction: round2HalfUp(p.rate * days.reduce((s, d) => s + d.minutes, 0) / 60) };
+    }).filter(p => p.days.length);
+  }
+  const due = todo.filter(t => t.periods.length);
+  todo.length = 0; due.forEach(t => todo.push(t));
   if (!todo.length) return { sent: 0, reason: 'nobody-due' };
-  todo.forEach(({ user }) => { lastMap[user.id] = today; });
-  settings.absenceReminderLastSent = lastMap;
-  writeJSON('settings.json', settings);
+  // อ่านซ้ำก่อนเขียน: ระหว่างลูปด้านบนมี await แล้ว อาจมีคนบันทึกตั้งค่าคั่น -- เขียนทับทั้งไฟล์จากสำเนาเก่าจะทำค่าตั้งหาย
+  const fresh = readJSON('settings.json', null);
+  if (fresh === null || typeof fresh !== 'object' || Array.isArray(fresh)) return { sent: 0, reason: 'unreadable' };
+  const lastNow = { ...plainObj(fresh.absenceReminderLastSent) };
+  todo.forEach(({ user }) => { lastNow[user.id] = today; });
+  fresh.absenceReminderLastSent = lastNow;
+  writeJSON('settings.json', fresh);
   const cfg = readSettings().emailConfig || {};
   let sent = 0;
   for (const { user, periods } of todo) {
@@ -11506,6 +11537,10 @@ function absenceForDay(dayLeaves, stdStartMin, hadScan, lastScanMin) {
     return { absentMinutes: Math.max(0, workDayMin - leaveMin - (auto ? afterEnd : 0)), coveredAsFull: false };
   }
   if (lastScanMin != null && lastScanMin >= endMin) return { absentMinutes: 0, coveredAsFull: false };
+  // 2026-12-23 (Opus หลัง deploy): ใบลาที่เริ่มตอนเข้างาน แล้วพนักงานสแกนเข้ามาก่อนเวลาลาจบ (เช่น ลา 08:30-10:30
+  // เช็กอิน 10:20 ไม่ได้เช็กเอาต์) คือกลับมาทำงานแล้ว -- ห้ามนับ "ไม่มีสแกนหลังลาจบ" เป็นขาด ไม่งั้นมาเร็วถูกหักแต่มาสายไม่ถูกหัก
+  // ใบบ่าย (เริ่มหลังเวลาเข้างาน) ยังต้องมีสแกนหลังเวลาลาจบ ตามกติกาเจ้าของ
+  if (startMin <= stdStartMin + HALFDAY_TOL_MIN) return { absentMinutes: 0, coveredAsFull: false };
   return { absentMinutes: auto ? 0 : afterEnd, coveredAsFull: false };
 }
 

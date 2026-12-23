@@ -70,7 +70,7 @@
 // is already bumped on every deploy that touches the front-end -- so this is the deploy round,
 // not a semantic version. The old code set a hardcoded 'v1.0.0' into `.sidebar-footer > div`,
 // an element that does not exist in index.html, so no version was ever actually displayed.
-const APP_BUILD = 223;
+const APP_BUILD = 224;
 function renderBuildLabel() {
   const el = document.getElementById('sidebar-build');
   if (el) el.textContent = 'Build ' + APP_BUILD;
@@ -8292,6 +8292,10 @@ function absenceForDay(dayLeaves, stdStartMin, hadScan, lastScanMin) {
     return { absentMinutes: Math.max(0, workDayMin - leaveMin - (auto ? afterEnd : 0)), coveredAsFull: false };
   }
   if (lastScanMin != null && lastScanMin >= endMin) return { absentMinutes: 0, coveredAsFull: false };
+  // 2026-12-23 (Opus หลัง deploy): ใบลาที่เริ่มตอนเข้างาน แล้วพนักงานสแกนเข้ามาก่อนเวลาลาจบ (เช่น ลา 08:30-10:30
+  // เช็กอิน 10:20 ไม่ได้เช็กเอาต์) คือกลับมาทำงานแล้ว -- ห้ามนับ "ไม่มีสแกนหลังลาจบ" เป็นขาด ไม่งั้นมาเร็วถูกหักแต่มาสายไม่ถูกหัก
+  // ใบบ่าย (เริ่มหลังเวลาเข้างาน) ยังต้องมีสแกนหลังเวลาลาจบ ตามกติกาเจ้าของ
+  if (startMin <= stdStartMin + HALFDAY_TOL_MIN) return { absentMinutes: 0, coveredAsFull: false };
   return { absentMinutes: auto ? 0 : afterEnd, coveredAsFull: false };
 }
 
@@ -12526,7 +12530,7 @@ function renderAttendanceTable() {
     if ((row.absentMinutes || 0) > 0) {
       const _hrs = absentHoursText(row.absentMinutes);
       const _abT = currentLang === 'ja' ? `欠勤 ${_hrs} 時間` : L(`Absent ${_hrs} h`, `ขาดงาน ${_hrs} ชม.`);
-      return `${_base} <span class="badge badge-danger" title="${escapeHtml(L('File additional leave to cover this time, otherwise it is deducted from salary', 'ยื่นลาเพิ่มให้ครอบเวลานี้ ไม่งั้นจะถูกหักเงินเดือน'))}">⏱️ ${_abT}</span>`;
+      return `${_base} <span class="badge badge-danger" title="${escapeHtml(currentLang === 'ja' ? 'この時間をカバーする追加の休暇を申請してください。申請しないと給与から控除されます' : L('File additional leave to cover this time, otherwise it is deducted from salary', 'ยื่นลาเพิ่มให้ครอบเวลานี้ ไม่งั้นจะถูกหักเงินเดือน'))}">⏱️ ${_abT}</span>`;
     }
     return _base;
   };
