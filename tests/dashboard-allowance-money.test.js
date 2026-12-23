@@ -222,7 +222,10 @@ test('Reports: กล่องรายคน การ์ดและตาร�
   assert.ok(/>3 times<\/div>\s*<div[^>]*>rpt_early/.test(html), 'การ์ด Early ไม่ใช่ 3');
   assert.ok(/>1 times<\/div>\s*<div[^>]*>Personal Car/.test(html), 'การ์ดรถส่วนตัวไม่ใช่ 1');
   assert.ok(html.includes('rpt_early — 3 times') && html.includes('Request'), 'ตาราง Early ไม่มีวันจากคำขอ');
-  assert.ok(html.includes('Personal Car — 1 times') && html.includes('฿1,500') && !html.includes('฿2,500'), 'ตารางรถส่วนตัวไม่ตรงสลิป');
+  // 2026-12-23 (เจ้าของสั่ง): ตารางรถส่วนตัวในหน้ารายงานแสดงเป็นจำนวนครั้ง ไม่โชว์ยอด ฿ (เดิมเช็ก ฿1,500) ·
+  // เจตนาเดิมยังอยู่: นับเฉพาะวันที่สลิปจ่ายจริง (1 ครั้ง) ไม่รวมวันลาเต็มวันที่ไม่จ่าย (ยอด 2,500 ต้องไม่โผล่)
+  assert.ok(html.includes('Personal Car — 1 times'), 'ตารางรถส่วนตัวไม่ตรงสลิป (ต้อง 1 ครั้ง)');
+  assert.ok(!html.includes('฿1,500') && !html.includes('฿2,500'), 'ตารางรถส่วนตัวห้ามโชว์ยอดเงิน');
 });
 
 test('Reports รายปีใช้รายการจ่ายของแต่ละรอบ', () => {

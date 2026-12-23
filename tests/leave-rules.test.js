@@ -311,4 +311,41 @@ test('owner example: 6m in Nov -> 3d; next year at 12m -> 6 + 3 carried = 9', ()
   assert.strictEqual(C.computeLeaveBalance(nov, 'annual', C.annualLeaveEntitlementDays(nov), 2027).effectiveMax, 9);
 });
 
+// 2026-12-23 (เจ้าของสั่ง): ลาป่วย/ลากิจ คืนเต็มโควตาทุก 1 ม.ค. · มีแต่ลาพักร้อนที่ระบบยกยอดข้ามปีให้อัตโนมัติ
+// โควตาไม่ได้ "รีเซ็ตด้วยงานตั้งเวลา" -- ยอดใช้ไปนับเฉพาะใบลาที่ dateFrom อยู่ในปีปฏิทินนั้น และยกยอดมีแค่ annual
+// เทสต์นี้ล็อกพฤติกรรมนั้นไว้ ถ้าใครเพิ่มการยกยอดให้ sick/business หรือเปลี่ยนวิธีนับปี เทสต์นี้จะแดง
+console.log('\nT-NY sick/business quota is full again on 1 Jan; only annual carries over');
+function lv(type, dateFrom, dateTo, days) { return { id: nextId++, userId: 1, type, status: 'approved', dateFrom, dateTo, days }; }
+const usedUp2026 = () => [lv('sick', '2026-03-02', '2026-04-10', 30), lv('business', '2026-05-04', '2026-05-06', 3)];
+test('ลาป่วย 30 วันใช้หมดในปี 2026 => 1 ม.ค. 2027 กลับเป็น 30 วันเต็ม ไม่มียอดยก (หน้าเว็บ)', () => {
+  const w = world({ today: '2027-01-01', cf: { '2027_1': 5 }, leaves: usedUp2026() });
+  const C = makeClient(w);
+  const y26 = C.computeLeaveBalance(U, 'sick', 30, 2026), y27 = C.computeLeaveBalance(U, 'sick', 30, 2027);
+  assert.strictEqual(y26.remMin, 0, 'ปี 2026 ต้องหมดจริง');
+  assert.strictEqual(y27.remMin, 30 * D);
+  assert.strictEqual(y27.usedMin, 0);
+  assert.strictEqual(y27.effectiveMax, 30, 'ยอดยกมาของพักร้อน (2027_1) ห้ามไหลเข้าลาป่วย');
+});
+test('ลากิจ 3 วันใช้หมดในปี 2026 => 1 ม.ค. 2027 กลับเป็น 3 วันเต็ม ไม่มียอดยก (หน้าเว็บ)', () => {
+  const w = world({ today: '2027-01-01', cf: { '2027_1': 5, 'comp_2027_1': 2 }, leaves: usedUp2026() });
+  const C = makeClient(w);
+  assert.strictEqual(C.computeLeaveBalance(U, 'business', 3, 2026).remMin, 0);
+  const y27 = C.computeLeaveBalance(U, 'business', 3, 2027);
+  assert.strictEqual(y27.remMin, 3 * D);
+  assert.strictEqual(y27.effectiveMax, 3);
+});
+test('ลากิจ ด่านเซิร์ฟเวอร์: 31 ธ.ค. 2026 หมด · 1 ม.ค. 2027 เต็ม 3 วัน แม้มียอดยกพักร้อนปี 2027', () => {
+  const w = world({ today: '2027-01-01', cf: { '2027_1': 5 }, leaves: usedUp2026() });
+  const S = makeServer(w);
+  assert.strictEqual(S.leaveBalanceRemainingMinutes(w.leaves, U, 'business', undefined, '2026-12-31'), 0);
+  assert.strictEqual(S.leaveBalanceRemainingMinutes(w.leaves, U, 'business', undefined, '2027-01-01'), 3 * D);
+  assert.strictEqual(S.leaveBalanceError(w.leaves, U, 'business', 3 * D, undefined, '2027-01-01'), null);
+  assert.strictEqual(S.leaveBalanceError(w.leaves, U, 'business', 3 * D + 1, undefined, '2027-01-01'), 'Insufficient leave balance');
+});
+test('เทียบกัน: ลาพักร้อนยังยกยอดข้ามปีตามเดิม (ปี 2027 = สิทธิ์ 10 + ยกมา 5 = 15)', () => {
+  const w = world({ today: '2027-01-01', cf: { '2027_1': 5 }, leaves: [annual('2026-03-02', '2026-03-13', 10)] });
+  assert.strictEqual(makeClient(w).computeLeaveBalance(U, 'annual', 10, 2027).effectiveMax, 15);
+  assert.strictEqual(makeServer(w).leaveBalanceRemainingMinutes(w.leaves, U, 'annual', undefined, '2027-01-01'), 15 * D);
+});
+
 console.log(`\n${passed} passed${process.exitCode ? ', some FAILED' : ', 0 failed'}`);
