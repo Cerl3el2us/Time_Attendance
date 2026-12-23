@@ -8932,6 +8932,66 @@ async function sendCfExpiryEmail(user, minutes, expiryStr) {
   console.log('[EMAIL] carry-forward expiry reminder sent to', user.email);
 }
 
+// ===== ABSENCE REMINDER EMAIL (2026-12-23, owner) =====
+// ส่งให้ "เจ้าตัวคนเดียว" ที่ยังมีชั่วโมงขาดงานค้าง (ไม่มีใบลาครอบ) เพื่อให้มายื่นลาเพิ่มก่อนถูกหักเงินเดือน
+// ตรรกะจังหวะ/เนื้ออีเมลอยู่ใน absenceReminder.js (ทดสอบได้: tests/absence-reminder.test.js) ที่นี่คืออ่านข้อมูลกับส่งจริง
+// กฎของเจ้าของ: ทุกคนที่มีอีเมล (ไม่ดู emailNotifyOnResult) · 08:30 วันทำงาน ไม่ส่งเสาร์-อาทิตย์ · วันเว้นวัน
+// วันละไม่เกิน 1 ฉบับ ไม่จำกัดจำนวนฉบับ · หยุดเตือนเมื่อใบลาครอบแล้ว (วันนั้นไม่มี absentMinutes) หรือเมื่อ MD
+// อนุมัติเงินเดือนของคนนั้นแล้ว (งวดถูกแช่แข็ง) · ดูงวดปัจจุบันและงวดก่อนหน้า (ขาดวันที่ 20 เตือนครั้งแรกวันที่ 21
+// ซึ่งเป็นงวดใหม่แล้ว) · ไม่เตือนวันที่มีใบลา "รออนุมัติ" ครอบอยู่ (ยื่นแล้ว) · MD ไม่ถูกนับขาดจึงไม่ได้รับเลย
+// บันทึกวันที่ส่ง "ก่อน" ส่งจริง (แบบเดียวกับ runCfExpiryReminders) -- ส่งพังแล้วก็ไม่ส่งซ้ำรัวๆ ดีกว่าท่วมกล่องจดหมาย
+// ห้ามรันตอนสตาร์ตเซิร์ฟเวอร์ (รีสตาร์ตตอนบ่ายจะส่งทันที) · ไม่มี transport = ข้ามเงียบๆ
+const { absenceReminderDue, buildAbsenceReminderContent } = require('./absenceReminder');
+function hasPendingCoverOn(leaves, userId, dateStr) {
+  return (leaves || []).some(l => l.userId == userId && String(l.status || '').startsWith('pending') &&
+    ['annual', 'sick', 'business'].includes(l.type) && l.dateFrom <= dateStr && (l.dateTo || l.dateFrom) >= dateStr);
+}
+async function runAbsenceReminders() {
+  const today = bangkokDateStr();
+  if (!absenceRulesOn(getAppSettings().absenceDeductPolicy, today)) return { sent: 0, reason: 'policy-off' };
+  const users = readUsers(), leaves = readLeaves(), fin = readJSON('finalize.json', null), settings = readJSON('settings.json', null);
+  if (users === null || leaves === null || fin === null || settings === null || typeof settings !== 'object' || Array.isArray(settings)) {
+    return { sent: 0, reason: 'unreadable' };
+  }
+  const transport = getEmailTransport();
+  if (!transport) return { sent: 0, reason: 'no-transport' };
+  const lastMap = { ...plainObj(settings.absenceReminderLastSent) };
+  const todo = [];
+  for (const user of employeeActiveRecords(users)) {
+    if (user.role === 'md' || user.isObserver === true || isSystemAccountUser(user) || !user.email) continue;
+    const periods = [];
+    for (const idx of [0, 1]) {
+      const { start, end } = getPeriodBounds(idx);
+      if (plainObj(fin)[getMdApprovalKey(start, user.id)]?.approved) continue;
+      let calc;
+      try { calc = computePayroll(user, start, end, idx); } catch (e) { console.error('[ABSENCE] payroll error user', user.id, e && e.message); continue; }
+      const days = (calc.pDays || []).filter(d => (d.absentMinutes || 0) > 0 && d.date < today && !hasPendingCoverOn(leaves, user.id, d.date))
+        .map(d => ({ date: d.date, minutes: d.absentMinutes }));
+      if (days.length) periods.push({ days, deduction: round2HalfUp((calc.hourlyRate || 0) * days.reduce((s, d) => s + d.minutes, 0) / 60) });
+    }
+    if (!periods.length) continue;
+    if (!absenceReminderDue({ today, lastSent: lastMap[user.id], hasOutstanding: true, isHoliday: isPublicHoliday })) continue;
+    todo.push({ user, periods });
+  }
+  if (!todo.length) return { sent: 0, reason: 'nobody-due' };
+  todo.forEach(({ user }) => { lastMap[user.id] = today; });
+  settings.absenceReminderLastSent = lastMap;
+  writeJSON('settings.json', settings);
+  const cfg = readSettings().emailConfig || {};
+  let sent = 0;
+  for (const { user, periods } of todo) {
+    try {
+      const lang = emailLangOf(user.notifyLangEmail);
+      const c = buildAbsenceReminderContent(lang, user.name, periods, d => fmtEmailDateLong(new Date(d + 'T12:00:00').getTime(), lang));
+      const html = emailShell({ headerBg: EMAIL_COLORS.amber, headerIcon: '⏱️', headerTitle: escapeHtml(c.title), headerSubtitle: null, bodyHtml: c.bodyHtml, footerText: c.footerText });
+      await transport.sendMail({ from: `"${cfg.fromName || 'Time Attendance Application'}" <${cfg.user}>`, to: user.email, subject: c.subject, html });
+      sent++;
+    } catch (e) { console.error('[ABSENCE] reminder email error user', user.id, e && e.message); }
+  }
+  console.log(`[ABSENCE] reminders ${today}: ${sent}/${todo.length} sent`);
+  return { sent, due: todo.length };
+}
+
 // Manual button (Settings -> Year-End Carry-Forward). md/accounting only; requireRole already
 // refuses observers and inactive accounts. Only the year that has just ended can be processed; any
 // month (final round), once (runYearEndCarryForward -> 409 cf-already-processed).
@@ -13366,6 +13426,19 @@ function scheduleYearEndCarryForward() {
   setTimeout(runHourlyLeaveJobs, 10000);
 }
 scheduleYearEndCarryForward();
+
+// 2026-12-23 (owner): absence reminder email at 08:30 on working days (Mon-Fri; public holidays and the
+// every-other-working-day rhythm are decided inside runAbsenceReminders). Deliberately NO start-up run.
+function scheduleAbsenceReminders() {
+  try {
+    cron.schedule('30 8 * * 1-5', () => {
+      runAbsenceReminders().catch(e => console.error('[ABSENCE] reminder run error:', e && e.message));
+    }, { timezone: 'Asia/Bangkok' });
+  } catch (e) {
+    console.error('[ABSENCE] could not schedule the absence reminders:', e.message);
+  }
+}
+scheduleAbsenceReminders();
 
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`[HTTP] port ${PORT}`);
