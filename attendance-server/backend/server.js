@@ -11454,6 +11454,8 @@ function generatePeriodDays(start, end, isCurrent, user, attLog, leaves, appSett
   const days = [];
   const todayCopy = bangkokTodayDate();
   todayCopy.setHours(23, 59, 59, 0);
+  // 2026-12-23: "วันนี้" ของวันธุรกิจ (ตัดที่ 05:30) -- ตัวคู่ของ bizTodayStr ใน app.js · วันนี้ไม่ถูกนับว่าขาด
+  const bizTodayStr = businessDateFromYmd(bangkokYmd());
 
   let d = new Date(start);
   while (d <= end) {
@@ -11540,6 +11542,26 @@ function generatePeriodDays(start, end, isCurrent, user, attLog, leaves, appSett
       status = (user.role !== 'driver' && checkIn > _stdStr) ? 'late' : 'present';
     }
 
+    // 2026-12-23 (เจ้าของสั่ง · กติกาเต็มอยู่ที่ absenceForDay()): ชั่วโมงที่ขาดงานของวันนี้ -- ตัวคู่ของบล็อกใน
+    // app.js generatePeriodDays() ต้องให้ผลเหมือนกัน · คำนวณจาก "สแกนจริงก่อน overlay" · ใบแก้เวลาที่อนุมัติแล้วนับ
+    // เป็นสแกน · ไม่นับ: MD, วันก่อนเริ่มงาน, abroad, ทริปบริษัท, หยุด, อนาคต, "วันนี้" (วันธุรกิจตัดที่ 05:30)
+    // ต้องประกาศก่อน closure ของ forEach ด้านล่างที่อ่าน _abs (TDZ ที่ lint จับไม่ได้)
+    const _approvedDay = (!isCompanyTrip && !isFuture)
+      ? mergeAdjacentHourlyLeaves(leaves.filter(l => l.userId == uid && l.status === 'approved'), dateStr) : [];
+    const _absWs = appSettings.workSchedule;
+    const _absStd = (_absWs?.standardStartHour ?? 8) * 60 + (_absWs?.standardStartMinute ?? 30);
+    const _absAbroad = _approvedDay.some(l => l.type === 'abroad' && l.dateFrom <= dateStr && (l.dateTo || l.dateFrom) >= dateStr);
+    const _absEligible = !isCompanyTrip && !isFuture && !isWeekend && !isPubHoliday && dateStr < bizTodayStr &&
+      !_absAbroad && user.role !== 'md' && (!user.startDate || dateStr >= user.startDate);
+    const _absCorrections = _approvedDay.filter(l => l.type === 'time-correction' && l.dateFrom === dateStr);
+    const _absScanMins = [checkIn, checkOut, ..._absCorrections.map(l => l.correctedTime)]
+      .filter(Boolean).map(lateNightCheckoutMins).filter(Number.isFinite);
+    const _abs = _absEligible
+      ? absenceForDay(_approvedDay.filter(l => ['annual', 'sick', 'business'].includes(l.type) &&
+          l.dateFrom <= dateStr && (l.dateTo || l.dateFrom) >= dateStr),
+        _absStd, !!(checkIn || checkOut || _absCorrections.length), _absScanMins.length ? Math.max(..._absScanMins) : null)
+      : { absentMinutes: 0, coveredAsFull: false };
+
     // Overlay approved leaves so approvals always appear regardless of attLog state
     // (mirrors app.js's `DATA_LEAVES.filter(l => l.userId == uid && l.status === 'approved')`).
     // 2026-09-01: weekend still skips annual/sick/business overlays, but same-date late-out /
@@ -11547,7 +11569,7 @@ function generatePeriodDays(start, end, isCurrent, user, attLog, leaves, appSett
     if (!isCompanyTrip && !isFuture) {
       const ws2 = appSettings.workSchedule;
       const stdStartMin2 = (ws2?.standardStartHour ?? 8) * 60 + (ws2?.standardStartMinute ?? 30);
-      mergeAdjacentHourlyLeaves(leaves.filter(l => l.userId == uid && l.status === 'approved'), dateStr).forEach(l => {
+      _approvedDay.forEach(l => {
         // 2026-09-21 (Abroad): deliberately BEFORE the weekend guard below and with no
         // `if (isWeekend) return` of its own -- a trip abroad covers every calendar day it spans
         // and is paid for every one of them, so Saturday and Sunday inside the range must read as
@@ -11567,7 +11589,9 @@ function generatePeriodDays(start, end, isCurrent, user, attLog, leaves, appSett
           // loose end-boundary also catches a near-full-day leave, e.g. 08:00-17:00) -- NOT 'pm'
           // (always a genuinely clean half-day, per leaveDayCoverage()'s tight start window) or
           // 'partial'. See app.js's copy for the full rationale.
-          const treatAsFull = coverage === 'full' || (status === 'absent' && coverage === 'am');
+          // 2026-12-23 (เจ้าของสั่ง): ตัวคู่ของ app.js -- ลาป่วย/ลากิจรายชั่วโมงที่เริ่มตอนเข้างาน + ไม่สแกนเลย
+          // = ลาเต็มวัน (absenceForDay ตัดสิน) · ลาพักร้อนไม่ใช่ลาเต็มวันอีก ขึ้นเป็นชั่วโมงที่ขาด
+          const treatAsFull = coverage === 'full' || (_abs.coveredAsFull && coverage !== 'none');
           if (treatAsFull && !isPubHoliday) {
             status = l.type === 'annual' ? 'leave-annual' : l.type === 'sick' ? 'leave-sick' : 'leave-business';
             checkIn = null; checkOut = null; upcountry = false;
@@ -11617,9 +11641,10 @@ function generatePeriodDays(start, end, isCurrent, user, attLog, leaves, appSett
       // 2026-08-06 (Opus audit finding 4, dual-sync twin of app.js): moved out of the forEach so
       // the AM-coverage late-clearing no longer depends on record iteration order relative to a
       // same-day time-correction record. See app.js's copy for the full rationale.
-      if (partialLeave && partialLeave.coverage === 'am' && (status === 'late' || status === 'not-clocked-in')) {
+      // 2026-12-23 (เจ้าของสั่ง): dual-sync twin of app.js -- ใบ 'am' ล้างสายได้ก็ต่อเมื่อมาไม่เกินเวลาที่ลาจบ
+      if (partialLeave && partialLeave.coverage === 'am' && (status === 'not-clocked-in' || (status === 'late' && !checkIn))) {
         status = 'present';
-      } else if (partialLeave && partialLeave.coverage === 'partial' && status === 'late' && checkIn) {
+      } else if (partialLeave && (partialLeave.coverage === 'partial' || partialLeave.coverage === 'am') && status === 'late' && checkIn) {
         // 2026-08-07: 'partial' coverage never got the automatic clearing 'am' has -- a check-in
         // at/before the leave's own end time (not the standard start) should not read as late.
         const [ch, cm] = checkIn.split(':').map(Number);
@@ -11654,17 +11679,22 @@ function generatePeriodDays(start, end, isCurrent, user, attLog, leaves, appSett
     // new status would erase the day of the employee who did fight through the flood to come in.
     // The real scan times are kept; the badge carries the excuse.
     // DUAL-SYNC: twin block in app.js generatePeriodDays().
+    // 2026-12-23: ชั่วโมงที่ขาดของวันนี้ (ตัวคู่ของ app.js) · วันที่ได้รับยกเว้นตั้งเป็น 0 โดยไม่เปลี่ยนสถานะของวัน
+    // ที่ไม่ใช่ late/absent (ไม่งั้นวันที่มาทำงานครึ่งวันกลายเป็น excused แล้วหลุดจากจำนวนวันทำงาน)
+    let absentMinutes = (_abs.coveredAsFull || isFullDayPersonalLeaveStatus(status) || status === 'abroad') ? 0 : _abs.absentMinutes;
     let excused = false, excusedReason = '';
-    if (uid && !isFuture && (status === 'late' || status === 'absent')) {
+    if (uid && !isFuture && (status === 'late' || status === 'absent' || absentMinutes > 0)) {
       const _exc = (leaves || []).find(l => l.userId == uid && l.type === 'excused' &&
         l.status === 'approved' && l.dateFrom <= dateStr && (l.dateTo || l.dateFrom) >= dateStr);
       if (_exc) {
         excused = true;
         excusedReason = _exc.reason || '';
-        status = status === 'late' ? 'present' : 'excused';
+        if (status === 'late') status = 'present';
+        else if (status === 'absent') status = 'excused';
+        absentMinutes = 0;
       }
     }
-    days.push({ date: dateStr, isWeekend, isPubHoliday, isFuture, status, checkIn, checkOut, lateOut, upcountry, longDistance, longDistanceKm, longDistanceAllowance, lateApproved, firstScanAfterCutoff, partialLeave, checkInSource, checkOutSource, checkOutReview, morningReviewNeeded, morningReview, rawCheckOut, rawCheckIn, checkInEdited, excused, excusedReason });
+    days.push({ date: dateStr, isWeekend, isPubHoliday, isFuture, status, checkIn, checkOut, lateOut, upcountry, longDistance, longDistanceKm, longDistanceAllowance, lateApproved, firstScanAfterCutoff, partialLeave, checkInSource, checkOutSource, checkOutReview, morningReviewNeeded, morningReview, rawCheckOut, rawCheckIn, checkInEdited, excused, excusedReason, absentMinutes });
     d.setDate(d.getDate() + 1);
   }
   return days;
@@ -12058,6 +12088,8 @@ function deriveAttendanceCounts(pDays, calc) {
     lateTimes:     pDays.filter(d => d.status === 'late').length,
     otHours:       calc.otTotalHours || 0,
     absentDays:    pDays.filter(d => d.status === 'absent').length,
+    // 2026-12-23: นาทีที่ขาดงานรวม (absenceForDay) -- สแนปช็อตเก่าไม่มีฟิลด์นี้ ผู้อ่านต้องใช้ `|| 0`
+    absentMinutes: pDays.reduce((s, d) => s + (d.absentMinutes || 0), 0),
     paidHoliday:   pDays.filter(d => d.status === 'leave-annual').length,
     sickLeave:     pDays.filter(d => d.status === 'leave-sick').length,
     businessLeave: pDays.filter(d => d.status === 'leave-business').length,

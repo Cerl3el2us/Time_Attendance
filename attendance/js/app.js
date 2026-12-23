@@ -70,7 +70,7 @@
 // is already bumped on every deploy that touches the front-end -- so this is the deploy round,
 // not a semantic version. The old code set a hardcoded 'v1.0.0' into `.sidebar-footer > div`,
 // an element that does not exist in index.html, so no version was ever actually displayed.
-const APP_BUILD = 220;
+const APP_BUILD = 221;
 function renderBuildLabel() {
   const el = document.getElementById('sidebar-build');
   if (el) el.textContent = 'Build ' + APP_BUILD;
@@ -8437,6 +8437,28 @@ function generatePeriodDays(start, end, isCurrent, userId) {
       status = (_ceUser?.role !== 'driver' && checkIn > _ceStd) ? 'late' : 'present';
     }
 
+    // 2026-12-23 (เจ้าของสั่ง · กติกาเต็มอยู่ที่ absenceForDay()): ชั่วโมงที่ขาดงานของวันนี้ คำนวณจาก "สแกนจริงก่อน
+    // overlay" (ไม่งั้นลาครึ่งเช้าแล้วถูกล้างเวลาจนดูเหมือนไม่เคยสแกน) · ใบแก้เวลาที่อนุมัติแล้วนับเป็นสแกน (ไม่งั้น
+    // ลืมสแกนแล้วขอแก้เวลาจะถูกหักทั้งวัน) · ไม่นับ: MD, วันก่อนเริ่มงาน, abroad, ทริปบริษัท, หยุด, อนาคต, "วันนี้"
+    // (ตัดสินหลังสิ้นวันทำงาน 05:30 ตามที่ระบบใช้ทั้งหมด) · ต้องประกาศตรงนี้ก่อนบล็อก overlay: closure ของ forEach
+    // อ่าน _abs (TDZ ที่ lint จับไม่ได้) · DUAL-SYNC: บล็อกคู่ใน server.js generatePeriodDays()
+    const _approvedDay = (!isCompanyTrip && !isFuture && uid)
+      ? mergeAdjacentHourlyLeaves(DATA_LEAVES.filter(l => l.userId == uid && l.status === 'approved'), dateStr) : [];
+    const _absUser = uid ? DATA_USERS.find(u => Number(u.id) === Number(uid)) : null;
+    const _absWs = APP_SETTINGS.workSchedule;
+    const _absStd = (_absWs?.standardStartHour ?? 8) * 60 + (_absWs?.standardStartMinute ?? 30);
+    const _absAbroad = _approvedDay.some(l => l.type === 'abroad' && l.dateFrom <= dateStr && (l.dateTo || l.dateFrom) >= dateStr);
+    const _absEligible = !isCompanyTrip && !isFuture && !isWeekend && !isPubHoliday && !!uid && dateStr < bizTodayStr &&
+      !_absAbroad && !!_absUser && _absUser.role !== 'md' && (!_absUser.startDate || dateStr >= _absUser.startDate);
+    const _absCorrections = _approvedDay.filter(l => l.type === 'time-correction' && l.dateFrom === dateStr);
+    const _absScanMins = [checkIn, checkOut, ..._absCorrections.map(l => l.correctedTime)]
+      .filter(Boolean).map(lateNightCheckoutMins).filter(Number.isFinite);
+    const _abs = _absEligible
+      ? absenceForDay(_approvedDay.filter(l => ['annual', 'sick', 'business'].includes(l.type) &&
+          l.dateFrom <= dateStr && (l.dateTo || l.dateFrom) >= dateStr),
+        _absStd, !!(checkIn || checkOut || _absCorrections.length), _absScanMins.length ? Math.max(..._absScanMins) : null)
+      : { absentMinutes: 0, coveredAsFull: false };
+
     // Overlay approved DATA_LEAVES so approvals always appear regardless of attendanceLog state.
     // Skip on company-trip days — status stays company-trip (paid day off); allowance flags
     // from leftover approved claims must not leak into reports that count d.upcountry / lateApproved.
@@ -8445,7 +8467,7 @@ function generatePeriodDays(start, end, isCurrent, userId) {
     if (!isCompanyTrip && !isFuture && uid) {
       const _ws2 = APP_SETTINGS.workSchedule;
       const _stdStartMin2 = (_ws2?.standardStartHour ?? 8) * 60 + (_ws2?.standardStartMinute ?? 30);
-      mergeAdjacentHourlyLeaves(DATA_LEAVES.filter(l => l.userId == uid && l.status === 'approved'), dateStr).forEach(l => {
+      _approvedDay.forEach(l => {
         // 2026-09-21 (Abroad): deliberately BEFORE the weekend guard below and with no
         // `if (isWeekend) return` of its own -- a trip abroad covers every calendar day it spans
         // and is paid for every one of them, so Saturday and Sunday inside the range must read as
@@ -8475,7 +8497,10 @@ function generatePeriodDays(start, end, isCurrent, userId) {
           // PM leave combined with a total no-show is a real, distinct absence (the employee still
           // never showed up for the morning) that full-day treatment would incorrectly hide, same
           // reasoning as 'partial' below.
-          const treatAsFull = coverage === 'full' || (status === 'absent' && coverage === 'am');
+          // 2026-12-23 (เจ้าของสั่ง): เดิมเงื่อนไขนี้ใช้กับ "ลาครึ่งเช้า + ไม่สแกนเลย" ทุกประเภท ตอนนี้เหลือเฉพาะ
+          // ลาป่วย/ลากิจรายชั่วโมงที่เริ่มตอนเข้างาน (absenceForDay ตัดสิน) · ลาพักร้อนไม่ใช่ลาเต็มวันอีก
+          // ขึ้น "ขาดกี่ชั่วโมง" เพื่อให้พนักงานยื่นลาเพิ่ม
+          const treatAsFull = coverage === 'full' || (_abs.coveredAsFull && coverage !== 'none');
           if (treatAsFull && !isPubHoliday) {
             status = l.type === 'annual' ? 'leave-annual' : l.type === 'sick' ? 'leave-sick' : 'leave-business';
             checkIn = null; checkOut = null; upcountry = false;
@@ -8540,9 +8565,12 @@ function generatePeriodDays(start, end, isCurrent, userId) {
       // applied after the leave record in iteration order would silently recompute status back to
       // 'late', undoing the clearing. Moved here, strictly after every record (leaves AND
       // corrections) for this day has been processed, so it's no longer order-dependent.
-      if (partialLeave && partialLeave.coverage === 'am' && (status === 'late' || status === 'not-clocked-in')) {
+      // 2026-12-23 (เจ้าของสั่ง): ใบ 'am' เคยล้างสายให้ไม่ว่ามากี่โมง ตอนนี้ต้องมาไม่เกินเวลาที่ลาจบ (ลาครึ่งเช้า
+      // 4 ชม. = 13:30) เกินนั้นคือสาย · ใช้เกณฑ์เดียวกับใบ 'partial' (lateReferenceMin) · ไม่มีเวลาเข้าให้เทียบ
+      // (สถานะสายแต่ไม่มี checkIn / not-clocked-in) คงของเดิมคือล้างเป็น present
+      if (partialLeave && partialLeave.coverage === 'am' && (status === 'not-clocked-in' || (status === 'late' && !checkIn))) {
         status = 'present';
-      } else if (partialLeave && partialLeave.coverage === 'partial' && status === 'late' && checkIn) {
+      } else if (partialLeave && (partialLeave.coverage === 'partial' || partialLeave.coverage === 'am') && status === 'late' && checkIn) {
         // 2026-08-07: 'partial' coverage never got the automatic clearing 'am' has -- a check-in
         // at/before the leave's own end time (not the standard start) should not read as late.
         const [ch, cm] = checkIn.split(':').map(Number);
@@ -8561,14 +8589,20 @@ function generatePeriodDays(start, end, isCurrent, userId) {
     // printed on the payslip), so a new status would erase the day of the employee who did fight
     // through the flood to come in. The real scan times are kept; the badge carries the excuse.
     // DUAL-SYNC: twin block in server.js generatePeriodDays().
+    // 2026-12-23: ชั่วโมงที่ขาดของวันนี้ (0 เมื่อกลายเป็นวันลาเต็มวัน / abroad / ลาเต็มวันแบบอื่น) · วันที่ได้รับการ
+    // ยกเว้นเหตุสุดวิสัยตั้งเป็น 0 โดย "ไม่เปลี่ยนสถานะ" ของวันที่ไม่ใช่ late/absent (ไม่งั้นวันที่มาทำงานครึ่งวัน
+    // กลายเป็น excused แล้วหลุดจากจำนวนวันทำงาน)
+    let absentMinutes = (_abs.coveredAsFull || isFullDayPersonalLeaveStatus(status) || status === 'abroad') ? 0 : _abs.absentMinutes;
     let excused = false, excusedReason = '';
-    if (uid && !isFuture && (status === 'late' || status === 'absent')) {
+    if (uid && !isFuture && (status === 'late' || status === 'absent' || absentMinutes > 0)) {
       const _exc = DATA_LEAVES.find(l => l.userId == uid && l.type === 'excused' &&
         l.status === 'approved' && l.dateFrom <= dateStr && (l.dateTo || l.dateFrom) >= dateStr);
       if (_exc) {
         excused = true;
         excusedReason = _exc.reason || '';
-        status = status === 'late' ? 'present' : 'excused';
+        if (status === 'late') status = 'present';
+        else if (status === 'absent') status = 'excused';
+        absentMinutes = 0;
       }
     }
 
@@ -8592,7 +8626,7 @@ function generatePeriodDays(start, end, isCurrent, userId) {
     // 2026-09-24 (owner): scan instants + GPS zone, for the display-only local time on Abroad days.
     const _abroadRec = (status === 'abroad' && uid) ? attendanceLog[attKey(uid, dateStr)] : null;
     const abroadScan = _abroadRec ? { inAt: _abroadRec.checkInAt || null, inTz: _abroadRec.checkInGpsTz || null, outAt: _abroadRec.checkOutAt || null, outTz: _abroadRec.checkOutGpsTz || null } : null;
-    days.push({ date: dateStr, dayName: dayNamesEn[d.getDay()], isWeekend, isPubHoliday, isFuture, isToday, status, checkIn, checkOut, earlyIn, lateOut, upcountry, longDistance, longDistanceKm, longDistanceAllowance, checkInSource, checkOutSource, earlyApproved, lateApproved, checkInGPS, checkOutGPS, checkInGpsAcc, checkOutGpsAcc, holidayName, firstScanAfterCutoff, partialLeave, checkOutReview, morningReviewNeeded, morningReview, rawCheckOut, rawCheckIn, checkInEdited, abroadScan, excused, excusedReason });
+    days.push({ date: dateStr, dayName: dayNamesEn[d.getDay()], isWeekend, isPubHoliday, isFuture, isToday, status, checkIn, checkOut, earlyIn, lateOut, upcountry, longDistance, longDistanceKm, longDistanceAllowance, checkInSource, checkOutSource, earlyApproved, lateApproved, checkInGPS, checkOutGPS, checkInGpsAcc, checkOutGpsAcc, holidayName, firstScanAfterCutoff, partialLeave, checkOutReview, morningReviewNeeded, morningReview, rawCheckOut, rawCheckIn, checkInEdited, abroadScan, excused, excusedReason, absentMinutes });
     d.setDate(d.getDate() + 1);
   }
   return days;
@@ -12465,6 +12499,13 @@ function renderAttendanceTable() {
     if (row.excused && row.status !== 'excused') {
       const _exT = currentLang === 'ja' ? '出勤免除' : L('Excused', 'ยกเว้น');
       return `${_base} <span class="badge badge-info" title="${escapeHtml(row.excusedReason || '')}">⛑️ ${_exT}</span>`;
+    }
+    // 2026-12-23 (เจ้าของสั่ง): วันที่มีชั่วโมงขาด ขึ้นป้าย "ขาด X ชม." เพื่อให้พนักงานรู้ว่าต้องยื่นลาเพิ่ม
+    // (ไม่งั้นถูกหักเงินเดือน) · วันที่ไม่มีสแกนเลยมีป้าย "ไม่มาทำงาน" อยู่แล้ว จึงเพิ่มเฉพาะตัวเลขชั่วโมง
+    if ((row.absentMinutes || 0) > 0) {
+      const _hrs = absentHoursText(row.absentMinutes);
+      const _abT = currentLang === 'ja' ? `欠勤 ${_hrs} 時間` : L(`Absent ${_hrs} h`, `ขาดงาน ${_hrs} ชม.`);
+      return `${_base} <span class="badge badge-danger" title="${escapeHtml(L('File additional leave to cover this time, otherwise it is deducted from salary', 'ยื่นลาเพิ่มให้ครอบเวลานี้ ไม่งั้นจะถูกหักเงินเดือน'))}">⏱️ ${_abT}</span>`;
     }
     return _base;
   };
@@ -16593,6 +16634,12 @@ function getSnapshotKey(periodStart, userId) {
   return `snap_${periodStart.getFullYear()}${pad2(periodStart.getMonth() + 1)}${pad2(periodStart.getDate())}_${userId}`;
 }
 
+// 2026-12-23: นาที -> ข้อความชั่วโมง ("6", "4.5", "0.25") ใช้บนสลิป/ป้ายวัน/อีเมล · ไม่ปัดขึ้นลงเพื่อให้ตรงกับเงินที่หัก
+function absentHoursText(mins) {
+  const h = Math.round((Number(mins) || 0) / 60 * 100) / 100;
+  return String(h);
+}
+
 // Lifts the attendance-summary counts renderPayslip() used to build inline from pDays (and
 // server.js's XLSX endpoint built a near-identical, differently-named version of) into one
 // shared shape, so the live path and the frozen-snapshot path can never diverge from each other.
@@ -16604,6 +16651,8 @@ function deriveAttendanceCounts(pDays, calc) {
     lateTimes:     pDays.filter(d => d.status === 'late').length,
     otHours:       calc.otTotalHours || 0,
     absentDays:    pDays.filter(d => d.status === 'absent').length,
+    // 2026-12-23: นาทีที่ขาดงานรวม (absenceForDay) -- สแนปช็อตเก่าไม่มีฟิลด์นี้ ผู้อ่านต้องใช้ `|| 0`
+    absentMinutes: pDays.reduce((s, d) => s + (d.absentMinutes || 0), 0),
     paidHoliday:   pDays.filter(d => d.status === 'leave-annual').length,
     sickLeave:     pDays.filter(d => d.status === 'leave-sick').length,
     businessLeave: pDays.filter(d => d.status === 'leave-business').length,
@@ -17178,7 +17227,9 @@ async function renderPayslip() {
     el('payslip-sum-annual').textContent = a.paidHoliday;
     el('payslip-sum-sick').textContent = a.sickLeave;
     el('payslip-sum-business').textContent = a.businessLeave;
-    el('payslip-sum-absent').textContent = a.absentDays;
+    // 2026-12-23: มีชั่วโมงที่ขาด => ต่อท้ายเป็นชั่วโมง (เจ้าของสั่งให้ขึ้น "ขาดกี่ชั่วโมง") · สแนปช็อตเก่าไม่มีฟิลด์ => 0
+    el('payslip-sum-absent').textContent = (a.absentMinutes || 0) > 0
+      ? `${a.absentDays} (${absentHoursText(a.absentMinutes)} ${L('h', 'ชม.')})` : a.absentDays;
     // 2026-08-02: shows view.display.otCount (number of approved OT requests), not otHours --
     // matches every other tile here (Late/Upcountry/Early Morning/Late Night are all counts);
     // the hours themselves now only appear in Calculation Details below.

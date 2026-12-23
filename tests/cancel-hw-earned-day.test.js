@@ -301,7 +301,9 @@ test('after revoke the day falls back to the real scan (approved corrections onl
   // server log builder + late deduction read approved leaves only
   // 2026-12-23: ลูปนี้ถูกห่อด้วย mergeAdjacentHourlyLeaves() (รวมใบลารายชั่วโมงที่ต่อกันของวันนั้น) แต่ตัวกรอง
   // "เฉพาะใบที่อนุมัติแล้ว" ต้องยังอยู่ข้างในเหมือนเดิม -- เจตนาของบรรทัดนี้คือใบที่ถูกเพิกถอน/ยกเลิกต้องไม่ถูกอ่าน
-  assert.ok(SERVER_SRC.includes("mergeAdjacentHourlyLeaves(leaves.filter(l => l.userId == uid && l.status === 'approved'), dateStr).forEach(l => {"));
+  // 2026-12-23: การรวมย้ายไปเก็บใน _approvedDay (คิดชั่วโมงขาดด้วยตัวเดียวกัน) -- ตัวกรองยังอยู่ข้างใน mergeAdjacentHourlyLeaves
+  assert.ok(SERVER_SRC.includes("mergeAdjacentHourlyLeaves(leaves.filter(l => l.userId == uid && l.status === 'approved'), dateStr) : [];"));
+  assert.ok(SERVER_SRC.includes("_approvedDay.forEach(l => {"));
   assert.ok(/l\.status === 'approved' &&\s*\n\s*l\.type === 'time-correction' && l\.correctionField === 'checkIn'/.test(SERVER_SRC));
 });
 

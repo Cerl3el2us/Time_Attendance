@@ -1,0 +1,183 @@
+// generatePeriodDays() ต้องคืน absentMinutes และกฎมาสายของใบลาครึ่งเช้า -- ทั้ง app.js และ server.js
+// (เจ้าของสั่ง 2026-12-23) · ยามของ absenceForDay() อยู่ที่ tests/absence-hours.test.js ส่วนไฟล์นี้ยามตัวต่อสาย:
+// ใครไม่ถูกนับขาด (MD, ก่อนวันเริ่มงาน, abroad, วันนี้, วันหยุด, excused), ใบแก้เวลาถือเป็นสแกน,
+// สถานะวันที่ไม่ใช่ late/absent ต้องไม่ถูก excused เปลี่ยน, และใบ 'am' ต้องมาไม่เกินเวลาที่ลาจบ
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const assert = require('assert');
+
+const ROOT = path.join(__dirname, '..');
+const APP_SRC = fs.readFileSync(path.join(ROOT, 'attendance/js/app.js'), 'utf8');
+const SERVER_SRC = fs.readFileSync(path.join(ROOT, 'attendance-server/backend/server.js'), 'utf8');
+
+function extractFunction(src, name) {
+  const m = new RegExp(`^(async )?function ${name}\\(`, 'm').exec(src);
+  if (!m) throw new Error(`function ${name} not found`);
+  // ข้ามปีกกาของค่าเริ่มต้นพารามิเตอร์ (reviews = {}) -- เริ่มนับที่ ') {' ตัวแรกหลังชื่อฟังก์ชัน
+  const i = src.indexOf(') {', m.index) + 2;
+  let d = 0;
+  for (let j = i; j < src.length; j++) {
+    if (src[j] === '{') d++;
+    else if (src[j] === '}') { d--; if (!d) return src.slice(m.index, j + 1); }
+  }
+  throw new Error(`unbalanced ${name}`);
+}
+function constLine(src, name) {
+  const m = new RegExp(`^const ${name}\\s*= [^;]+;`, 'm').exec(src);
+  if (!m) throw new Error(`const ${name} not found`);
+  return m[0];
+}
+const CONSTS = ['LUNCH_START_MIN', 'LUNCH_END_MIN', 'STD_END_MIN', 'HALFDAY_TOL_MIN', 'PM_HALFDAY_LATEST_START_MIN', 'BUSINESS_DAY_START_MINS'];
+const SHARED_FNS = ['leaveDayCoverage', 'mergeAdjacentHourlyLeaves', 'absenceForDay', 'lateReferenceMin',
+  'lateNightCheckoutMins', 'isFullDayPersonalLeaveStatus', 'generatePeriodDays'];
+
+const TODAY = '2027-01-12';                       // วันอังคาร ตอน 10:00 เวลาไทย
+const SETTINGS = { workSchedule: { standardStartHour: 8, standardStartMinute: 30 } };
+const p2 = n => String(n).padStart(2, '0');
+const ymdStr = d => `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
+
+// world = { user, leaves, att: { 'YYYY-MM-DD': { checkIn, checkOut, status } } }
+function run(side, world, dateStr) {
+  const att = world.att || {};
+  const common = {
+    isPublicHoliday: d => (world.holidays || []).includes(d), isCompanyTripDay: () => false,
+    checkoutReviewDecisionFor: () => null, morningReviewTrigger: () => false, morningReviewDecisionFor: () => null,
+  };
+  const ctx = { ...common, HHMM_RE: /^([01]\d|2[0-3]):[0-5]\d$/ };
+  if (side === 'client') {
+    Object.assign(ctx, {
+      APP_SETTINGS: SETTINGS, DATA_LEAVES: world.leaves, DATA_USERS: [world.user], currentUser: world.user,
+      DATA_HOLIDAYS: [], DATA_CHECKOUT_REVIEWS: {}, DATA_MORNING_REVIEWS: {},
+      attKey: (u, d) => `${u}|${d}`, localDateStr: ymdStr,
+      attendanceLog: Object.fromEntries(Object.entries(att).map(([d, r]) => [`${world.user.id}|${d}`, r])),
+      bangkokTodayDate: () => new Date(2027, 0, 12), businessDateStr: () => TODAY,
+      hasHolidayWorkClaimOnDate: () => false,
+    });
+  } else {
+    Object.assign(ctx, {
+      ta_localDateStr: ymdStr, bangkokTodayDate: () => new Date(2027, 0, 12),
+      bangkokYmd: () => ({ y: 2027, m: 0, day: 12, h: 10, min: 0, s: 0 }),
+    });
+  }
+  vm.createContext(ctx);
+  const src = side === 'client' ? APP_SRC : SERVER_SRC;
+  const fns = side === 'server' ? [...SHARED_FNS, 'businessDateFromYmd'] : SHARED_FNS;
+  vm.runInContext([...CONSTS.map(n => constLine(src, n)), ...fns.map(n => extractFunction(src, n))].join('\n') +
+    '\nthis.gpd = generatePeriodDays;', ctx);
+  const d0 = new Date(dateStr + 'T00:00:00');
+  const rows = side === 'client'
+    ? ctx.gpd(d0, d0, true, world.user.id)
+    : ctx.gpd(d0, d0, true, world.user, Object.fromEntries(Object.entries(att).map(([d, r]) => [d, r])),
+        world.leaves, SETTINGS, {}, {});
+  return rows[0];
+}
+
+let passed = 0;
+function test(name, fn) {
+  try { fn(); passed++; console.log(`  ok  ${name}`); }
+  catch (e) { console.log(`  FAIL ${name}\n       ${e.message}`); process.exitCode = 1; }
+}
+
+const MON = '2027-01-04';                 // วันจันทร์ ผ่านมาแล้ว
+let nextId = 1;
+const U = (over = {}) => ({ id: 7, role: 'user', ...over });
+const lv = (type, from, to, over = {}) => ({ id: nextId++, userId: 7, type, status: 'approved', dateFrom: MON, dateTo: MON,
+  days: 0, hourlyStart: from, hourlyEnd: to, ...over });
+const fullDay = type => lv(type, undefined, undefined, { days: 1, hourlyStart: undefined, hourlyEnd: undefined });
+const scanned = (checkIn, checkOut, status = 'present') => ({ [MON]: { checkIn, checkOut, status } });
+
+for (const side of ['client', 'server']) {
+  console.log(`${side}: generatePeriodDays absentMinutes`);
+  const abs = (world, date = MON) => run(side, { user: U(), leaves: [], att: {}, ...world }, date);
+
+  test('ไม่มีสแกนไม่มีใบลา => ขาด 480 นาที สถานะ absent', () => {
+    const r = abs({});
+    assert.strictEqual(r.status, 'absent'); assert.strictEqual(r.absentMinutes, 480);
+  });
+  test('มาทำงานปกติ => ขาด 0', () => {
+    assert.strictEqual(abs({ att: scanned('08:25', '17:40') }).absentMinutes, 0);
+  });
+  test('MD ไม่สแกน => ไม่ถูกนับชั่วโมงขาด (R1)', () => {
+    assert.strictEqual(abs({ user: U({ role: 'md' }) }).absentMinutes, 0);
+  });
+  test('วันก่อนวันเริ่มงาน => ไม่ถูกนับ แต่วันเริ่มงานเป็นต้นไปนับ (R1)', () => {
+    assert.strictEqual(abs({ user: U({ startDate: '2027-01-05' }) }).absentMinutes, 0);
+    assert.strictEqual(abs({ user: U({ startDate: '2027-01-04' }) }).absentMinutes, 480);
+  });
+  test('วันนี้ยังไม่นับ (ตัดสินหลังสิ้นวัน) แต่เมื่อวานนับ', () => {
+    assert.strictEqual(abs({}, TODAY).absentMinutes, 0);
+    assert.strictEqual(abs({}, '2027-01-11').absentMinutes, 480);
+  });
+  test('วันหยุดนักขัตฤกษ์ => ไม่ถูกนับ', () => {
+    assert.strictEqual(abs({ holidays: [MON] }).absentMinutes, 0);
+  });
+  test('วัน abroad ที่ไม่มีสแกน => ไม่ถูกนับ (R3)', () => {
+    const r = abs({ leaves: [lv('abroad', undefined, undefined, { dateTo: '2027-01-06', days: 3, hourlyStart: undefined, hourlyEnd: undefined })] });
+    assert.strictEqual(r.status, 'abroad'); assert.strictEqual(r.absentMinutes, 0);
+  });
+  test('ลืมสแกนแต่มีใบแก้เวลาอนุมัติแล้ว => ไม่ถูกนับว่าขาด (R2)', () => {
+    const fix = lv('time-correction', undefined, undefined, { correctionField: 'checkIn', correctedTime: '08:30', hourlyStart: undefined, hourlyEnd: undefined });
+    assert.strictEqual(abs({ leaves: [fix] }).absentMinutes, 0);
+  });
+  test('ใบลาเต็มวัน => ไม่ขาด', () => {
+    const r = abs({ leaves: [fullDay('annual')] });
+    assert.strictEqual(r.status, 'leave-annual'); assert.strictEqual(r.absentMinutes, 0);
+  });
+  test('พักร้อนครึ่งเช้า 08:30-13:30 ไม่สแกน => ขาด 240 สถานะยังเป็น absent ไม่ใช่ลาเต็มวัน', () => {
+    const r = abs({ leaves: [lv('annual', '08:30', '13:30')] });
+    assert.strictEqual(r.absentMinutes, 240); assert.strictEqual(r.status, 'absent');
+  });
+  test('ลาป่วยครึ่งเช้า 08:30-13:30 ไม่สแกน => นับเป็นลาป่วยเต็มวัน ไม่ขาด', () => {
+    const r = abs({ leaves: [lv('sick', '08:30', '13:30')] });
+    assert.strictEqual(r.status, 'leave-sick'); assert.strictEqual(r.absentMinutes, 0);
+  });
+  test('ลาป่วย 08:30-10:30 ไม่สแกน => ลาป่วยเต็มวัน (ตามที่เจ้าของตอบ)', () => {
+    const r = abs({ leaves: [lv('sick', '08:30', '10:30')] });
+    assert.strictEqual(r.status, 'leave-sick'); assert.strictEqual(r.absentMinutes, 0);
+  });
+  test('ลาป่วยบ่าย 13:30-15:30 มีสแกนเช้า ไม่กลับ => ไม่ขาด สถานะไม่ใช่ลาเต็มวัน ยังนับวันทำงาน', () => {
+    const r = abs({ leaves: [lv('sick', '13:30', '15:30')], att: scanned('08:25', null) });
+    assert.strictEqual(r.absentMinutes, 0); assert.notStrictEqual(r.status, 'leave-sick');
+  });
+  test('พักร้อนบ่าย 13:30-15:30 มีสแกนเช้า ไม่กลับ => ขาด 120 แต่สถานะวันยังไม่เป็น excused/absent', () => {
+    const r = abs({ leaves: [lv('annual', '13:30', '15:30')], att: scanned('08:25', null) });
+    assert.strictEqual(r.absentMinutes, 120); assert.ok(['present', 'not-clocked-in'].includes(r.status), r.status);
+  });
+  test('excused ล้างชั่วโมงขาดเป็น 0 แต่ไม่เปลี่ยนสถานะวันที่มาทำงานครึ่งวัน (R7)', () => {
+    const ex = lv('excused', undefined, undefined, { days: 1, hourlyStart: undefined, hourlyEnd: undefined });
+    const r = abs({ leaves: [lv('annual', '13:30', '15:30'), ex], att: scanned('08:25', null) });
+    assert.strictEqual(r.absentMinutes, 0); assert.strictEqual(r.excused, true);
+    assert.ok(['present', 'not-clocked-in'].includes(r.status), `status ถูกเปลี่ยนเป็น ${r.status}`);
+  });
+  test('excused ทั้งวันที่ขาด => สถานะ excused และชั่วโมงขาด 0', () => {
+    const ex = lv('excused', undefined, undefined, { days: 1, hourlyStart: undefined, hourlyEnd: undefined });
+    const r = abs({ leaves: [ex] });
+    assert.strictEqual(r.status, 'excused'); assert.strictEqual(r.absentMinutes, 0);
+  });
+  test('เช็กเอาต์ข้ามเที่ยงคืนไม่ถูกมองว่าไม่กลับมา (R4)', () => {
+    const r = abs({ leaves: [lv('annual', '13:30', '15:30')], att: scanned('08:25', '01:00') });
+    assert.strictEqual(r.absentMinutes, 0);
+  });
+
+  console.log(`${side}: ลาครึ่งเช้า มาสาย`);
+  test('ลา 08:30-10:30 มา 11:00 => สาย (ไม่ขาด)', () => {
+    const r = abs({ leaves: [lv('annual', '08:30', '10:30')], att: scanned('11:00', '17:40', 'late') });
+    assert.strictEqual(r.status, 'late'); assert.strictEqual(r.absentMinutes, 0);
+  });
+  test('ลา 08:30-10:30 มา 10:20 => ไม่สาย', () => {
+    const r = abs({ leaves: [lv('annual', '08:30', '10:30')], att: scanned('10:20', '17:40', 'late') });
+    assert.strictEqual(r.status, 'present');
+  });
+  test('ลาครึ่งเช้า 08:30-13:30 มา 13:45 => สาย', () => {
+    const r = abs({ leaves: [lv('annual', '08:30', '13:30')], att: scanned('13:45', '17:40', 'late') });
+    assert.strictEqual(r.status, 'late');
+  });
+  test('ลาครึ่งเช้า 08:30-13:30 มา 13:30 พอดี => ไม่สาย', () => {
+    const r = abs({ leaves: [lv('annual', '08:30', '13:30')], att: scanned('13:30', '17:40', 'late') });
+    assert.strictEqual(r.status, 'present');
+  });
+}
+
+console.log(`\n${passed} passed`);

@@ -119,8 +119,11 @@ test('generatePeriodDays ทั้งสองเอนจินส่งใบ�
     const i = src.indexOf('function generatePeriodDays(');
     const j = src.indexOf('days.push({', i);
     const body = src.slice(i, j);
-    assert.ok(/mergeAdjacentHourlyLeaves\(\s*(?:DATA_LEAVES|leaves)\.filter\(l => l\.userId == uid && l\.status === 'approved'\)\s*,\s*dateStr\s*\)\s*\.forEach/.test(body),
-      `${side}: ลูปของวันไม่ได้เรียก mergeAdjacentHourlyLeaves ก่อน forEach`);
+    // 2026-12-23: ผลของการรวมถูกเก็บใน _approvedDay ครั้งเดียว (ใช้ทั้งคิดชั่วโมงขาดและวนทับซ้อนใบลา) แล้วลูป
+    // forEach วนจากตัวแปรนั้น -- ต้องยังเป็น "ใบที่อนุมัติแล้วของคนนี้ ผ่านการรวมแล้ว" ไม่ใช่รายการดิบ
+    assert.ok(/const _approvedDay = [^;]*mergeAdjacentHourlyLeaves\(\s*(?:DATA_LEAVES|leaves)\.filter\(l => l\.userId == uid && l\.status === 'approved'\)\s*,\s*dateStr\s*\)/.test(body),
+      `${side}: _approvedDay ไม่ได้มาจาก mergeAdjacentHourlyLeaves ของใบที่อนุมัติแล้ว`);
+    assert.ok(/_approvedDay\.forEach\(l => \{/.test(body), `${side}: ลูปของวันไม่ได้วนจาก _approvedDay`);
   }
 });
 
