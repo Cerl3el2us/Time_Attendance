@@ -759,5 +759,14 @@ test('ทุกสูตรเงินสุทธิใน app.js / server.js 
     assert.deepStrictEqual(missing, [], `สูตรเงินสุทธิที่ยังไม่ลบยอดหักขาดงาน:\n${missing.join('\n')}`);
   }
 });
+test('50 ทวิ (app.js render50Tawi + server.js) รวมรายได้เป็นยอดที่จ่ายจริง = หักยอดขาดงานแล้ว ส่วน SSO/PVD ไม่เปลี่ยน', () => {
+  for (const [side, src] of [['app.js', APP_SRC], ['server.js', SERVER_SRC]]) {
+    const m = /periodData\[u\.id\]\.totalGross \+= ([^;\n]+);|const gross = (calc\.grossIncome[^;\n]+);/.exec(src);
+    assert.ok(m, `${side}: ไม่พบบรรทัดรวมรายได้ 50 ทวิ`);
+    const line = m[1] || m[2];
+    assert.ok(/absenceDeduction \|\| 0/.test(line) && /-\s*\(/.test(line), `${side}: ต้องลบ absenceDeduction: ${line}`);
+  }
+  assert.ok(!/totalSSO\s*(\+=|=)[^;\n]*absenceDeduction/.test(APP_SRC + SERVER_SRC), 'SSO ต้องไม่เกี่ยวกับยอดหักขาดงาน');
+});
 
 console.log(`\n${passed} passed${process.exitCode ? ', some FAILED' : ', 0 failed'}`);

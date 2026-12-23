@@ -70,7 +70,7 @@
 // is already bumped on every deploy that touches the front-end -- so this is the deploy round,
 // not a semantic version. The old code set a hardcoded 'v1.0.0' into `.sidebar-footer > div`,
 // an element that does not exist in index.html, so no version was ever actually displayed.
-const APP_BUILD = 224;
+const APP_BUILD = 225;
 function renderBuildLabel() {
   const el = document.getElementById('sidebar-build');
   if (el) el.textContent = 'Build ' + APP_BUILD;
@@ -5873,7 +5873,9 @@ async function render50Tawi(targetYear) {
       const pit = calc.fin.pit;
       const bonus = calc.fin.bonus;
       const manualIncome = calc.fin.manualAllowances.reduce((s, ma) => s + (ma.amount || 0), 0);
-      const gross = calc.grossIncome + bonus + manualIncome;
+      // 2026-12-23 (เจ้าของ): 50 ทวิ ต้องเป็นยอดที่จ่ายจริง => หักยอดขาดงานออกจากรายได้ (SSO/PVD ยังคิดจากฐานเต็ม)
+      // สแนปช็อตเก่าไม่มีฟิลด์ => 0 · DUAL-SYNC กับ server.js
+      const gross = calc.grossIncome + bonus + manualIncome - (calc.absenceDeduction || 0);
       periodData[u.id].totalGross += gross;
       periodData[u.id].totalSSO  += calc.ssf;
       periodData[u.id].totalPVD  += calc.pvd;

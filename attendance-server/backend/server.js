@@ -12386,7 +12386,9 @@ function buildTawi50AnnualTotals(year, finalizeSnapshot) {
       const view = getPayrollView(u, start, end, i, finalizeSnapshot);
       const bonus = view.fin.bonus;
       const manualIncome = (view.fin.manualAllowances || []).reduce((s, ma) => s + (ma.amount || 0), 0);
-      periodData[u.id].totalGross += view.calc.grossIncome + bonus + manualIncome;
+      // 2026-12-23 (เจ้าของ): 50 ทวิ ต้องเป็นยอดที่จ่ายจริง => หักยอดขาดงานออกจากรายได้ (SSO/PVD ยังคิดจากฐานเต็ม)
+      // สแนปช็อตเก่าไม่มีฟิลด์ => 0 · DUAL-SYNC กับ app.js render50Tawi
+      periodData[u.id].totalGross += view.calc.grossIncome + bonus + manualIncome - (view.calc.absenceDeduction || 0);
       periodData[u.id].totalSSO += view.calc.ssf;
       periodData[u.id].totalPVD += view.calc.pvd;
       periodData[u.id].totalPIT += view.fin.pit;
