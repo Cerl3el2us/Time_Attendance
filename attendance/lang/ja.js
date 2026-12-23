@@ -64,6 +64,10 @@ window.LANG_JA = {
   "Please specify the reason for leave...": "休暇理由を記入してください...",
   "Search name / position...": "氏名・役職で検索...",
   "Specify destination or other details (optional)": "目的地やその他の詳細を記入（任意）",
+  // 2026-12-23: Long Distance form -- places visited (rows like Upcountry's) + the reason box now says "other details"
+  "Customer / Location (if any)": "顧客 / 訪問先（任意）",
+  "＋ Add row": "＋ 行を追加",
+  "Other details (optional)": "その他の詳細（任意）",
   "Specify the OT work...": "OT業務内容を記入...",
   "e.g. ABC Co., Korat, Amata Industrial Estate...": "例：ABC社、コラート、アマタ工業団地...",
   "e.g. Jaidee": "例：Jaidee",

@@ -70,7 +70,7 @@
 // is already bumped on every deploy that touches the front-end -- so this is the deploy round,
 // not a semantic version. The old code set a hardcoded 'v1.0.0' into `.sidebar-footer > div`,
 // an element that does not exist in index.html, so no version was ever actually displayed.
-const APP_BUILD = 241;
+const APP_BUILD = 242;
 function renderBuildLabel() {
   const el = document.getElementById('sidebar-build');
   if (el) el.textContent = 'Build ' + APP_BUILD;
@@ -17993,7 +17993,7 @@ function buildApprovalCard(l, role) {
     // .toLocaleString() only stays safe when the value is actually a Number -- Number(...) here
     // guarantees that (a malicious string becomes NaN -> renders "NaN", never executes).
     detail     = `<div style="font-size:13px;color:var(--text);margin-top:6px">🚗 ${L('Mileage','เลขไมล์')}: <strong>${Number(l.mileageStart||0).toLocaleString()}</strong> → <strong>${Number(l.mileageEnd||0).toLocaleString()}</strong> | ${L('Distance','ระยะทาง')}: <strong>${Number(l.distanceKm||0).toLocaleString()} ${L('km','กม.')}</strong></div>`;
-    reasonLine = `<div style="font-size:13px;color:${l.longDistanceAllowance > 0 ? (document.documentElement.getAttribute('data-theme')==='dark' ? '#4ade80' : '#166534') : 'var(--text-muted)'};margin-top:4px">${l.longDistanceAllowance > 0 ? `✅ ${L('Allowance','เบี้ยเลี้ยง')} +฿${l.longDistanceAllowance}` : `❌ ${(()=>{const th=APP_SETTINGS.allowances.longDistanceThresholdKm||LONG_DISTANCE_THRESHOLD_KM; return currentLang === 'ja' ? `${th}km未満` : L(`Under ${th} km`,`ไม่ถึง ${th} กม.`);})()}`}</div>`;
+    reasonLine = longDistanceStopsHtml(l) + `<div style="font-size:13px;color:${l.longDistanceAllowance > 0 ? (document.documentElement.getAttribute('data-theme')==='dark' ? '#4ade80' : '#166534') : 'var(--text-muted)'};margin-top:4px">${l.longDistanceAllowance > 0 ? `✅ ${L('Allowance','เบี้ยเลี้ยง')} +฿${l.longDistanceAllowance}` : `❌ ${(()=>{const th=APP_SETTINGS.allowances.longDistanceThresholdKm||LONG_DISTANCE_THRESHOLD_KM; return currentLang === 'ja' ? `${th}km未満` : L(`Under ${th} km`,`ไม่ถึง ${th} กม.`);})()}`}</div>`;
   } else {
     // 2026-10-05 (owner): a holiday-work card must say WHERE the work was, and when.
     // 2026-10-28: the location stopped being required, so a bare "—" here would leave the approver
@@ -20048,7 +20048,8 @@ function showApprovalDetail(id) {
   } else if (l.type === 'long-distance') {
     const ldThreshDisp = APP_SETTINGS.allowances.longDistanceThresholdKm || LONG_DISTANCE_THRESHOLD_KM;
     detailHtml = row(L('Mileage', 'เลขไมล์'), `${Number(l.mileageStart||0).toLocaleString()} → ${Number(l.mileageEnd||0).toLocaleString()} (${Number(l.distanceKm||0).toLocaleString()} ${L('km','กม.')})`)
-      + row(L('Allowance', 'เบี้ยเลี้ยง'), l.longDistanceAllowance > 0 ? `✅ +฿${l.longDistanceAllowance}` : (currentLang === 'ja' ? `❌ ${ldThreshDisp}km未満` : L(`❌ Under ${ldThreshDisp} km`, `❌ ไม่ถึง ${ldThreshDisp} กม.`)));
+      + row(L('Allowance', 'เบี้ยเลี้ยง'), l.longDistanceAllowance > 0 ? `✅ +฿${l.longDistanceAllowance}` : (currentLang === 'ja' ? `❌ ${ldThreshDisp}km未満` : L(`❌ Under ${ldThreshDisp} km`, `❌ ไม่ถึง ${ldThreshDisp} กม.`)))
+      + (longDistanceStopsHtml(l) ? row(L('Location', 'สถานที่'), longDistanceStopsHtml(l)) : '');
   } else if (l.type === 'clear-attachments') {
     // SECURITY FIX 2026-08-13 (Opus audit, C-1 companion): was rendering `l.targetSnapshot` — a
     // plain client-authored field the submitter fully controls, independent of `l.targetIds` (the
@@ -20928,6 +20929,16 @@ function upcountryLocationsOf(l) {
   if (Array.isArray(l.locations) && l.locations.length) return l.locations.filter(x => x && x.name);
   return l.reason ? [{ time: '', name: l.reason }] : [];
 }
+// 2026-12-23 (Opus review): a Long Distance request's places (time + name, optional) must reach whoever
+// approves it and whoever filed it -- the reason box no longer asks for the destination, so without
+// this a request with places and a blank reason showed the approver no destination at all.
+// Returns ESCAPED html, one line per filled-in stop; '' when there are none.
+function longDistanceStopsHtml(l) {
+  const stops = Array.isArray(l && l.locations) ? l.locations.filter(x => x && x.name) : [];
+  return stops.map(x =>
+    `<div style="font-size:13px;color:var(--text-muted);margin-top:4px">🗺️ ${x.time ? `<strong>${escapeHtml(x.time)}</strong> ` : ''}${escapeHtml(x.name)}</div>`
+  ).join('');
+}
 function openUpcountryModal(date) {
   initUpcountryDatePicker();
   const targetDate = resolveSelectableDate(date || businessDateStr(), canSubmitUpcountryForDate);
@@ -21161,6 +21172,9 @@ function resetLongDistanceLocations(locs) {
   const box = document.getElementById('longdistance-locations');
   if (!box) return;
   const list = (Array.isArray(locs) ? locs : []).filter(x => x && x.name).slice(0, LONG_DISTANCE_LOC_MAX);
+  // Opus review 2026-12-23: the time inputs become flatpickr instances whose calendars are attached to
+  // <body>; clearing the box without destroying them left hidden calendars behind on every reopen.
+  box.querySelectorAll('input').forEach(inp => { if (inp._flatpickr) inp._flatpickr.destroy(); });
   box.innerHTML = '';
   longDistanceLocRowCount = 0;
   const rows = Math.max(LONG_DISTANCE_LOC_DEFAULT_ROWS, list.length);
@@ -25882,7 +25896,7 @@ function renderMyRequests() {
       : l.type === 'early-morning'
       ? (currentLang === 'ja' ? `🌅 ×${Number(l.earlyMorningTier)||0}` : L(`🌅 ×${Number(l.earlyMorningTier)||0}`, `🌅 ×${Number(l.earlyMorningTier)||0}`))
       : l.type === 'long-distance'
-      ? (currentLang === 'ja' ? `🚗 ${Number(l.mileageStart||0).toLocaleString()} → ${Number(l.mileageEnd||0).toLocaleString()} km (${Number(l.distanceKm||0).toLocaleString()} km)` : L(`🚗 ${Number(l.mileageStart||0).toLocaleString()} → ${Number(l.mileageEnd||0).toLocaleString()} km (${Number(l.distanceKm||0).toLocaleString()} km)`, `🚗 เลขไมล์ ${Number(l.mileageStart||0).toLocaleString()} → ${Number(l.mileageEnd||0).toLocaleString()} (${Number(l.distanceKm||0).toLocaleString()} กม.)`))
+      ? (currentLang === 'ja' ? `🚗 ${Number(l.mileageStart||0).toLocaleString()} → ${Number(l.mileageEnd||0).toLocaleString()} km (${Number(l.distanceKm||0).toLocaleString()} km)` : L(`🚗 ${Number(l.mileageStart||0).toLocaleString()} → ${Number(l.mileageEnd||0).toLocaleString()} km (${Number(l.distanceKm||0).toLocaleString()} km)`, `🚗 เลขไมล์ ${Number(l.mileageStart||0).toLocaleString()} → ${Number(l.mileageEnd||0).toLocaleString()} (${Number(l.distanceKm||0).toLocaleString()} กม.)`)) + longDistanceStopsHtml(l)
       : formatTimePart(l);
 
     const approverLine = isWithdrawnLeaveStatus(l.status)

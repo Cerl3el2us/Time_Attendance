@@ -83,7 +83,7 @@ test('POST และ PUT ไม่เอาตัวตรวจของ upcoun
 // ---------- ฟอร์ม ----------
 console.log('ฟอร์ม');
 function fakeDom() {
-  const container = { innerHTML: '', insertAdjacentHTML(_p, h) { this.innerHTML += h; } };
+  const container = { innerHTML: '', insertAdjacentHTML(_p, h) { this.innerHTML += h; }, querySelectorAll: () => [] /* no pickers in this stand-in */ };
   const inputs = {};
   const els = new Proxy({ 'longdistance-locations': container }, {
     get(t, id) {

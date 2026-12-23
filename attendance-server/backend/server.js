@@ -712,6 +712,9 @@ function buildResultDetailRows(leave, lang) {
       rows.push([t.lblMileage, `${(leave.mileageStart || 0).toLocaleString()} → ${(leave.mileageEnd || 0).toLocaleString()}`]);
     }
     if (leave.distanceKm != null) rows.push([t.lblDistance, `${leave.distanceKm.toLocaleString()} km`]);
+    // 2026-12-23 (Opus review): the places the driver filled in -- same layout as upcountry's rows.
+    (Array.isArray(leave.locations) ? leave.locations.filter(x => x && x.name) : [])
+      .forEach(loc => rows.push([t.lblLocation, loc.time ? `${loc.time} — ${loc.name}` : loc.name]));
   } else if (leave.type === 'holiday-work') {
     if (leave.workStartTime && leave.workEndTime) {
       rows.push([t.lblWorkedDate, `${leave.workStartTime} – ${leave.workEndTime}`]);
