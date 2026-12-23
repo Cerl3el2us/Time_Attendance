@@ -102,13 +102,14 @@ function formCtx() {
   // let ที่ระดับบนสุดไม่ติดไปกับ context ⇒ ดึงตัวนับแถวผ่านฟังก์ชันที่มีอยู่จริง
   return { ctx, dom };
 }
-test('เปิดฟอร์ม: มี 5 แถวว่าง (เวลา + ชื่อ) ใช้คลาสเดียวกับ Upcountry', () => {
+test('เปิดฟอร์ม: มี 5 แถวว่าง (ช่องชื่อสถานที่อย่างเดียว ไม่มีช่องเวลา — เจ้าของสั่ง 2026-12-23)', () => {
   const { ctx, dom } = formCtx();
   ctx.resetLongDistanceLocations([]);
   assert.strictEqual((dom.container.innerHTML.match(/class="upc-loc-row"/g) || []).length, 5);
   for (let i = 1; i <= 5; i++) {
-    assert.ok(dom.container.innerHTML.includes(`id="longdistance-loc-time-${i}"`) && dom.container.innerHTML.includes(`id="longdistance-loc-name-${i}"`), 'แถว ' + i);
+    assert.ok(dom.container.innerHTML.includes(`id="longdistance-loc-name-${i}"`), 'แถว ' + i);
   }
+  assert.ok(!/loc-time|type="time"/.test(dom.container.innerHTML), 'ฟอร์มต้องไม่มีช่องเวลา');
   assert.ok(!dom.container.innerHTML.includes('longdistance-loc-name-6'));
 });
 test('ปุ่มเพิ่มแถว: ต่อท้ายทีละแถว ไม่ล้างที่กรอกไว้ และหยุดที่เพดาน', () => {
@@ -123,13 +124,13 @@ test('ปุ่มเพิ่มแถว: ต่อท้ายทีละแ
   assert.ok(dom.container.innerHTML.includes(`longdistance-loc-name-${max}"`));
   assert.ok(!dom.container.innerHTML.includes(`longdistance-loc-name-${max + 1}"`));
 });
-test('อ่านค่า: ข้ามแถวที่ไม่มีชื่อ เก็บเวลาเมื่อมี ตัดช่องว่าง', () => {
+test('อ่านค่า: ข้ามแถวที่ไม่มีชื่อ ตัดช่องว่าง ส่งเฉพาะ name (ไม่มีคีย์ time)', () => {
   const { ctx, dom } = formCtx();
   ctx.resetLongDistanceLocations([]);
-  dom.inputs['longdistance-loc-time-1'] = { value: '08:30' }; dom.inputs['longdistance-loc-name-1'] = { value: '  นิคมอมตะ ' };
-  dom.inputs['longdistance-loc-time-2'] = { value: '10:00' }; dom.inputs['longdistance-loc-name-2'] = { value: '   ' }; // เวลาอย่างเดียวไม่นับ
+  dom.inputs['longdistance-loc-name-1'] = { value: '  นิคมอมตะ ' };
+  dom.inputs['longdistance-loc-name-2'] = { value: '   ' };
   dom.inputs['longdistance-loc-name-4'] = { value: 'ลูกค้า ABC' };
-  assert.deepStrictEqual(plain(ctx.readLongDistanceLocations()), [{ time: '08:30', name: 'นิคมอมตะ' }, { time: '', name: 'ลูกค้า ABC' }]);
+  assert.deepStrictEqual(plain(ctx.readLongDistanceLocations()), [{ name: 'นิคมอมตะ' }, { name: 'ลูกค้า ABC' }]);
 });
 test('แก้ไขใบเดิมที่มี 7 สถานที่: ฟอร์มขยายเป็น 7 แถวและเติมค่าครบ', () => {
   const { ctx, dom } = formCtx();
@@ -137,7 +138,8 @@ test('แก้ไขใบเดิมที่มี 7 สถานที่: 
   ctx.resetLongDistanceLocations(stops(7));
   assert.ok(dom.container.innerHTML.includes('longdistance-loc-name-7'));
   assert.strictEqual(dom.inputs['longdistance-loc-name-7'].value, 'ลูกค้า 7');
-  assert.strictEqual(dom.inputs['longdistance-loc-time-3'].value, '09:00');
+  assert.strictEqual(dom.inputs['longdistance-loc-name-3'].value, 'ลูกค้า 3');
+  assert.ok(!('longdistance-loc-time-3' in dom.inputs), 'ไม่มีช่องเวลาให้เติม');
   assert.ok(!dom.container.innerHTML.includes('longdistance-loc-name-8'));
 });
 test('ฟอร์มมีกล่องใส่แถว + ปุ่มเพิ่มแถว และเรียกใช้ตอนเปิด/ยื่น/แก้ไข', () => {

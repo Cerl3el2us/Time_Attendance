@@ -70,7 +70,7 @@
 // is already bumped on every deploy that touches the front-end -- so this is the deploy round,
 // not a semantic version. The old code set a hardcoded 'v1.0.0' into `.sidebar-footer > div`,
 // an element that does not exist in index.html, so no version was ever actually displayed.
-const APP_BUILD = 242;
+const APP_BUILD = 243;
 function renderBuildLabel() {
   const el = document.getElementById('sidebar-build');
   if (el) el.textContent = 'Build ' + APP_BUILD;
@@ -21154,8 +21154,9 @@ function longDistanceLocRowHtml(i) {
   const ph = i === 1
     ? L('e.g. ABC Co., Korat, Amata Industrial Estate...', 'เช่น บริษัท ABC, โคราช, นิคมอมตะ...')
     : L('(optional)', '(ถ้ามี)');
+  // 2026-12-23 (owner): NO time box -- the place alone is enough. (The server still accepts an optional
+  // time so records saved earlier keep theirs; the form just no longer asks for it.)
   return `<div class="upc-loc-row">
-            <input type="time" id="longdistance-loc-time-${i}" class="upc-loc-time">
             <input type="text" id="longdistance-loc-name-${i}" maxlength="200" placeholder="${ph}" class="upc-loc-name">
           </div>`;
 }
@@ -21180,7 +21181,6 @@ function resetLongDistanceLocations(locs) {
   const rows = Math.max(LONG_DISTANCE_LOC_DEFAULT_ROWS, list.length);
   for (let i = 0; i < rows; i++) addLongDistanceLocRow();
   list.forEach((loc, i) => {
-    document.getElementById(`longdistance-loc-time-${i + 1}`).value = loc.time || '';
     document.getElementById(`longdistance-loc-name-${i + 1}`).value = loc.name || '';
   });
 }
@@ -21188,10 +21188,9 @@ function resetLongDistanceLocations(locs) {
 function readLongDistanceLocations() {
   const locs = [];
   for (let i = 1; i <= longDistanceLocRowCount; i++) {
-    const t = document.getElementById(`longdistance-loc-time-${i}`);
     const n = document.getElementById(`longdistance-loc-name-${i}`);
     const name = n ? String(n.value).trim() : '';
-    if (name) locs.push({ time: t ? String(t.value).trim() : '', name });
+    if (name) locs.push({ name });
   }
   return locs;
 }
