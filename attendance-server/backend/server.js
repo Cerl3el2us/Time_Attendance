@@ -11678,7 +11678,7 @@ function generatePeriodDays(start, end, isCurrent, user, attLog, leaves, appSett
           // 'partial'. See app.js's copy for the full rationale.
           // 2026-12-23 (เจ้าของสั่ง): ตัวคู่ของ app.js -- ลาป่วย/ลากิจรายชั่วโมงที่เริ่มตอนเข้างาน + ไม่สแกนเลย
           // = ลาเต็มวัน (absenceForDay ตัดสิน) · ลาพักร้อนไม่ใช่ลาเต็มวันอีก ขึ้นเป็นชั่วโมงที่ขาด
-          const treatAsFull = coverage === 'full' || (_absOn ? (_abs.coveredAsFull && coverage !== 'none') : (status === 'absent' && coverage === 'am'));
+          const treatAsFull = coverage === 'full' || (_absEligible ? (_abs.coveredAsFull && coverage !== 'none') : (status === 'absent' && coverage === 'am'));
           if (treatAsFull && !isPubHoliday) {
             status = l.type === 'annual' ? 'leave-annual' : l.type === 'sick' ? 'leave-sick' : 'leave-business';
             checkIn = null; checkOut = null; upcountry = false;

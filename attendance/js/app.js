@@ -70,7 +70,7 @@
 // is already bumped on every deploy that touches the front-end -- so this is the deploy round,
 // not a semantic version. The old code set a hardcoded 'v1.0.0' into `.sidebar-footer > div`,
 // an element that does not exist in index.html, so no version was ever actually displayed.
-const APP_BUILD = 222;
+const APP_BUILD = 223;
 function renderBuildLabel() {
   const el = document.getElementById('sidebar-build');
   if (el) el.textContent = 'Build ' + APP_BUILD;
@@ -552,7 +552,7 @@ const i18n = {
     // finalize
     fin_title:'Finalize Payroll', fin_sub:'กรอกยอดภาษีหัก ณ ที่จ่ายจริง แล้วกด ✓ ยืนยัน ทีละคน',
     fin_gross:'รวมรับ (฿)', fin_diligence:'เบี้ยขยันรอบนี้', fin_ssf:'SSF (฿)', fin_pvd:'PVD (฿)',
-    fin_tax:'ภาษี ณ ที่จ่าย (฿)', fin_net:'สุทธิ (฿)', fin_status:'สถานะ',
+    fin_tax:'ภาษี ณ ที่จ่าย (฿)', fin_net:'สุทธิ (฿)', fin_status:'สถานะ', fin_absence:'หักขาดงาน (฿)',
     btn_confirm:'✓ ยืนยัน', btn_edit:'✏️ แก้ไข',
     // profile
     prof_title:'โปรไฟล์ของฉัน', prof_personal:'ข้อมูลส่วนตัว', prof_finance:'การเงิน',
@@ -660,7 +660,7 @@ const i18n = {
     // finalize
     fin_title:'Finalize Payroll', fin_sub:'Enter actual withholding tax, then click ✓ Confirm per employee',
     fin_gross:'Gross (฿)', fin_diligence:'Diligence (this period)', fin_ssf:'SSF (฿)', fin_pvd:'PVD (฿)',
-    fin_tax:'Withholding Tax (฿)', fin_net:'Net (฿)', fin_status:'Status',
+    fin_tax:'Withholding Tax (฿)', fin_net:'Net (฿)', fin_status:'Status', fin_absence:'Absence (฿)',
     btn_confirm:'✓ Confirm', btn_edit:'✏️ Edit',
     // profile
     prof_title:'My Profile', prof_personal:'Personal Info', prof_finance:'Finance',
@@ -755,7 +755,7 @@ const i18n = {
     pay_pit_detail:'源泉徴収', pay_times:'回', pay_total_hrs:'合計',
     fin_title:'給与確定', fin_sub:'実際の源泉徴収税を入力し、社員ごとに ✓ 確認 をクリック',
     fin_gross:'総支給（バーツ）', fin_diligence:'精勤手当（今期）', fin_ssf:'SSF（バーツ）', fin_pvd:'PVD（バーツ）',
-    fin_tax:'源泉徴収税（バーツ）', fin_net:'手取り（バーツ）', fin_status:'状態',
+    fin_tax:'源泉徴収税（バーツ）', fin_net:'手取り（バーツ）', fin_status:'状態', fin_absence:'欠勤控除（バーツ）',
     btn_confirm:'✓ 確認', btn_edit:'✏️ 編集',
     prof_title:'マイプロフィール', prof_personal:'個人情報', prof_finance:'財務情報',
     prof_leave_quota:'休暇割当',
@@ -8521,7 +8521,7 @@ function generatePeriodDays(start, end, isCurrent, userId) {
           // 2026-12-23 (เจ้าของสั่ง): เดิมเงื่อนไขนี้ใช้กับ "ลาครึ่งเช้า + ไม่สแกนเลย" ทุกประเภท ตอนนี้เหลือเฉพาะ
           // ลาป่วย/ลากิจรายชั่วโมงที่เริ่มตอนเข้างาน (absenceForDay ตัดสิน) · ลาพักร้อนไม่ใช่ลาเต็มวันอีก
           // ขึ้น "ขาดกี่ชั่วโมง" เพื่อให้พนักงานยื่นลาเพิ่ม
-          const treatAsFull = coverage === 'full' || (_absOn ? (_abs.coveredAsFull && coverage !== 'none') : (status === 'absent' && coverage === 'am'));
+          const treatAsFull = coverage === 'full' || (_absEligible ? (_abs.coveredAsFull && coverage !== 'none') : (status === 'absent' && coverage === 'am'));
           if (treatAsFull && !isPubHoliday) {
             status = l.type === 'annual' ? 'leave-annual' : l.type === 'sick' ? 'leave-sick' : 'leave-business';
             checkIn = null; checkOut = null; upcountry = false;
@@ -17270,7 +17270,7 @@ async function renderPayslip() {
     el('payslip-sum-business').textContent = a.businessLeave;
     // 2026-12-23: มีชั่วโมงที่ขาด => ต่อท้ายเป็นชั่วโมง (เจ้าของสั่งให้ขึ้น "ขาดกี่ชั่วโมง") · สแนปช็อตเก่าไม่มีฟิลด์ => 0
     el('payslip-sum-absent').textContent = (a.absentMinutes || 0) > 0
-      ? `${a.absentDays} (${absentHoursText(a.absentMinutes)} ${L('h', 'ชม.')})` : a.absentDays;
+      ? `${a.absentDays} (${absentHoursText(a.absentMinutes)} ${currentLang === 'ja' ? '時間' : L('h', 'ชม.')})` : a.absentDays;
     // 2026-08-02: shows view.display.otCount (number of approved OT requests), not otHours --
     // matches every other tile here (Late/Upcountry/Early Morning/Late Night are all counts);
     // the hours themselves now only appear in Calculation Details below.
@@ -28326,6 +28326,7 @@ async function renderFinalize() {
   if (_fi('fin-th-emp'))    _fi('fin-th-emp').textContent    = t('emp_name');
   if (_fi('fin-th-gross'))  _fi('fin-th-gross').textContent  = t('fin_gross');
   if (_fi('fin-th-diligence')) _fi('fin-th-diligence').textContent = t('fin_diligence');
+  if (_fi('fin-th-absence')) _fi('fin-th-absence').textContent = t('fin_absence');
   if (_fi('fin-th-tax'))    _fi('fin-th-tax').textContent    = t('fin_tax');
   if (_fi('fin-th-net'))    _fi('fin-th-net').textContent    = t('fin_net');
   if (_fi('fin-th-status')) _fi('fin-th-status').textContent = t('fin_status');
@@ -28421,7 +28422,7 @@ async function renderFinalize() {
       </td>
       <td class="col-hide-mobile" style="text-align:right;color:#dc2626">${fmt2dp(calc.ssf)}</td>
       <td class="col-hide-mobile" style="text-align:right;color:#dc2626">${fmt2dp(calc.pvd)}</td>
-      <td class="col-hide-mobile" style="text-align:right;color:#dc2626" id="finalize-absence-${u.id}"${(calc.absentMinutes || 0) > 0 ? ` title="${escapeHtml(absentHoursText(calc.absentMinutes))} ${escapeHtml(L('h', 'ชม.'))}"` : ''}>${fmt2dp(calc.absenceDeduction || 0)}</td>
+      <td class="col-hide-mobile" style="text-align:right;color:#dc2626" id="finalize-absence-${u.id}"${(calc.absentMinutes || 0) > 0 ? ` title="${escapeHtml(absentHoursText(calc.absentMinutes))} ${escapeHtml(currentLang === 'ja' ? '時間' : L('h', 'ชม.'))}"` : ''}>${fmt2dp(calc.absenceDeduction || 0)}</td>
       <td style="text-align:right">
         <input type="number" id="finalize-pit-${u.id}" value="${pit}" min="0" step="0.01"
           ${confirmed ? 'disabled' : ''}
@@ -28470,13 +28471,15 @@ async function renderFinalize() {
     // ย้ายของจริง ไม่ใช่สร้างสำเนา: ป้ายสถานะกับปุ่มยืนยันมี id (finalize-status-N / finalize-btn-N)
     // ที่โค้ดอื่นอ้างถึงอยู่ -- ถ้า render สองชุดจะได้ id ซ้ำและ getElementById จะหยิบผิดตัว
     if (_finalizeMobileLayout()) {
-      const statusCell = tr.cells[8];                      // คอลัมน์ "สถานะ"
+      // 2026-12-23: หาจาก id ไม่ใช้เลขคอลัมน์ -- เพิ่มคอลัมน์ "หักขาดงาน" แล้วเลขเลื่อน (เคยชี้ไปช่องเงินสุทธิ)
+      const _stBadge = document.getElementById('finalize-status-' + u.id);
+      const statusCell = _stBadge ? _stBadge.closest('td') : null;   // คอลัมน์ "สถานะ"
       const adjBtn = tr.cells[0] && tr.cells[0].querySelector('button');
       if (statusCell) {
         const actionRow = document.createElement('tr');
         actionRow.className = 'fin-mobile-actions';
         const cell = document.createElement('td');
-        cell.colSpan = 10;
+        cell.colSpan = 11;
         const bar = document.createElement('div');
         bar.className = 'fin-mobile-actions-bar';
         if (adjBtn) bar.appendChild(adjBtn);              // ปุ่มปรับค่าเบี้ยฯ ชิดซ้าย
