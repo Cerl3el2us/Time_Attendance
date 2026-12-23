@@ -70,7 +70,7 @@
 // is already bumped on every deploy that touches the front-end -- so this is the deploy round,
 // not a semantic version. The old code set a hardcoded 'v1.0.0' into `.sidebar-footer > div`,
 // an element that does not exist in index.html, so no version was ever actually displayed.
-const APP_BUILD = 230;
+const APP_BUILD = 231;
 function renderBuildLabel() {
   const el = document.getElementById('sidebar-build');
   if (el) el.textContent = 'Build ' + APP_BUILD;
@@ -20454,7 +20454,7 @@ function updateLeaveReturnWarning() {
     msg = currentLang === 'ja'
       ? `⚠️ ${end} までの休暇です。その後は出勤して打刻してください（昼休みの時計も進みます）。${end} より後に出勤すると遅刻になります。${auto ? '打刻が全くない場合は全日休暇として扱われます。' : '打刻がない場合、残りの時間は欠勤として給与から控除されます（追加の休暇申請が必要）。'}`
       : L(`⚠️ This leave ends at ${end}. Come back and scan after that (the clock keeps running over lunch). Arriving after ${end} counts as late. ${auto ? 'If you do not scan at all, it is treated as a full leave day.' : 'If you do not scan after it, the remaining time is absent and deducted from salary unless you file extra leave.'}`,
-          `⚠️ ลานี้สิ้นสุด ${end} ต้องกลับมาสแกนเข้าทำงานหลังจากนั้น (พักเที่ยงนาฬิกายังเดิน) ถ้ามาหลัง ${end} นับเป็นมาสาย ${auto ? 'ถ้าไม่สแกนเลย ระบบนับเป็นลาเต็มวัน' : 'ถ้าไม่สแกนหลังลาจบ เวลาที่เหลือนับเป็นขาดงานและถูกหักเงินเดือน ต้องยื่นลาเพิ่มครอบ'}`);
+          `⚠️ ลานี้สิ้นสุด ${end} ต้องกลับมาสแกนเข้าทำงานหลังจากนั้น (พักเที่ยงนาฬิกายังเดิน) ถ้ามาหลัง ${end} นับเป็นมาสาย ${auto ? 'ถ้าไม่สแกนเลย ระบบนับเป็นลาเต็มวัน' : 'ถ้าไม่สแกนหลังลาจบ เวลาที่เหลือนับเป็นขาดงานและถูกหักเงินเดือน ต้องยื่นลาเพิ่มให้ครอบคลุมเวลาที่เหลือ'}`);
   } else {
     msg = currentLang === 'ja'
       ? `⚠️ ${end} までの休暇です。その後に必ず打刻してください。${auto ? '打刻がなければ午後は自動で休暇として扱われます。' : '打刻がなければ残りの時間は欠勤になり給与から控除されます。'}午前中の出勤打刻も必要です（なければ午前が欠勤になります）。`
