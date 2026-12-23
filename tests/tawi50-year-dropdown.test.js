@@ -44,4 +44,9 @@ test('ปี 2028 => 2028, 2027 (ไม่ย้อนก่อน 2027)', () =>
 test('ปฏิทินยังเป็นปี 2026 แต่งวดจบปี 2026 => ยังต้องมี 2027 ให้เลือกอยู่ดี', () => {
   assert.deepStrictEqual(years(2026), [2027]);
 });
+test('render50Tawi ไม่ส่งปีมา ต้องใช้ปีในช่องเลือก ไม่ใช่ปฏิทินวันนี้ (21-31 ธ.ค. ช่องโชว์ 2027 แต่ตารางเคยวาด 2026)', () => {
+  const body = extractFunction(APP_SRC.replace('async function render50Tawi', 'function render50Tawi'), 'render50Tawi');
+  assert.ok(/getElementById\('tawi50-year'\)/.test(body), 'ต้องอ่านปีจากช่องเลือก');
+  assert.ok(!/targetYear \|\| new Date\(\)\.getFullYear\(\)/.test(body), 'ห้าม fallback เป็นปีปฏิทิน');
+});
 console.log(`\n${passed} passed`);

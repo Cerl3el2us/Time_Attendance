@@ -70,7 +70,7 @@
 // is already bumped on every deploy that touches the front-end -- so this is the deploy round,
 // not a semantic version. The old code set a hardcoded 'v1.0.0' into `.sidebar-footer > div`,
 // an element that does not exist in index.html, so no version was ever actually displayed.
-const APP_BUILD = 229;
+const APP_BUILD = 230;
 function renderBuildLabel() {
   const el = document.getElementById('sidebar-build');
   if (el) el.textContent = 'Build ' + APP_BUILD;
@@ -5846,7 +5846,10 @@ function checkCarryForwardNotification() {
 // ===== 50 ทวิ =====
 async function render50Tawi(targetYear) {
   await loadFinalizeData();
-  const year = targetYear || new Date().getFullYear();
+  // 2026-12-23: ไม่ส่งปีมา (เปิดหน้า / วาดซ้ำหลังแก้ค่า) ต้องใช้ปีที่เลือกอยู่ในช่องเลือก ไม่ใช่ปีปฏิทินวันนี้ ·
+  // เดิมใช้ปีปฏิทิน => 21-31 ธ.ค. 2026 ช่องเลือกโชว์ 2027 แต่ตารางวาดปี 2026 (0/6 รอบ) · ถ้าช่องยังไม่มีค่า ใช้ปีของงวดปัจจุบัน
+  const _selYear = parseInt((document.getElementById('tawi50-year') || {}).value, 10);
+  const year = targetYear || _selYear || Math.max(TAWI50_FIRST_YEAR, getPeriodBounds(0).end.getFullYear());
   const isMdOrAcct = isMdAccountingView();
   if (!isMdOrAcct) return;
 
