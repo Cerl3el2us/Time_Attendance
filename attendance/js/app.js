@@ -8246,6 +8246,46 @@ function mergeAdjacentHourlyLeaves(list, dateStr) {
   return list.filter(l => !dropped.has(l)).map(l => merged.get(l) || l);
 }
 
+// 2026-12-23 (เจ้าของสั่ง): ชั่วโมงที่ขาดงานต่อวัน -- "ขาด" = นาทีที่หายไปโดยไม่มีใบลาครอบ ไม่ใช่แค่วันขาด
+// ตัวนับเดิม · กฎ (ทุกข้อเป็นคำของเจ้าของ):
+//  1) ลาพักร้อนแล้วไม่สแกนหลังเวลาที่ลา = ขาดตามชั่วโมงที่หาย (ลา 2 ชม. หาย = ขาด 6 ชม.) ต้องยื่นลาเพิ่ม
+//  2) ลาป่วย/ลากิจรายชั่วโมงที่เริ่มตอนเข้างาน แล้วไม่สแกนเลย = ลาเต็มวัน (coveredAsFull) ไม่ขาด
+//  3) ลาป่วย/ลากิจกลางวันที่ไม่กลับมา = ครอบช่วงหลังใบลาให้อัตโนมัติ · ช่วงก่อนใบลาที่ไม่มาเลยยังขึ้นขาด
+//  4) มาแต่เกินเวลาที่ลา = สาย ไม่ใช่ขาด (ตัดสินที่ generatePeriodDays) · กลับมา = สแกนล่าสุด >= เวลาลาจบ
+// dayLeaves = ใบ annual/sick/business ของวันนั้นหลัง mergeAdjacentHourlyLeaves · lastScanMin = นาทีของสแกนล่าสุด
+// (เวลาข้ามเที่ยงคืนต้องบวก 1440 มาก่อน) · คืน { absentMinutes, coveredAsFull }
+// DUAL-SYNC: เหมือนกันทุกตัวอักษรกับอีกไฟล์ · ยาม: tests/absence-hours.test.js
+function absenceForDay(dayLeaves, stdStartMin, hadScan, lastScanMin) {
+  const workDayMin = STD_END_MIN - stdStartMin - (LUNCH_END_MIN - LUNCH_START_MIN);
+  const toMin = s => { const [h, m] = String(s).split(':').map(Number); return h * 60 + m; };
+  // นาทีทำงานของช่วง [a, b) ตัดให้อยู่ในวันทำงานและไม่นับพักเที่ยง
+  const workMin = (a, b) => {
+    const from = Math.max(a, stdStartMin), to = Math.min(b, STD_END_MIN);
+    if (to <= from) return 0;
+    return Math.max(0, to - from - Math.max(0, Math.min(to, LUNCH_END_MIN) - Math.max(from, LUNCH_START_MIN)));
+  };
+  const leaves = (dayLeaves || []).filter(l => ['annual', 'sick', 'business'].includes(l.type));
+  const cover = leaves.map(l => leaveDayCoverage(l, l.dateFrom, stdStartMin));
+  if (cover.includes('full')) return { absentMinutes: 0, coveredAsFull: false };
+  const hourly = leaves.filter((l, i) => cover[i] !== 'none')
+    .sort((a, b) => toMin(a.hourlyStart) - toMin(b.hourlyStart));
+  if (!hourly.length) return { absentMinutes: hadScan ? 0 : workDayMin, coveredAsFull: false };
+  const startMin = toMin(hourly[0].hourlyStart);
+  const endMin = Math.max(...hourly.map(l => toMin(l.hourlyEnd)));
+  const auto = ['sick', 'business'].includes(hourly[0].type);
+  const leaveMin = hourly.reduce((s, l) => s + workMin(toMin(l.hourlyStart), toMin(l.hourlyEnd)), 0);
+  const afterEnd = workMin(endMin, STD_END_MIN);
+  if (!hadScan) {
+    if (startMin <= stdStartMin + HALFDAY_TOL_MIN) {
+      return auto ? { absentMinutes: 0, coveredAsFull: true }
+        : { absentMinutes: Math.max(0, workDayMin - leaveMin), coveredAsFull: false };
+    }
+    return { absentMinutes: Math.max(0, workDayMin - leaveMin - (auto ? afterEnd : 0)), coveredAsFull: false };
+  }
+  if (lastScanMin != null && lastScanMin >= endMin) return { absentMinutes: 0, coveredAsFull: false };
+  return { absentMinutes: auto ? 0 : afterEnd, coveredAsFull: false };
+}
+
 // Day-mode (or hourly spanning the whole work day) approved annual/sick/business leave.
 // Raw attendanceLog may still have a scan; generatePeriodDays wipes it for display. Claim
 // calendars must use this, not attendanceTimesForDate alone.
