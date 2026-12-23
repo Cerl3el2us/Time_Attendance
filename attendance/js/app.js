@@ -70,7 +70,7 @@
 // is already bumped on every deploy that touches the front-end -- so this is the deploy round,
 // not a semantic version. The old code set a hardcoded 'v1.0.0' into `.sidebar-footer > div`,
 // an element that does not exist in index.html, so no version was ever actually displayed.
-const APP_BUILD = 240;
+const APP_BUILD = 241;
 function renderBuildLabel() {
   const el = document.getElementById('sidebar-build');
   if (el) el.textContent = 'Build ' + APP_BUILD;
@@ -15855,8 +15855,9 @@ function leaveSummaryGroupHtml(cfg, leaves) {
         <td style="padding:8px 10px;border-bottom:1px solid #f1f5f9;font-size:13px;color:#1e3a5f;white-space:nowrap">${leaveSummaryDateLabel(l)}</td>
         <td style="padding:8px 10px;border-bottom:1px solid #f1f5f9;font-size:13px;color:#374151">${leaveSummaryDurationLabel(l)}</td>
         <td style="padding:8px 10px;border-bottom:1px solid #f1f5f9;font-size:13px;color:#64748b">${escapeHtml(l.approver || '—')}</td>
+        <td style="padding:8px 10px;border-bottom:1px solid #f1f5f9;font-size:13px;color:#374151;word-break:break-word">${escapeHtml(l.reason && l.reason !== '-' ? l.reason : '—')}</td>
       </tr>`).join('')
-    : `<tr><td colspan="3" style="padding:14px 10px;text-align:center;color:#94a3b8;font-size:12px">${L('No approved leave this year', 'ไม่มีวันลาที่อนุมัติในปีนี้')}</td></tr>`;
+    : `<tr><td colspan="4" style="padding:14px 10px;text-align:center;color:#94a3b8;font-size:12px">${L('No approved leave this year', 'ไม่มีวันลาที่อนุมัติในปีนี้')}</td></tr>`;
   return `<div style="margin-bottom:16px;border:1px solid #e2e8f0;border-radius:10px;overflow:hidden">
     <div style="padding:10px 14px;background:${cfg.bg};border-bottom:1px solid #e2e8f0;font-size:13px;font-weight:700;color:${cfg.color};display:flex;justify-content:space-between;align-items:center;gap:8px">
       <span>${cfg.emoji} ${cfg.label}</span>
@@ -15867,6 +15868,7 @@ function leaveSummaryGroupHtml(cfg, leaves) {
         <th style="padding:7px 10px;text-align:left;font-size:11px;color:#94a3b8;font-weight:600">${L('Date', 'วันที่')}</th>
         <th style="padding:7px 10px;text-align:left;font-size:11px;color:#94a3b8;font-weight:600">${L('Duration', 'ระยะเวลา')}</th>
         <th style="padding:7px 10px;text-align:left;font-size:11px;color:#94a3b8;font-weight:600">${L('Approver', 'ผู้อนุมัติ')}</th>
+        <th style="padding:7px 10px;text-align:left;font-size:11px;color:#94a3b8;font-weight:600">${L('Reason', 'เหตุผล')}</th>
       </tr></thead>
       <tbody>${rows}</tbody>
     </table>
