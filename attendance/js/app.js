@@ -70,7 +70,7 @@
 // is already bumped on every deploy that touches the front-end -- so this is the deploy round,
 // not a semantic version. The old code set a hardcoded 'v1.0.0' into `.sidebar-footer > div`,
 // an element that does not exist in index.html, so no version was ever actually displayed.
-const APP_BUILD = 218;
+const APP_BUILD = 219;
 function renderBuildLabel() {
   const el = document.getElementById('sidebar-build');
   if (el) el.textContent = 'Build ' + APP_BUILD;
@@ -5367,6 +5367,39 @@ function hourlyLeaveChargedMinutes(hourlyStart, hourlyEnd) {
   return e - s - lunchMin;
 }
 
+// 2026-12-23 (เจ้าของสั่ง): ลารายชั่วโมงสองใบในวันเดียวกันได้ ถ้าช่วงเวลาไม่ทับกัน
+// เหตุการณ์จริง: ลาป่วยครึ่งเช้า 4 ชม. อนุมัติแล้ว แต่บ่ายมาไม่ไหว ⇒ ยื่นบ่ายเพิ่มเองได้ ไม่ต้องรอ
+// MD/บัญชีเพิกถอนใบเช้า · ด่านเดิมดูแค่วันที่ จึงปฏิเสธทั้งที่เวลาไม่ทับกัน
+// DUAL-SYNC กับ server.js (HOURLY_LEAVE_TYPES / sameDayHourlyLeavesDisjoint / findOverlappingLeave)
+// เซิร์ฟเวอร์เป็นผู้ตัดสินจริง ฝั่งนี้ดักก่อนส่งเพื่อให้ผู้ใช้เห็นข้อความทันที ·
+// ยาม: tests/hourly-leave-same-day.test.js เทียบตัวตัดสินสองฝั่งทีละตัวอักษร
+const HOURLY_LEAVE_TYPES = new Set(['annual', 'sick', 'business']);
+function sameDayHourlyLeavesDisjoint(a, b) {
+  const span = l => {
+    if ((Number(l.days) || 0) > 0) return null;
+    if (!l.dateFrom || (l.dateTo && l.dateTo !== l.dateFrom)) return null;
+    const s = parseHHMMToMins(l.hourlyStart), e = parseHHMMToMins(l.hourlyEnd);
+    return Number.isFinite(s) && Number.isFinite(e) && e > s ? [s, e] : null;
+  };
+  const x = span(a), y = span(b);
+  if (!x || !y || a.dateFrom !== b.dateFrom) return false;
+  return x[1] <= y[0] || y[1] <= x[0];
+}
+// ใบลา annual/sick/business ของผู้ใช้ปัจจุบันที่ชนกับคำขอนี้ (null = ไม่ชน) · hourlyStart/hourlyEnd
+// เป็น undefined เมื่อยื่นแบบรายวัน
+function findOverlappingOwnLeave(type, dateFrom, dateTo, hourlyStart, hourlyEnd, exceptId) {
+  if (!HOURLY_LEAVE_TYPES.has(type)) return null;
+  const mine = { dateFrom, dateTo, days: 0, hourlyStart, hourlyEnd };
+  return DATA_LEAVES.find(l =>
+    l.userId === currentUser.id &&
+    l.id !== exceptId &&
+    HOURLY_LEAVE_TYPES.has(l.type) &&
+    !isVoidLeaveStatus(l.status) &&
+    l.dateFrom <= dateTo && (l.dateTo || l.dateFrom) >= dateFrom &&
+    !sameDayHourlyLeavesDisjoint(mine, l)
+  ) || null;
+}
+
 // ===== WHOLE-HOUR LEAVE (DUAL-SYNC BLOCK) =====
 // 2026-11-03 (เจ้าของตัดสิน: "ปรับปรุงการยื่นวันลา ให้ลาได้เป็นชั่วโมงอย่างเดียว ยกเลิกการลารายนาที")
 // แบบเต็ม: docs/superpowers/specs/2026-11-03-whole-hour-leave-design.md
@@ -8177,6 +8210,42 @@ function leaveDayCoverage(l, dateStr, stdStartMin) {
   return 'partial';
 }
 
+// 2026-12-23 (เจ้าของสั่งให้ลารายชั่วโมงสองใบวันเดียวกันได้ · Opus ตรวจพบผลตามมา ตรวจซ้ำกับโค้ดแล้ว):
+// ลูปสรุปวันสมมติว่าวันหนึ่งมีใบรายชั่วโมงใบเดียว ⇒ เช้า 08:30-11:30 + บ่าย 11:30-17:30 ถูกจัดเป็น 'partial'
+// ทั้งคู่ ไม่มีใบไหนครอบทั้งวัน วันนั้นเลยขึ้น absent (และถูกแช่ในสแนปช็อตเงินเดือน) · และเช้า 08:30-10:30 +
+// 10:30-12:30 นับสายเพราะอ้างอิงเวลาจบของใบแรกใบเดียว
+// ทางแก้: รวมใบ annual/sick/business แบบรายชั่วโมงวันเดียวของ "วันนี้" ที่ต่อกัน (เริ่มก่อนหรือตรงที่ใบก่อนหน้า
+// จบ หรือคั่นกันด้วยพักเที่ยง 12:00-13:00 ซึ่งไม่ใช่เวลางาน) เป็นใบสังเคราะห์ใบเดียว แล้วให้ leaveDayCoverage()
+// ตัวเดิมจัดประเภท ⇒ ใบรวมที่ครอบทั้งวันได้ 'full' ที่ครอบเช้าได้ 'am' เหมือนลาใบเดียว · ช่องว่างที่เป็นเวลางานจริง
+// ไม่ถูกรวมข้าม · ต่างประเภทรวมได้ และใช้ประเภทของใบที่เริ่มก่อน (ยอดคงเหลือแต่ละประเภทไม่กระทบ เพราะนับจาก
+// ใบจริงทีละใบ ไม่ใช่จากใบรวมนี้) · ไม่แก้ใบเดิม คืนอาร์เรย์เดิมเมื่อไม่มีอะไรต้องรวม
+// DUAL-SYNC: เหมือนกันทุกตัวอักษรกับอีกไฟล์ · ยาม: tests/hourly-leave-same-day-attendance.test.js
+function mergeAdjacentHourlyLeaves(list, dateStr) {
+  const toMin = s => { const [h, m] = s.split(':').map(Number); return h * 60 + m; };
+  const isHourly = l => ['annual', 'sick', 'business'].includes(l.type) && (Number(l.days) || 0) === 0 &&
+    l.dateFrom === dateStr && (l.dateTo || l.dateFrom) === dateStr &&
+    HHMM_RE.test(l.hourlyStart || '') && HHMM_RE.test(l.hourlyEnd || '') && toMin(l.hourlyEnd) > toMin(l.hourlyStart);
+  const hourly = list.filter(isHourly);
+  if (hourly.length < 2) return list;
+  const blocks = [];
+  for (const l of hourly.slice().sort((a, b) => toMin(a.hourlyStart) - toMin(b.hourlyStart))) {
+    const s = toMin(l.hourlyStart), e = toMin(l.hourlyEnd);
+    const last = blocks[blocks.length - 1];
+    const bridgesLunch = last && last.e >= LUNCH_START_MIN && last.e <= LUNCH_END_MIN && s <= LUNCH_END_MIN;
+    if (last && (s <= last.e || bridgesLunch)) { last.e = Math.max(last.e, e); last.members.push(l); }
+    else blocks.push({ s, e, members: [l] });
+  }
+  const fmt = n => `${String(Math.floor(n / 60)).padStart(2, '0')}:${String(n % 60).padStart(2, '0')}`;
+  const merged = new Map(), dropped = new Set();
+  for (const b of blocks) {
+    if (b.members.length < 2) continue;
+    merged.set(b.members[0], { ...b.members[0], hourlyStart: fmt(b.s), hourlyEnd: fmt(b.e) });
+    b.members.slice(1).forEach(m => dropped.add(m));
+  }
+  if (!merged.size) return list;
+  return list.filter(l => !dropped.has(l)).map(l => merged.get(l) || l);
+}
+
 // Day-mode (or hourly spanning the whole work day) approved annual/sick/business leave.
 // Raw attendanceLog may still have a scan; generatePeriodDays wipes it for display. Claim
 // calendars must use this, not attendanceTimesForDate alone.
@@ -8336,7 +8405,7 @@ function generatePeriodDays(start, end, isCurrent, userId) {
     if (!isCompanyTrip && !isFuture && uid) {
       const _ws2 = APP_SETTINGS.workSchedule;
       const _stdStartMin2 = (_ws2?.standardStartHour ?? 8) * 60 + (_ws2?.standardStartMinute ?? 30);
-      DATA_LEAVES.filter(l => l.userId == uid && l.status === 'approved').forEach(l => {
+      mergeAdjacentHourlyLeaves(DATA_LEAVES.filter(l => l.userId == uid && l.status === 'approved'), dateStr).forEach(l => {
         // 2026-09-21 (Abroad): deliberately BEFORE the weekend guard below and with no
         // `if (isWeekend) return` of its own -- a trip abroad covers every calendar day it spans
         // and is paid for every one of them, so Saturday and Sunday inside the range must read as
@@ -20507,14 +20576,9 @@ async function submitLeave() {
   }
 
   // Overlap validation — block duplicate leaves on same date
+  // 2026-12-23: ลารายชั่วโมงสองใบวันเดียวกันผ่านได้ถ้าเวลาไม่ทับกัน (findOverlappingOwnLeave)
   if (['annual','sick','business'].includes(type)) {
-    const overlap = DATA_LEAVES.find(l =>
-      l.userId === currentUser.id &&
-      l.id !== editingLeaveId &&
-      ['annual','sick','business'].includes(l.type) &&
-      !isVoidLeaveStatus(l.status) &&
-      l.dateFrom <= dateTo && (l.dateTo || l.dateFrom) >= dateFrom
-    );
+    const overlap = findOverlappingOwnLeave(type, dateFrom, dateTo, hourlyStart, hourlyEnd, editingLeaveId);
     if (overlap) {
       showToast(currentLang === 'ja' ? `⚠️ 重複：${overlap.dateFrom}に「${overlap.type}」の申請が既にあります` : L(`⚠️ Overlap: you already have a "${overlap.type}" request on ${overlap.dateFrom}`, `⚠️ วันซ้ำ: มีคำขอ "${overlap.type}" อยู่แล้วในวันที่ ${overlap.dateFrom}`), 'warning');
       return;

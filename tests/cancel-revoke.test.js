@@ -110,7 +110,10 @@ function makeServer(w) {
   };
   ctx.BUSINESS_DAY_START_MINS = BUSINESS_DAY_START_MINS;
   vm.createContext(ctx);
+  // 2026-12-23: findOverlappingLeave() เรียก sameDayHourlyLeavesDisjoint()/HOURLY_LEAVE_TYPES (ลารายชั่วโมง
+  // สองใบวันเดียวกัน) ⇒ ต้องอยู่ในกระบะทรายด้วย · ยามของกฎนั้นคือ tests/hourly-leave-same-day.test.js
   vm.runInContext(constLine(SERVER_SRC, 'DATE_OVERLAP_LEAVE_TYPES') + '\n' +
+    constLine(SERVER_SRC, 'HOURLY_LEAVE_TYPES') + '\n' + extractFunction(SERVER_SRC, 'sameDayHourlyLeavesDisjoint') + '\n' +
     constLine(SERVER_SRC, 'EARLY_LATE_RATE_KEYS') + '\n' +
     SERVER_FNS.map(n => extractFunction(SERVER_SRC, n)).join('\n'), ctx);
   return ctx;
