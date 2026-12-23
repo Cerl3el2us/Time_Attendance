@@ -70,7 +70,7 @@
 // is already bumped on every deploy that touches the front-end -- so this is the deploy round,
 // not a semantic version. The old code set a hardcoded 'v1.0.0' into `.sidebar-footer > div`,
 // an element that does not exist in index.html, so no version was ever actually displayed.
-const APP_BUILD = 219;
+const APP_BUILD = 220;
 function renderBuildLabel() {
   const el = document.getElementById('sidebar-build');
   if (el) el.textContent = 'Build ' + APP_BUILD;
@@ -8254,8 +8254,8 @@ function isApprovedFullDayPersonalLeaveDate(dateStr, userId) {
   if (!uid || !dateStr) return false;
   const ws = APP_SETTINGS.workSchedule;
   const stdStartMin = (ws?.standardStartHour ?? 8) * 60 + (ws?.standardStartMinute ?? 30);
-  return DATA_LEAVES.some(l =>
-    l.userId == uid && l.status === 'approved' &&
+  // 2026-12-23: ลาเช้า+บ่ายที่ต่อกันครบทั้งวันนับเป็นลาทั้งวันด้วย (รวมใบก่อน เหมือน generatePeriodDays)
+  return mergeAdjacentHourlyLeaves(DATA_LEAVES.filter(l => l.userId == uid && l.status === 'approved'), dateStr).some(l =>
     leaveDayCoverage(l, dateStr, stdStartMin) === 'full'
   );
 }
@@ -10920,9 +10920,18 @@ function getTodayPersonalLeaves() {
 // Takes the leave list rather than calling getTodayPersonalLeaves() itself, so a caller that
 // already has it does not read the file twice. Pure.
 function offTheFloorAllDayIdsToday(todayLeaves, dateStr, stdStartMin) {
-  return new Set(todayLeaves.filter(l =>
-    !['annual', 'sick', 'business'].includes(l.type) || leaveDayCoverage(l, dateStr, stdStartMin) === 'full'
-  ).map(l => l.userId));
+  // 2026-12-23 (Opus ตรวจ ข้อ C): ลาเช้าครึ่งวัน + บ่ายครึ่งวันของคนเดียวกันที่ต่อกันครบทั้งวัน ไม่มีใบไหนเป็น
+  // 'full' ถ้าถามทีละใบ ⇒ ต้องรวมใบรายชั่วโมงของ "คนเดียวกัน" ก่อน (ตัวรวมเดียวกับที่ generatePeriodDays ใช้
+  // ฝั่งเงินเดือน เพื่อให้สองจอตอบเหมือนกัน) · รวมรายคน ไม่ใช่ทั้งรายการ ไม่งั้นครึ่งเช้าของคนหนึ่งจะไปต่อกับ
+  // ครึ่งบ่ายของอีกคน
+  const byUser = new Map();
+  todayLeaves.forEach(l => { if (!byUser.has(l.userId)) byUser.set(l.userId, []); byUser.get(l.userId).push(l); });
+  const off = new Set();
+  byUser.forEach((list, uid) => {
+    if (mergeAdjacentHourlyLeaves(list, dateStr).some(l =>
+      !['annual', 'sick', 'business'].includes(l.type) || leaveDayCoverage(l, dateStr, stdStartMin) === 'full')) off.add(uid);
+  });
+  return off;
 }
 
 function getDashPendingLeaves() {
@@ -24703,8 +24712,11 @@ function getCheckinStatusLists() {
     // wearing a "ครึ่งวันเช้า" label -- and flipping the order in leaves.json changed the output.
     // The server blocks overlapping leaves (findOverlappingLeave), so this needs legacy or
     // hand-edited data to happen at all; it is still not a row anyone should have to explain.
+    // 2026-12-23: ค้นจากใบที่รวมรายชั่วโมงที่ต่อกันแล้ว (ตัวเดียวกับที่ offTheFloorAllDayIdsToday ใช้ตัดสิน)
+    // ไม่งั้นคนลาเช้า+บ่ายจะอยู่ใน fullDayIds แต่หาใบที่เป็น 'full' ไม่เจอ แล้วหล่นกลับไปเป็น "ยังไม่เข้างาน"
     const fullDayLeave = fullDayIds.has(u.id)
-      ? todayLeaves.find(l => l.userId === u.id && leaveDayCoverage(l, todayStr, stdStartMin) === 'full')
+      ? mergeAdjacentHourlyLeaves(todayLeaves.filter(l => l.userId === u.id), todayStr)
+          .find(l => leaveDayCoverage(l, todayStr, stdStartMin) === 'full')
       : null;
     if (fullDayLeave) {
       onLeave.push({ user: u, leave: fullDayLeave, coverage: 'full' });

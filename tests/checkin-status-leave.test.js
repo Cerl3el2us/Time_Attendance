@@ -77,6 +77,10 @@ function world(users, leaves, log) {
     businessDateStr: () => TODAY,
     attKey: (uid, d) => `${uid}_${d}`,
     isApprovedAbroadDate: () => false,
+    // 2026-12-23: mergeAdjacentHourlyLeaves() ตรวจรูปแบบเวลาด้วย HHMM_RE และ isApprovedFullDayPersonalLeaveDate()
+    // อ่านผู้ใช้ปัจจุบัน -- ทั้งสองเป็นสภาพแวดล้อม ไม่ใช่กฎ จึงตั้งไว้ตรงนี้
+    HHMM_RE: /^([01]\d|2[0-3]):[0-5]\d$/,
+    currentUser: users[0] || null,
   };
   vm.createContext(ctx);
   // 2026-11-03: PM_HALFDAY_LATEST_START_MIN เพิ่มเข้ามาตอนแก้บั๊กครึ่งวันบ่ายแบบใหม่ 13:30–17:30
@@ -87,8 +91,8 @@ function world(users, leaves, log) {
   // whole rule one level down -- putting the truthy test back INSIDE isEmployeeRecord restored the
   // original bug at every call site while these tests stayed 18/18 green, because the stub meant
   // they never ran the real one. Extract it like every other rule in this list.
-  ['isEmployeeRecord', 'leaveCoversDate', 'leaveDayCoverage', 'getTodayPersonalLeaves',
-   'offTheFloorAllDayIdsToday', 'isActiveEmployee', 'isFormerEmployee', 'employeeStatusValue',
+  ['isEmployeeRecord', 'leaveCoversDate', 'leaveDayCoverage', 'mergeAdjacentHourlyLeaves', 'getTodayPersonalLeaves',
+   'offTheFloorAllDayIdsToday', 'isApprovedFullDayPersonalLeaveDate', 'isActiveEmployee', 'isFormerEmployee', 'employeeStatusValue',
    'getCheckinStatusLists'].forEach(n => vm.runInContext(extractFunction(APP_SRC, n), ctx));
   return ctx;
 }
@@ -325,6 +329,48 @@ test('the status dropdown never preselects "suspended" for someone the roster co
   // Nothing reaches this form with such a record today; the form still must not misread one.
   assert.strictEqual(w.employeeStatusValue({ id: 900001, isSystemAccount: true, active: false }), 'false',
     'the form must report what the record says, not what the roster filter thinks of it');
+});
+
+// 2026-12-23 (Opus ตรวจ diff ลารายชั่วโมงสองใบวันเดียวกัน ข้อ C · ตรวจซ้ำกับโค้ดแล้ว): คนที่ลาเช้าครึ่งวัน
+// (08:30-13:30) + บ่ายครึ่งวัน (13:30-17:30) ครบทั้งวัน ทุกจุดที่ถามว่า "ลาทั้งวันไหม" ถามทีละใบ ไม่มีใบไหนเป็น
+// 'full' ⇒ แดชบอร์ดนับเขาเป็น "คาดว่ามาวันนี้ แต่ยังไม่เช็กอิน" และรายชื่อเช็กอินใส่เขาไว้ใน "ยังไม่เข้างาน"
+// ทั้งที่ลาครบ 8 ชม. · วันที่ลาเช้า+บ่ายต้องเท่ากับวันที่ลาเต็มวันใบเดียวในทุกจุดนี้
+console.log('two hourly leaves that together cover the whole day');
+const sickMorning = { id: 31, userId: 1, type: 'sick', dateFrom: TODAY, dateTo: TODAY,
+                      status: 'approved', days: 0, hourlyStart: '08:30', hourlyEnd: '13:30' };
+const sickAfternoon = { id: 32, userId: 1, type: 'sick', dateFrom: TODAY, dateTo: TODAY,
+                        status: 'approved', days: 0, hourlyStart: '13:30', hourlyEnd: '17:30' };
+test('morning half + afternoon half: off the floor all day, under "on leave" with a leave attached', () => {
+  const w = world([ALICE, BOB], [sickMorning, sickAfternoon]);
+  const r = w.getCheckinStatusLists();
+  assert.deepStrictEqual(ids(r.onLeave), [1], 'a person on approved leave 08:30-17:30 is shown as not arrived');
+  assert.deepStrictEqual(ids(r.notChecked), [2]);
+  assert.strictEqual(r.onLeave[0].coverage, 'full');
+  assert.strictEqual(r.onLeave[0].leave.type, 'sick');
+});
+test('the dashboard card agrees: the same person is not "expected today"', () => {
+  const w = world([ALICE, BOB], [sickMorning, sickAfternoon]);
+  const set = w.offTheFloorAllDayIdsToday(w.getTodayPersonalLeaves(), TODAY, 8 * 60 + 30);
+  assert.deepStrictEqual(Array.from(set), [1]);
+});
+test('two halves with a real gap in working time stay expected (no false "all day")', () => {
+  const gap = { ...sickAfternoon, hourlyStart: '14:30' };
+  const w = world([ALICE], [sickMorning, gap]);
+  assert.deepStrictEqual(ids(w.getCheckinStatusLists().onLeave), []);
+  assert.deepStrictEqual(ids(w.getCheckinStatusLists().notChecked), [1]);
+});
+test('one person\'s halves are never merged with another person\'s leave', () => {
+  const bobsAfternoon = { ...sickAfternoon, id: 33, userId: 2 };
+  const w = world([ALICE, BOB], [sickMorning, bobsAfternoon]);
+  assert.deepStrictEqual(ids(w.getCheckinStatusLists().onLeave), []);
+  assert.deepStrictEqual(ids(w.getCheckinStatusLists().notChecked), [1, 2]);
+});
+test('claim calendars: isApprovedFullDayPersonalLeaveDate treats the two halves as a full-day leave', () => {
+  assert.strictEqual(world([ALICE], [sickMorning, sickAfternoon]).isApprovedFullDayPersonalLeaveDate(TODAY, 1), true);
+  assert.strictEqual(world([ALICE], [sickMorning]).isApprovedFullDayPersonalLeaveDate(TODAY, 1), false,
+    'a single half-day must still not be a full-day leave');
+  assert.strictEqual(world([ALICE], [sickMorning, { ...sickAfternoon, status: 'pending' }])
+    .isApprovedFullDayPersonalLeaveDate(TODAY, 1), false, 'a pending half does not count');
 });
 
 console.log(`  ${passed} passed`);
