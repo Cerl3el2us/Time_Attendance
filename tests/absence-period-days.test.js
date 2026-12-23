@@ -31,7 +31,8 @@ function constLine(src, name) {
 }
 const CONSTS = ['LUNCH_START_MIN', 'LUNCH_END_MIN', 'STD_END_MIN', 'HALFDAY_TOL_MIN', 'PM_HALFDAY_LATEST_START_MIN', 'BUSINESS_DAY_START_MINS'];
 const SHARED_FNS = ['leaveDayCoverage', 'mergeAdjacentHourlyLeaves', 'absenceForDay', 'absenceRulesOn', 'lateReferenceMin',
-  'lateNightCheckoutMins', 'isFullDayPersonalLeaveStatus', 'generatePeriodDays'];
+  'lateNightCheckoutMins', 'isFullDayPersonalLeaveStatus', 'lateAfterLeaveMin', 'returnLateMinutes', 'generatePeriodDays'];
+const CLIENT_ONLY_FNS = ['lateArrivalTime', 'dayLateMinutes'];
 
 const TODAY = '2027-01-12';                       // วันอังคาร ตอน 10:00 เวลาไทย
 const POLICY_ON = { enabled: true, effectiveFromPeriod: '20261221' };
@@ -64,15 +65,27 @@ function run(side, world, dateStr) {
   }
   vm.createContext(ctx);
   const src = side === 'client' ? APP_SRC : SERVER_SRC;
-  const fns = side === 'server' ? [...SHARED_FNS, 'businessDateFromYmd'] : SHARED_FNS;
+  const fns = side === 'server' ? [...SHARED_FNS, 'businessDateFromYmd'] : [...SHARED_FNS, ...CLIENT_ONLY_FNS];
   vm.runInContext([...CONSTS.map(n => constLine(src, n)), ...fns.map(n => extractFunction(src, n))].join('\n') +
-    '\nthis.gpd = generatePeriodDays;', ctx);
+    '\nthis.gpd = generatePeriodDays;' + (side === 'client' ? '\nthis.dayLate = dayLateMinutes;' : '') + '\nthis.lal = lateAfterLeaveMin;', ctx);
+  ctx.__side = side;
   const d0 = new Date(dateStr + 'T00:00:00');
   const rows = side === 'client'
     ? ctx.gpd(d0, d0, true, world.user.id)
     : ctx.gpd(d0, d0, true, world.user, Object.fromEntries(Object.entries(att).map(([d, r]) => [d, r])),
         world.leaves, { ...SETTINGS, ...(world.settings || {}) }, {}, {});
-  return rows[0];
+  const row = rows[0];
+  if (side === 'client') row.__lateMin = ctx.dayLate(row, 8 * 60 + 30);
+  return row;
+}
+
+// lateAfterLeaveMin() ตัวจริงของแต่ละฝั่ง (รันเดี่ยวๆ ไม่ผ่าน generatePeriodDays)
+function lalFn(side) {
+  const src = side === 'client' ? APP_SRC : SERVER_SRC;
+  const ctx = {};
+  vm.createContext(ctx);
+  vm.runInContext([...CONSTS.map(n => constLine(src, n)), extractFunction(src, 'lateAfterLeaveMin')].join('\n') + '\nthis.f = lateAfterLeaveMin;', ctx);
+  return ctx.f;
 }
 
 let passed = 0;
@@ -172,9 +185,9 @@ for (const side of ['client', 'server']) {
     const r = abs({ leaves: [lvOld('annual', '08:30', '13:30')] }, OLD_DAY);
     assert.strictEqual(r.status, 'leave-annual'); assert.strictEqual(r.absentMinutes, 0);
   });
-  test('ก่อนวันที่มีผล: ใบ am ล้างสายให้ไม่ว่ามากี่โมง (กฎเดิม)', () => {
+  test('ก่อนวันที่มีผล: กฎสายของใบ am ใช้ย้อนหลังด้วย (เจ้าของสั่ง 2026-12-23) -- มาหลังเวลาที่ลาจบ = สาย', () => {
     const r = abs({ leaves: [lvOld('annual', '08:30', '13:30')], att: { [OLD_DAY]: { checkIn: '15:00', checkOut: '17:40', status: 'late' } } }, OLD_DAY);
-    assert.strictEqual(r.status, 'present');
+    assert.strictEqual(r.status, 'late');
   });
   test('ปิดค่าตั้ง (enabled=false): พฤติกรรมเดิมแม้เป็นวันหลังวันที่มีผล', () => {
     const r = abs({ settings: { absenceDeductPolicy: { enabled: false, effectiveFromPeriod: '20261221' } }, leaves: [lv('annual', '08:30', '13:30')] });
@@ -204,6 +217,57 @@ for (const side of ['client', 'server']) {
   test('ลาครึ่งเช้า 08:30-13:30 มา 13:30 พอดี => ไม่สาย', () => {
     const r = abs({ leaves: [lv('annual', '08:30', '13:30')], att: scanned('13:30', '17:40', 'late') });
     assert.strictEqual(r.status, 'present');
+  });
+  console.log(`${side}: ลาครึ่งเช้าแล้วกลับหลังพักเที่ยง (สแกนแรกหลังตัด 13:00) -- ย้อนหลังทั้งปี 2026`);
+  // บันทึกจริงของคนที่ลาเช้าแล้วกลับมาบ่าย: ไม่มี checkIn (สแกนหลัง 13:00 ไม่ใช่เวลาเข้า) มี firstScanAfterCutoff
+  const back = (first, out = '17:33') => ({ checkIn: null, checkOut: out, firstScanAfterCutoff: first, status: 'not-clocked-in' });
+  const DAYS = [['หลังวันที่มีผล', MON], ['ก่อนวันที่มีผล (ย้อนหลัง)', OLD_DAY]];
+  for (const [label, day] of DAYS) {
+    const mk = (type, a, b) => ({ id: nextId++, userId: 7, type, status: 'approved', dateFrom: day, dateTo: day, days: 0, hourlyStart: a, hourlyEnd: b });
+    const ret = (leave, first, out) => abs({ leaves: [leave], att: { [day]: back(first, out) } }, day);
+    test(`${label}: ลาป่วย 08:30-12:00 กลับ 13:18 => สาย`, () => {
+      assert.strictEqual(ret(mk('sick', '08:30', '12:00'), '13:18').status, 'late');
+    });
+    test(`${label}: ลาป่วย 08:30-12:00 กลับ 14:36 => สาย`, () => {
+      assert.strictEqual(ret(mk('sick', '08:30', '12:00'), '14:36').status, 'late');
+    });
+    test(`${label}: ลา 08:30-12:00 กลับ 13:00 พอดี => ไม่สาย (พักเที่ยงไม่นับ)`, () => {
+      assert.strictEqual(ret(mk('sick', '08:30', '12:00'), '13:00').status, 'present');
+    });
+    test(`${label}: ลาครึ่งเช้า 08:30-13:30 กลับ 13:20 => ไม่สาย / กลับ 13:45 => สาย`, () => {
+      assert.strictEqual(ret(mk('annual', '08:30', '13:30'), '13:20').status, 'present');
+      assert.strictEqual(ret(mk('annual', '08:30', '13:30'), '13:45').status, 'late');
+    });
+    test(`${label}: สแกนครั้งเดียวหลัง 13:00 (เท่ากับเช็กเอาต์ แยกมา/กลับไม่ได้) => ไม่สาย เหมือนเดิม`, () => {
+      assert.strictEqual(ret(mk('sick', '08:30', '12:00'), '17:33', '17:33').status, 'present');
+    });
+    test(`${label}: ลา 08:30-12:00 มีเวลาเข้า 11:50 (ก่อนลาจบ) => ไม่สาย`, () => {
+      const r = abs({ leaves: [mk('sick', '08:30', '12:00')], att: { [day]: { checkIn: '11:50', checkOut: '17:40', status: 'late' } } }, day);
+      assert.strictEqual(r.status, 'present');
+    });
+    test(`${label}: ใบ am เริ่ม 08:40 (เลยเวลาเข้างานนิดเดียว) มาก่อนลาจบ 11:00 => ไม่สาย`, () => {
+      const r = abs({ leaves: [mk('annual', '08:40', '13:30')], att: { [day]: { checkIn: '11:00', checkOut: '17:40', status: 'late' } } }, day);
+      assert.strictEqual(r.status, 'present');
+    });
+  }
+  if (side === 'client') {
+    const lateOf = (first, end = '12:00', out = '17:33') => {
+      const mk = { id: nextId++, userId: 7, type: 'sick', status: 'approved', dateFrom: MON, dateTo: MON, days: 0, hourlyStart: '08:30', hourlyEnd: end };
+      return abs({ leaves: [mk], att: { [MON]: back(first, out) } }).__lateMin;
+    };
+    test('นาทีสาย: ลาถึง 12:00 กลับ 13:18 = 18 นาที (ไม่นับพักเที่ยง)', () => assert.strictEqual(lateOf('13:18'), 18));
+    test('นาทีสาย: ลาถึง 12:00 กลับ 14:36 = 96 นาที', () => assert.strictEqual(lateOf('14:36'), 96));
+    test('นาทีสาย: ลาถึง 13:30 กลับ 13:45 = 15 นาที', () => assert.strictEqual(lateOf('13:45', '13:30'), 15));
+    test('นาทีสาย: ไม่สายคือ 0', () => assert.strictEqual(lateOf('13:00'), 0));
+  }
+  test('lateAfterLeaveMin: ตารางค่า (พักเที่ยง 12:00-13:00 ไม่นับ)', () => {
+    const f = lalFn(side);
+    assert.strictEqual(f(720, 798), 18);      // 12:00 -> 13:18
+    assert.strictEqual(f(720, 876), 96);      // 12:00 -> 14:36
+    assert.strictEqual(f(810, 825), 15);      // 13:30 -> 13:45
+    assert.strictEqual(f(630, 760), 90);      // 10:30 -> 12:40 (หัก 40 นาทีพักเที่ยง)
+    assert.strictEqual(f(720, 750), 0);       // กลับกลางพักเที่ยง
+    assert.strictEqual(f(720, 700), 0);       // มาก่อนลาจบ
   });
 }
 

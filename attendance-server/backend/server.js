@@ -11566,7 +11566,28 @@ function lateReferenceMin(row, stdStartMin) {
   const [eh, em] = pl.hourlyEnd.split(':').map(Number);
   if (Number.isNaN(sh) || Number.isNaN(sm) || Number.isNaN(eh) || Number.isNaN(em)) return stdStartMin;
   const plStartMin = sh * 60 + sm, plEndMin = eh * 60 + em;
-  return (plStartMin <= stdStartMin && plEndMin > stdStartMin) ? plEndMin : stdStartMin;
+  // 2026-12-23: ใบ 'am' เริ่มได้เลยเวลาเข้างานนิดหน่อย (ภายใน HALFDAY_TOL_MIN) ยังนับเป็นลาที่ครอบเวลาเข้างาน -- เดิมเทียบ
+  // <= เวลาเข้างานเป๊ะ ใบ 08:40-13:30 จึงวัดสายจาก 08:30 ทั้งที่ลาถึง 13:30 (ข้อ 5 ของ Opus) · DUAL-SYNC: server.js
+  return ((plStartMin <= stdStartMin || pl.coverage === 'am') && plEndMin > stdStartMin) ? plEndMin : stdStartMin;
+}
+
+// 2026-12-23 (เจ้าของสั่ง · ย้อนหลังทั้งปี 2026): มาหลังเวลาที่ลาจบ = สาย โดยพักเที่ยง 12:00-13:00 ไม่นับเป็นเวลาทำงาน
+// ลาถึง 12:00 กลับ 13:18 = สาย 18 นาที (ไม่ใช่ 78) · ลาถึง 13:30 กลับ 13:45 = 15 นาที · กลับกลางพักเที่ยง = ไม่สาย
+// DUAL-SYNC: server.js (ต้องเหมือนกันทุกตัวอักษร)
+function lateAfterLeaveMin(leaveEndMin, arrivalMin) {
+  if (!(arrivalMin > leaveEndMin)) return 0;
+  const lunchOverlap = Math.max(0, Math.min(arrivalMin, LUNCH_END_MIN) - Math.max(leaveEndMin, LUNCH_START_MIN));
+  return Math.max(0, arrivalMin - leaveEndMin - lunchOverlap);
+}
+// ใบลาครึ่งเช้าที่กลับมาหลังพักเที่ยง: สแกนหลัง 13:00 ไม่ถูกนับเป็น "เวลาเข้า" (CHECKIN_CUTOFF) แต่เก็บเป็นสแกนแรกหลังตัด
+// ซึ่งคือเวลากลับมา · ถ้ามีสแกนหลังตัดแค่ครั้งเดียว (เท่ากับเช็กเอาต์) แยกไม่ออกว่ามาหรือกลับ => ไม่ตัดสินว่าสาย
+// DUAL-SYNC: server.js
+function returnLateMinutes(pl, firstScanAfterCutoff, rawCheckOut) {
+  if (!pl || !pl.hourlyEnd || !firstScanAfterCutoff) return 0;
+  if (!rawCheckOut || firstScanAfterCutoff === rawCheckOut) return 0;
+  const toMin = s => { const [h, m] = String(s).split(':').map(Number); return h * 60 + m; };
+  const e = toMin(pl.hourlyEnd), a = toMin(firstScanAfterCutoff);
+  return (Number.isFinite(e) && Number.isFinite(a)) ? lateAfterLeaveMin(e, a) : 0;
 }
 
 function generatePeriodDays(start, end, isCurrent, user, attLog, leaves, appSettings, reviews = {}, morningReviewMap = {}) {
@@ -11763,14 +11784,15 @@ function generatePeriodDays(start, end, isCurrent, user, attLog, leaves, appSett
       // 2026-08-06 (Opus audit finding 4, dual-sync twin of app.js): moved out of the forEach so
       // the AM-coverage late-clearing no longer depends on record iteration order relative to a
       // same-day time-correction record. See app.js's copy for the full rationale.
-      // 2026-12-23 (เจ้าของสั่ง): dual-sync twin of app.js -- ใบ 'am' ล้างสายได้ก็ต่อเมื่อมาไม่เกินเวลาที่ลาจบ
-      if (partialLeave && partialLeave.coverage === 'am' && (!_absOn ? (status === 'late' || status === 'not-clocked-in') : (status === 'not-clocked-in' || (status === 'late' && !checkIn)))) {
-        status = 'present';
+      // 2026-12-23 (เจ้าของสั่ง · ย้อนหลังทั้งปี 2026): dual-sync twin of app.js -- ใบลาครึ่งเช้าที่กลับมาหลังตัด 13:00
+      // ไม่มีเวลาเข้าให้เทียบ (not-clocked-in) ใช้สแกนแรกหลังตัดเป็นเวลากลับ สายเมื่อเกินเวลาที่ลาจบ (พักเที่ยงไม่นับ)
+      if (partialLeave && partialLeave.coverage === 'am' && status === 'not-clocked-in') {
+        status = returnLateMinutes(partialLeave, firstScanAfterCutoff, rawCheckOut) > 0 ? 'late' : 'present';
       } else if (partialLeave && (partialLeave.coverage === 'partial' || partialLeave.coverage === 'am') && status === 'late' && checkIn) {
         // 2026-08-07: 'partial' coverage never got the automatic clearing 'am' has -- a check-in
         // at/before the leave's own end time (not the standard start) should not read as late.
         const [ch, cm] = checkIn.split(':').map(Number);
-        if (ch * 60 + cm <= lateReferenceMin({ partialLeave }, stdStartMin2)) status = 'present';
+        if (lateAfterLeaveMin(lateReferenceMin({ partialLeave }, stdStartMin2), ch * 60 + cm) <= 0) status = 'present';
       }
     }
 

@@ -70,7 +70,7 @@
 // is already bumped on every deploy that touches the front-end -- so this is the deploy round,
 // not a semantic version. The old code set a hardcoded 'v1.0.0' into `.sidebar-footer > div`,
 // an element that does not exist in index.html, so no version was ever actually displayed.
-const APP_BUILD = 231;
+const APP_BUILD = 232;
 function renderBuildLabel() {
   const el = document.getElementById('sidebar-build');
   if (el) el.textContent = 'Build ' + APP_BUILD;
@@ -8350,7 +8350,43 @@ function lateReferenceMin(row, stdStartMin) {
   const [eh, em] = pl.hourlyEnd.split(':').map(Number);
   if (Number.isNaN(sh) || Number.isNaN(sm) || Number.isNaN(eh) || Number.isNaN(em)) return stdStartMin;
   const plStartMin = sh * 60 + sm, plEndMin = eh * 60 + em;
-  return (plStartMin <= stdStartMin && plEndMin > stdStartMin) ? plEndMin : stdStartMin;
+  // 2026-12-23: ใบ 'am' เริ่มได้เลยเวลาเข้างานนิดหน่อย (ภายใน HALFDAY_TOL_MIN) ยังนับเป็นลาที่ครอบเวลาเข้างาน -- เดิมเทียบ
+  // <= เวลาเข้างานเป๊ะ ใบ 08:40-13:30 จึงวัดสายจาก 08:30 ทั้งที่ลาถึง 13:30 (ข้อ 5 ของ Opus) · DUAL-SYNC: server.js
+  return ((plStartMin <= stdStartMin || pl.coverage === 'am') && plEndMin > stdStartMin) ? plEndMin : stdStartMin;
+}
+
+// 2026-12-23 (เจ้าของสั่ง · ย้อนหลังทั้งปี 2026): มาหลังเวลาที่ลาจบ = สาย โดยพักเที่ยง 12:00-13:00 ไม่นับเป็นเวลาทำงาน
+// ลาถึง 12:00 กลับ 13:18 = สาย 18 นาที (ไม่ใช่ 78) · ลาถึง 13:30 กลับ 13:45 = 15 นาที · กลับกลางพักเที่ยง = ไม่สาย
+// DUAL-SYNC: server.js (ต้องเหมือนกันทุกตัวอักษร)
+function lateAfterLeaveMin(leaveEndMin, arrivalMin) {
+  if (!(arrivalMin > leaveEndMin)) return 0;
+  const lunchOverlap = Math.max(0, Math.min(arrivalMin, LUNCH_END_MIN) - Math.max(leaveEndMin, LUNCH_START_MIN));
+  return Math.max(0, arrivalMin - leaveEndMin - lunchOverlap);
+}
+// ใบลาครึ่งเช้าที่กลับมาหลังพักเที่ยง: สแกนหลัง 13:00 ไม่ถูกนับเป็น "เวลาเข้า" (CHECKIN_CUTOFF) แต่เก็บเป็นสแกนแรกหลังตัด
+// ซึ่งคือเวลากลับมา · ถ้ามีสแกนหลังตัดแค่ครั้งเดียว (เท่ากับเช็กเอาต์) แยกไม่ออกว่ามาหรือกลับ => ไม่ตัดสินว่าสาย
+// DUAL-SYNC: server.js
+function returnLateMinutes(pl, firstScanAfterCutoff, rawCheckOut) {
+  if (!pl || !pl.hourlyEnd || !firstScanAfterCutoff) return 0;
+  if (!rawCheckOut || firstScanAfterCutoff === rawCheckOut) return 0;
+  const toMin = s => { const [h, m] = String(s).split(':').map(Number); return h * 60 + m; };
+  const e = toMin(pl.hourlyEnd), a = toMin(firstScanAfterCutoff);
+  return (Number.isFinite(e) && Number.isFinite(a)) ? lateAfterLeaveMin(e, a) : 0;
+}
+// เวลาที่ใช้เทียบ "สาย" ของแถววัน: เวลาเข้า หรือ (วันสายของใบลาครึ่งเช้าที่ไม่มีเวลาเข้า) สแกนแรกหลังตัด · ฝั่งเว็บอย่างเดียว
+function lateArrivalTime(d) {
+  if (d.checkIn) return d.checkIn;
+  if (d.status === 'late' && d.partialLeave && d.firstScanAfterCutoff) return d.firstScanAfterCutoff;
+  return null;
+}
+// นาทีสายของแถววัน · อ้างอิงเวลาลาจบ (ไม่นับพักเที่ยง) ถ้ามีใบลา ไม่งั้นเวลาเข้างานเหมือนเดิม
+function dayLateMinutes(d, stdStartMin) {
+  const t = lateArrivalTime(d);
+  if (!t) return 0;
+  const [h, m] = t.split(':').map(Number);
+  const arr = h * 60 + m;
+  const ref = lateReferenceMin(d, stdStartMin);
+  return ref > stdStartMin ? lateAfterLeaveMin(ref, arr) : Math.max(0, arr - ref);
 }
 
 function generatePeriodDays(start, end, isCurrent, userId) {
@@ -8603,15 +8639,18 @@ function generatePeriodDays(start, end, isCurrent, userId) {
       // 'late', undoing the clearing. Moved here, strictly after every record (leaves AND
       // corrections) for this day has been processed, so it's no longer order-dependent.
       // 2026-12-23 (เจ้าของสั่ง): ใบ 'am' เคยล้างสายให้ไม่ว่ามากี่โมง ตอนนี้ต้องมาไม่เกินเวลาที่ลาจบ (ลาครึ่งเช้า
-      // 4 ชม. = 13:30) เกินนั้นคือสาย · ใช้เกณฑ์เดียวกับใบ 'partial' (lateReferenceMin) · ไม่มีเวลาเข้าให้เทียบ
-      // (สถานะสายแต่ไม่มี checkIn / not-clocked-in) คงของเดิมคือล้างเป็น present
-      if (partialLeave && partialLeave.coverage === 'am' && (!_absOn ? (status === 'late' || status === 'not-clocked-in') : (status === 'not-clocked-in' || (status === 'late' && !checkIn)))) {
-        status = 'present';
+      // 4 ชม. = 13:30) เกินนั้นคือสาย · ใช้เกณฑ์เดียวกับใบ 'partial' (lateReferenceMin) · ตอนแรกกฎนี้ใช้ตั้งแต่ 21 ธ.ค. 2026
+      // แต่เจ้าของสั่งให้ย้อนหลังทั้งปี 2026 (เห็นวันที่ 4 และ 15 ธ.ค. ของ Thitima ไม่ขึ้นสาย) จึงไม่ผูกกับ _absOn อีก
+      // 2026-12-23 (เจ้าของสั่ง · ย้อนหลังทั้งปี 2026): ใบลาครึ่งเช้าที่กลับมาหลังตัด 13:00 ไม่มีเวลาเข้าให้เทียบ (สถานะ
+      // not-clocked-in) -- เดิมล้างเป็น present เสมอ ทำให้ลา 08:30-12:00 แล้วกลับ 13:18 ไม่เคยถูกนับสาย · ตอนนี้ใช้สแกน
+      // แรกหลังตัดเป็นเวลากลับ สายเมื่อเกินเวลาที่ลาจบ (พักเที่ยงไม่นับ) · มีเวลาเข้า: สายเมื่อเกินเวลาที่ลาจบ
+      if (partialLeave && partialLeave.coverage === 'am' && status === 'not-clocked-in') {
+        status = returnLateMinutes(partialLeave, firstScanAfterCutoff, rawCheckOut) > 0 ? 'late' : 'present';
       } else if (partialLeave && (partialLeave.coverage === 'partial' || partialLeave.coverage === 'am') && status === 'late' && checkIn) {
         // 2026-08-07: 'partial' coverage never got the automatic clearing 'am' has -- a check-in
         // at/before the leave's own end time (not the standard start) should not read as late.
         const [ch, cm] = checkIn.split(':').map(Number);
-        if (ch * 60 + cm <= lateReferenceMin({ partialLeave }, _stdStartMin2)) status = 'present';
+        if (lateAfterLeaveMin(lateReferenceMin({ partialLeave }, _stdStartMin2), ch * 60 + cm) <= 0) status = 'present';
       }
     }
 
@@ -13576,15 +13615,14 @@ function showDashPeriodDetail(kind) {
       </tr>`);
   } else if (kind === 'late') {
     headers = TH(L('Date', 'วันที่'), c) + THC(L('Check In', 'เวลาเข้า'), c) + THC(L('How Late', 'สายเท่าไหร่'), c);
-    const lateDays = days.filter(d => d.status === 'late' && d.checkIn);
+    const lateDays = days.filter(d => d.status === 'late' && lateArrivalTime(d));
     let totalMin = 0;
     rows = lateDays.map(d => {
-      const [h, m] = d.checkIn.split(':').map(Number);
-      const lateMin = Math.max(0, h * 60 + m - lateReferenceMin(d, STD_START_MIN));
+      const lateMin = dayLateMinutes(d, STD_START_MIN);
       totalMin += lateMin;
       return `<tr style="border-bottom:1px solid #f1f5f9">
         <td style="padding:9px 14px;font-weight:600">${fmtDate(new Date(d.date + 'T12:00:00'))}</td>
-        <td style="padding:9px 14px;text-align:center">${escapeHtml(d.checkIn)}</td>
+        <td style="padding:9px 14px;text-align:center">${escapeHtml(lateArrivalTime(d))}</td>
         <td style="padding:9px 14px;text-align:center;color:#dc2626;font-weight:700">${fmtLate(lateMin)}</td>
       </tr>`;
     });
@@ -15390,12 +15428,9 @@ function computeReportPeriodStats(u, start, end, periodIndex) {
 
   const isDriverRow = u.role === 'driver';
   const STD_START_MIN = (APP_SETTINGS.workSchedule?.standardStartHour ?? 8) * 60 + (APP_SETTINGS.workSchedule?.standardStartMinute ?? 30);
-  const lateDaysArr = isDriverRow ? [] : days.filter(d => d.status === 'late' && d.checkIn);
+  const lateDaysArr = isDriverRow ? [] : days.filter(d => d.status === 'late' && lateArrivalTime(d));
   const lateCount = lateDaysArr.length;
-  const lateMin = lateDaysArr.reduce((s, d) => {
-    const [h, m] = d.checkIn.split(':').map(Number);
-    return s + Math.max(0, h * 60 + m - lateReferenceMin(d, STD_START_MIN));
-  }, 0);
+  const lateMin = lateDaysArr.reduce((s, d) => s + dayLateMinutes(d, STD_START_MIN), 0);
 
   const annual  = days.filter(d => d.status === 'leave-annual').length;
   const sick    = days.filter(d => d.status === 'leave-sick').length;
@@ -16114,12 +16149,12 @@ function buildReportDetailTables(u, days, startStr, endStr, paid) {
 
   let html = '';
 
-  const lateDays = isDriverU ? [] : days.filter(d=>d.status==='late'&&d.checkIn);
+  const lateDays = isDriverU ? [] : days.filter(d=>d.status==='late'&&lateArrivalTime(d));
   if (lateDays.length>0) {
-    const totalMin=lateDays.reduce((s,d)=>{const[h,m]=d.checkIn.split(':').map(Number);return s+Math.max(0,h*60+m-lateReferenceMin(d, STD_START_MIN));},0);
+    const totalMin=lateDays.reduce((s,d)=>s+dayLateMinutes(d, STD_START_MIN),0);
     html+=`<div style="padding:10px 16px 6px;font-weight:700;font-size:13px;color:#991b1b;background:#fef2f2;border-top:2px solid #e2e8f0;border-bottom:1px solid #fecaca">🕐 ${L('Late','มาสาย')} — ${lateDays.length} ${L('times','ครั้ง')}</div>
     <table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr style="background:#fef9f9">${TH(L('Date','วันที่'),'#fecaca')}${THC(L('Check In','เวลาเข้า'),'#fecaca')}${THC(L('How Late','สายเท่าไหร่'),'#fecaca')}</tr></thead>
-    <tbody>${lateDays.map(d=>{const[h,m]=d.checkIn.split(':').map(Number);const lateMin=Math.max(0,h*60+m-lateReferenceMin(d, STD_START_MIN));return`<tr style="border-bottom:1px solid #f1f5f9"><td style="padding:9px 14px;font-weight:600">${fmtDate(new Date(d.date+'T12:00:00'))}</td><td style="padding:9px 14px;text-align:center">${escapeHtml(d.checkIn)}</td><td style="padding:9px 14px;text-align:center;color:#dc2626;font-weight:700">${fmtLate(lateMin)}</td></tr>`;}).join('')}</tbody>
+    <tbody>${lateDays.map(d=>{const lateMin=dayLateMinutes(d, STD_START_MIN);return`<tr style="border-bottom:1px solid #f1f5f9"><td style="padding:9px 14px;font-weight:600">${fmtDate(new Date(d.date+'T12:00:00'))}</td><td style="padding:9px 14px;text-align:center">${escapeHtml(lateArrivalTime(d))}</td><td style="padding:9px 14px;text-align:center;color:#dc2626;font-weight:700">${fmtLate(lateMin)}</td></tr>`;}).join('')}</tbody>
     <tfoot><tr style="background:#fef2f2"><td colspan="2" style="padding:8px 14px;font-weight:700;color:#991b1b">${L('Total','รวม')}</td><td style="padding:8px 14px;text-align:center;font-weight:700;color:#dc2626">${fmtLate(totalMin)}</td></tr></tfoot></table>`;
   }
 
@@ -16183,7 +16218,7 @@ function showReportDetail(userId) {
   const canPersonalCarRpt = isAllowanceEligible(APP_SETTINGS.allowanceEligibility, u.role, 'personalCar') && u.personalCarEligible === true;
   const isDriverU = u.role === 'driver';
   const work      = days.filter(d => d.status==='present'||d.status==='late'||d.status==='not-clocked-in' || d.status === 'abroad').length;
-  const lateCount = isDriverU ? 0 : days.filter(d => d.status==='late' && d.checkIn).length;
+  const lateCount = isDriverU ? 0 : days.filter(d => d.status==='late' && lateArrivalTime(d)).length;
   const annual    = days.filter(d => d.status==='leave-annual').length;
   const sick      = days.filter(d => d.status==='leave-sick').length;
   // 2026-10-28: ตามสลิป · ด่านสิทธิ์อยู่ในตัวฟังก์ชันแล้ว จึงไม่ต้อง canUpcountryRpt อีก
@@ -24479,12 +24514,12 @@ function showAttendanceDetail(date) {
   // Late minutes (hours + minutes, matching fmtLate() convention used in reports)
   const lateMinEl = document.getElementById('att-detail-late-min');
   const fmtLate = min => currentLang === 'ja' ? (min < 60 ? `${min}分` : `${Math.floor(min/60)}時間${min%60}分`) : (min < 60 ? L(`${min}m`, `${min} น.`) : L(`${Math.floor(min/60)}h ${min%60}m`, `${Math.floor(min/60)} ชม. ${min%60} น.`));
-  if (row.status === 'late' && row.checkIn) {
+  if (row.status === 'late' && lateArrivalTime(row)) {
     const STD_START_MIN = (APP_SETTINGS.workSchedule?.standardStartHour ?? 8) * 60 + (APP_SETTINGS.workSchedule?.standardStartMinute ?? 30);
-    const [h, m] = row.checkIn.split(':').map(Number);
     // 2026-08-06: measured from lateReferenceMin(), not always STD_START_MIN — a day with an
     // approved partial-morning leave counts lateness from the leave's end, not the standard start.
-    const lateMin = Math.max(0, (h * 60 + m) - lateReferenceMin(row, STD_START_MIN));
+    // 2026-12-23: ผ่าน dayLateMinutes() -- ไม่นับพักเที่ยง และใช้สแกนแรกหลังตัดเป็นเวลากลับของใบลาครึ่งเช้า
+    const lateMin = dayLateMinutes(row, STD_START_MIN);
     lateMinEl.textContent = lateMin > 0 ? (currentLang === 'ja' ? `${fmtLate(lateMin)}遅刻` : L(`Late by ${fmtLate(lateMin)}`, `สาย ${fmtLate(lateMin)}`)) : '';
   } else {
     lateMinEl.textContent = '';
