@@ -70,7 +70,7 @@
 // is already bumped on every deploy that touches the front-end -- so this is the deploy round,
 // not a semantic version. The old code set a hardcoded 'v1.0.0' into `.sidebar-footer > div`,
 // an element that does not exist in index.html, so no version was ever actually displayed.
-const APP_BUILD = 227;
+const APP_BUILD = 229;
 function renderBuildLabel() {
   const el = document.getElementById('sidebar-build');
   if (el) el.textContent = 'Build ' + APP_BUILD;
@@ -4015,6 +4015,9 @@ function getPayDay(periodEnd) {
 // Earliest pay period the app has data for — hides older periods from all dropdowns so users
 // don't see empty/irrelevant periods for months before the system launched.
 const APP_FIRST_PERIOD_START = new Date(2026, 5, 21); // 21 June 2026
+// 2026-12-23 (เจ้าของ): รอบเงินเดือนที่ใช้จริงเริ่ม 21 ธ.ค. 2026 · หน้า Finalize และใบเงินเดือนเลือกรอบได้ตั้งแต่นี้เท่านั้น
+// (เงินเดือน 2026 บัญชีไม่ได้ใช้ ใช้แค่สถิติ) · ห้ามใช้แทน APP_FIRST_PERIOD_START ซึ่งผูกกับยอดยกวันลา/ยอดยกมา · หน้าเวลาทำงานยังดูรอบ 2026 ได้
+const PAYROLL_FIRST_PERIOD_START = new Date(2026, 11, 21);   // 21 Dec 2026
 
 // ===== APPROVAL ROUTING CONFIG =====
 // false = MD อนุมัติโดยตรง (Manager เห็นข้อมูลอย่างเดียว) ← นโยบายปัจจุบัน
@@ -9599,7 +9602,10 @@ function populatePayslipPeriodDropdown() {
   const sel = document.getElementById('payslip-period-select');
   if (!sel) return;
   sel.innerHTML = '';
-  getPeriodOptions(PAYSLIP_PERIOD_COUNT).forEach(opt => {
+  const payslipOpts = getPeriodOptions(PAYSLIP_PERIOD_COUNT).filter(opt => opt.start >= PAYROLL_FIRST_PERIOD_START);
+  // ดัชนีค้างจากรอบเก่า (เช่นมาจากหน้า Finalize/ลิงก์เก่า) ถอยกลับรอบปัจจุบัน ไม่ปล่อยให้เปิดรอบที่ไม่มีในรายการ
+  if (!payslipOpts.some(o => o.index === payslipPeriodIndex)) payslipPeriodIndex = 0;
+  payslipOpts.forEach(opt => {
     const o = document.createElement('option');
     o.value = opt.index;
     o.textContent = opt.index === 0 ? `${opt.label}  ${L('← Current', '← ปัจจุบัน')}` : opt.label;
@@ -27369,11 +27375,20 @@ async function mdApprovePayrollForEmployee(userId) {
   if (currentPage === 'payslip') renderPayslip();
 }
 
+// 2026-12-23 (เจ้าของ): เงินเดือนปี 2026 บัญชีไม่ได้ใช้เลย (ใช้แค่สถิติลา/ขาด/สาย/เบี้ยเลี้ยง นอกระบบ) ระบบจ่ายเงินเดือนจริงเริ่มรอบ
+// 21 ธ.ค. 2026 · หน้า Finalize จึงให้เลือกรอบตั้งแต่วันนี้เป็นต้นไปเท่านั้น รอบก่อนหน้าจะได้ไม่ค้างเป็น "ยังไม่ยืนยัน"
+// ไม่ลบข้อมูลใด และไม่แตะ APP_FIRST_PERIOD_START (ผูกกับยอดยกวันลา/ยอดยกมา) · ใบเงินเดือน/หน้าเวลาทำงานยังดูรอบ 2026 ได้
+function finalizePeriodOptions() {
+  return getPeriodOptions(12).filter(opt => opt.start >= PAYROLL_FIRST_PERIOD_START);
+}
 function syncFinalizePeriodDropdown() {
   const sel = document.getElementById('finalize-period-select');
   if (!sel) return;
+  const opts = finalizePeriodOptions();
+  // ดัชนีที่ค้างมาจากรอบเก่า (เช่น กดมาจากลิงก์/ค่าที่จำไว้) ถอยกลับมารอบปัจจุบัน ไม่ปล่อยให้เปิดรอบที่ไม่มีในรายการ
+  if (!opts.some(o => o.index === finalizeSelectedPeriodIndex)) finalizeSelectedPeriodIndex = 0;
   if (sel.children.length === 0) {
-    getPeriodOptions(12).forEach(opt => {
+    opts.forEach(opt => {
       const o = document.createElement('option');
       o.value = opt.index;
       o.textContent = opt.index === 0 ? `${opt.label}  ${L('← Current Period', '← รอบปัจจุบัน')}` : opt.label;
