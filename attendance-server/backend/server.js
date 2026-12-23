@@ -6170,7 +6170,7 @@ function isApprovalDelegationActiveForType(type) {
 // records the payroll engine reads, so a colleague's record must carry the NON-money fields of its own
 // type (OT hours, Upcountry places, holiday-work times, late-out time, early-morning tier, a time
 // correction's times). Still never sent to a colleague: reason / note / attachment (the 2026-08-13
-// decision above stands), anything money (personalCarRate, longDistanceAllowance). The approver NAME is sent (Leave Summary shows it).
+// decision above stands, EXCEPT personal-car's reason -- see its entry below), anything money (personalCarRate, longDistanceAllowance). The approver NAME is sent (Leave Summary shows it).
 // An ALLOW-list per type, not a deny-list: a field added to a record tomorrow stays private until
 // someone lists it here. Guard: tests/colleague-projection.test.js. WS broadcasts use this too, and
 // that socket is authenticated (handleWsConnection), so the wider shape reaches signed-in staff only.
@@ -6182,6 +6182,9 @@ const PUBLIC_LEAVE_TYPE_FIELDS = {
   'late-out': ['lateOutTime'],
   'early-morning': ['earlyMorningTier'],
   'time-correction': ['correctionField', 'originalTime', 'correctedTime'],
+  // 2026-12-23 (owner: "เห็นของเพื่อนร่วมงานด้วยว่าใช้รถส่วนตัวไปไหนมา"): the ONE reason colleagues may see --
+  // a personal-car request's reason says where the car went. Every other type's reason stays hidden (2026-08-13).
+  'personal-car': ['reason'],
 };
 function toPublicLeaveProjection(l) {
   const out = {};

@@ -61,8 +61,16 @@ test('ทุกประเภท: ไม่มีเหตุผล/ไฟล�
   ['annual', 'sick', 'business', 'upcountry', 'ot', 'holiday-work', 'late-out', 'early-morning', 'long-distance',
     'personal-car', 'time-correction', 'abroad', 'excused', 'clear-attachments'].forEach(t => {
     const out = ctx.leaf(rec(t, { locations: [{ name: 'A', time: '09:00' }], otHours: 2, lateOutTime: '20:00', earlyMorningTier: 2, distanceKm: 40 }));
-    FORBIDDEN.forEach(f => assert.ok(!(f in out), `${t}: ${f} หลุด`));
+    // 2026-12-23 (owner): personal-car's reason ("where did you go") is the one reason colleagues may see
+    FORBIDDEN.filter(f => !(t === 'personal-car' && f === 'reason')).forEach(f => assert.ok(!(f in out), `${t}: ${f} หลุด`));
   });
+});
+test('รถส่วนตัว: เพื่อนร่วมงานเห็นเหตุผล (ไปไหนมา) · ชนิดอื่นยังไม่เห็น · ยังไม่มีอัตราเงิน', () => {
+  const pc = ctx.leaf(rec('personal-car', { reason: 'ไปหาลูกค้า SIK ระยอง' }));
+  assert.strictEqual(pc.reason, 'ไปหาลูกค้า SIK ระยอง');
+  assert.ok(!('personalCarRate' in pc) && !('note' in pc) && !('attachment' in pc));
+  ['annual', 'sick', 'upcountry', 'late-out', 'long-distance', 'abroad'].forEach(t =>
+    assert.ok(!('reason' in ctx.leaf(rec(t))), `${t}: เหตุผลต้องยังซ่อน`));
 });
 test('ฟิลด์พื้นฐานยังมีครบ รวม timePart ของใบลาเก่าที่ไม่มี days', () => {
   const out = ctx.leaf(rec('sick', { timePart: '2 ชม.', hourlyStart: '08:30', hourlyEnd: '10:30' }));
