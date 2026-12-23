@@ -70,7 +70,7 @@
 // is already bumped on every deploy that touches the front-end -- so this is the deploy round,
 // not a semantic version. The old code set a hardcoded 'v1.0.0' into `.sidebar-footer > div`,
 // an element that does not exist in index.html, so no version was ever actually displayed.
-const APP_BUILD = 226;
+const APP_BUILD = 227;
 function renderBuildLabel() {
   const el = document.getElementById('sidebar-build');
   if (el) el.textContent = 'Build ' + APP_BUILD;
@@ -6207,12 +6207,16 @@ function renderArchivePage() {
 }
 
 // ===== 50 ทวิ YEAR DROPDOWN =====
+const TAWI50_FIRST_YEAR = 2027;   // เจ้าของตัดสิน 2026-12-23 · ปีแรกที่ใช้ 50 ทวิ จริง
 function populateTawi50YearDropdown() {
   const sel = document.getElementById('tawi50-year');
   if (!sel) return;
-  const curYear = new Date().getFullYear();
+  // 2026-12-23 (เจ้าของ): 50 ทวิ เริ่มใช้จริงปี 2027 -- งวดที่ 1 ของปี 2027 คือ 21 ธ.ค. 2026 (ตั้งชื่อรอบตามเดือนที่จบ)
+  // ปีก่อนหน้านั้นยังไม่ใช่ข้อมูลจริง จึงไม่ให้เลือก · ปีบนสุด = ปีของงวดปัจจุบัน (ตั้งแต่ 21 ธ.ค. จะเป็นปีถัดไปแล้ว)
+  // ไม่ใช่ปฏิทินวันนี้ ไม่งั้นช่วง 21-31 ธ.ค. 2026 จะไม่มีปีให้เลือกเลย
+  const curYear = Math.max(TAWI50_FIRST_YEAR, getPeriodBounds(0).end.getFullYear());
   sel.innerHTML = '';
-  for (let y = curYear; y >= curYear - 4; y--) {
+  for (let y = curYear; y >= TAWI50_FIRST_YEAR; y--) {
     const opt = document.createElement('option');
     opt.value = y;
     opt.textContent = `${y} (พ.ศ. ${y + 543})`;
