@@ -467,7 +467,8 @@ for (const side of ['server', 'client']) {
   test(`${label}: แก้เวลากลับ ต้องไม่ลบขาดช่วงเช้า`, () => {
     const r = day([A(), ret('10:55')], pm('17:35'));
     assert.strictEqual(r.absentMinutes, 90); assert.notStrictEqual(r.status, 'late');
-    assert.strictEqual(day([A(), ret('10:55')], null).absentMinutes, 420);
+    // 2026-12-25 (เจ้าของตัดสิน): เวลากลับอนุมัติแล้ว = อยู่ทำงานตั้งแต่นั้น ขาดเฉพาะ 08:30-10:00 (เดิมนับ 420)
+    assert.strictEqual(day([A(), ret('10:55')], null).absentMinutes, 90);
     assert.strictEqual(day([ret('10:55')], null).absentMinutes, 480);
   });
   test(`${label}: แก้เวลากลับก่อนใบจบ แล้วลืมสแกนออก ไม่เป็นขาด`, () => {
@@ -547,6 +548,17 @@ for (const side of ['server', 'client']) {
   test(`${side} เวลากลับใบเช้า: สแกนแรกหลังบ่าย => ไม่สาย ไม่ขาด`, () =>
     fine(day({ firstScanAfterCutoff: '13:05', checkOut: '17:35', doorScans: ['13:05', '17:35'], status: 'not-clocked-in' })));
   test(`${side} เวลากลับใบเช้า: ไม่มีสแกนเลย => ไม่ขาดเพิ่ม`, () => assert.strictEqual(day(null).absentMinutes, 0));
+}
+
+// ===== เจ้าของตัดสิน 2026-12-25: เวลากลับที่อนุมัติ = อยู่ทำงานตั้งแต่เวลานั้น แม้ทั้งวันไม่มีสแกน ช่วงก่อนใบลายังขาด =====
+for (const side of ['server', 'client']) {
+  const day = (start, end, back) => run(side, { user: U(), leaves: [
+    { id: nextId++, userId: 7, type: 'annual', status: 'approved', dateFrom: MON, dateTo: MON, days: 0, hourlyStart: start, hourlyEnd: end },
+    { id: nextId++, userId: 7, type: 'time-correction', status: 'approved', dateFrom: MON, dateTo: MON, correctionField: 'returnTime', correctedTime: back }], att: {} }, MON);
+  test(`${side} ไม่มีสแกน ลา 13:00-14:00 กลับ 13:50 => ขาดเฉพาะ 08:30-12:00`, () =>
+    assert.strictEqual(day('13:00', '14:00', '13:50').absentMinutes, 210));
+  test(`${side} ไม่มีสแกน ลา 10:00-11:00 กลับ 10:15 => ขาดเฉพาะ 08:30-10:00`, () =>
+    assert.strictEqual(day('10:00', '11:00', '10:15').absentMinutes, 90));
 }
 
 console.log(`\n${passed} passed`);

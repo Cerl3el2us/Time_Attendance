@@ -70,7 +70,7 @@
 // is already bumped on every deploy that touches the front-end -- so this is the deploy round,
 // not a semantic version. The old code set a hardcoded 'v1.0.0' into `.sidebar-footer > div`,
 // an element that does not exist in index.html, so no version was ever actually displayed.
-const APP_BUILD = 261;
+const APP_BUILD = 262;
 function renderBuildLabel() {
   const el = document.getElementById('sidebar-build');
   if (el) el.textContent = 'Build ' + APP_BUILD;
@@ -8356,7 +8356,7 @@ function mergeAdjacentHourlyLeaves(list, dateStr) {
 // dayLeaves = ใบ annual/sick/business ของวันนั้นหลัง mergeAdjacentHourlyLeaves · lastScanMin = นาทีของสแกนล่าสุด
 // (เวลาข้ามเที่ยงคืนต้องบวก 1440 มาก่อน) · คืน { absentMinutes, coveredAsFull }
 // DUAL-SYNC: เหมือนกันทุกตัวอักษรกับอีกไฟล์ · ยาม: tests/absence-hours.test.js
-function absenceForDay(dayLeaves, stdStartMin, hadScan, lastScanMin, firstScanMin, earliestMin) {
+function absenceForDay(dayLeaves, stdStartMin, hadScan, lastScanMin, firstScanMin, earliestMin, backMin) {
   const workDayMin = STD_END_MIN - stdStartMin - (LUNCH_END_MIN - LUNCH_START_MIN);
   const toMin = s => { const [h, m] = String(s).split(':').map(Number); return h * 60 + m; };
   // นาทีทำงานของช่วง [a, b) ตัดให้อยู่ในวันทำงานและไม่นับพักเที่ยง
@@ -8372,6 +8372,11 @@ function absenceForDay(dayLeaves, stdStartMin, hadScan, lastScanMin, firstScanMi
   const openMin = (a, b) => Math.max(0, workMin(a, b) - hourlyChains(own.filter(l => l !== short))
     .reduce((s, c) => s + workMin(Math.max(a, c.s), Math.min(b, c.e)), 0));
   const floor = short && !(lastScanMin >= toMin(short.hourlyEnd)) ? openMin(toMin(short.hourlyEnd), STD_END_MIN) : 0;
+  // 2026-12-25 (เจ้าของตัดสิน): ทั้งวันไม่มีสแกนแต่ใบ "เวลากลับจากลา" อนุมัติแล้ว = อยู่ทำงานตั้งแต่เวลานั้น ขาดเฉพาะช่วงก่อนใบลา
+  if (!hadScan && backMin != null) {
+    const at = hourlyChains(own).filter(c => c.s < backMin).pop();
+    if (at) return { absentMinutes: Math.max(floor, openMin(stdStartMin, at.s)), coveredAsFull: false };
+  }
   const leaves = own.map(l => (l.quotaShort ? { ...l, type: 'annual' } : l));
   const cover = leaves.map(l => leaveDayCoverage(l, l.dateFrom, stdStartMin));
   if (cover.includes('full')) return { absentMinutes: 0, coveredAsFull: false };
@@ -8675,7 +8680,7 @@ function generatePeriodDays(start, end, isCurrent, userId) {
     const _absCorrections = _approvedDay.filter(l => l.type === 'time-correction' && l.dateFrom === dateStr);
     // 2026-12-25 (รีวิว Opus): สแกนกลับก่อนเที่ยงไม่ถูกเก็บเป็น checkOut อยู่แค่ใน lastScan -- ไม่นับแล้วคนที่กลับมาจริงถูกหักว่าขาด
     const _absLastScan = (_ceRec && _ceRec.lastScan) || null;
-    // "เวลากลับจากลา" (returnTime) ไม่ใช่เวลาเข้า-ออก: ไม่พิสูจน์ว่ามาตอนเช้า ใช้เป็นหลักฐานว่า "กลับแล้ว" อย่างเดียว
+    // "เวลากลับจากลา" (returnTime) ไม่ใช่เวลาเข้า-ออก: ไม่พิสูจน์ว่ามาตอนเช้า ใช้เป็นหลักฐานว่า "กลับแล้ว/อยู่ทำงานตั้งแต่นั้น" อย่างเดียว
     const _absReturns = _absCorrections.filter(l => l.correctionField === 'returnTime').map(l => l.correctedTime);
     const _absClockFix = _absCorrections.filter(l => l.correctionField !== 'returnTime');
     const _absScanMins = [checkIn, firstScanAfterCutoff, checkOut, _absLastScan, ..._absClockFix.map(l => l.correctedTime)]
@@ -8689,7 +8694,8 @@ function generatePeriodDays(start, end, isCurrent, userId) {
       ? absenceForDay(_dayHourly, _absStd, !!(checkIn || checkOut || _absLastScan || _absClockFix.length),
         _absScanMins.length ? Math.max(..._absScanMins, ...returnedUntil(_dayHourly, _absStd, _absReturns, _ceRec && _ceRec.doorScans)) : null,
         _absReal.length ? Math.min(..._absReal) : (_absScanMins.length ? Math.min(..._absScanMins) : null),
-        _absScanMins.length ? Math.min(..._absScanMins) : null)
+        _absScanMins.length ? Math.min(..._absScanMins) : null,
+        _absReturns.length ? Math.min(..._absReturns.map(lateNightCheckoutMins)) : null)
       : { absentMinutes: 0, coveredAsFull: false };
 
     // Overlay approved DATA_LEAVES so approvals always appear regardless of attendanceLog state.
