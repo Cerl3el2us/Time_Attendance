@@ -30,7 +30,7 @@ function constLine(src, name) {
   return m[0];
 }
 const CONSTS = ['LUNCH_START_MIN', 'LUNCH_END_MIN', 'STD_END_MIN', 'HALFDAY_TOL_MIN', 'PM_HALFDAY_LATEST_START_MIN', 'BUSINESS_DAY_START_MINS'];
-const SHARED_FNS = ['leaveDayCoverage', 'mergeAdjacentHourlyLeaves', 'absenceForDay', 'absenceRulesOn', 'lateReferenceMin',
+const SHARED_FNS = ['midLeaveReturnLate', 'leaveDayCoverage', 'mergeAdjacentHourlyLeaves', 'absenceForDay', 'absenceRulesOn', 'lateReferenceMin',
   'lateNightCheckoutMins', 'isFullDayPersonalLeaveStatus', 'lateAfterLeaveMin', 'returnLateMinutes', 'generatePeriodDays'];
 const CLIENT_ONLY_FNS = ['lateArrivalTime', 'dayLateMinutes'];
 
@@ -268,6 +268,61 @@ for (const side of ['client', 'server']) {
     assert.strictEqual(f(630, 760), 90);      // 10:30 -> 12:40 (หัก 40 นาทีพักเที่ยง)
     assert.strictEqual(f(720, 750), 0);       // กลับกลางพักเที่ยง
     assert.strictEqual(f(720, 700), 0);       // มาก่อนลาจบ
+  });
+}
+
+// ===== เจ้าของตัดสิน 2026-12-25 (ข้อ ข ค ง) =====
+for (const side of ['server', 'client']) {
+  const label = `${side} 2026-12-25`;
+  const mk = (type, from, to) => ({ id: nextId++, userId: 7, type, status: 'approved', dateFrom: MON, dateTo: MON, days: 0, hourlyStart: from, hourlyEnd: to });
+  const day = (leaves, rec, user) => run(side, { user: user || U(), leaves, att: rec ? { [MON]: rec } : {} }, MON);
+  const after = first => ({ firstScanAfterCutoff: first, checkOut: '17:33', doorScans: [first, '17:33'], status: 'not-clocked-in' });
+  test(`${label}: ลา 08:30-11:30 กลับ 13:18 => สาย (48 นาที)`, () => {
+    const r = day([mk('annual', '08:30', '11:30')], after('13:18'));
+    assert.strictEqual(r.status, 'late');
+    if (side === 'client') assert.strictEqual(r.__lateMin, 48);
+  });
+  test(`${label}: ลา 08:30-11:30 สแกนครั้งเดียว 17:33 => ยังบอกไม่ได้ว่าสาย (คงเดิม)`, () => {
+    assert.strictEqual(day([mk('annual', '08:30', '11:30')], after('17:33')).status, 'not-clocked-in');
+  });
+  test(`${label}: ป่วย 08:30-10:00 + พักร้อน 10:00-12:00 ไม่สแกน => ขาดหลังเวลาลา 270`, () => {
+    const r = day([mk('sick', '08:30', '10:00'), mk('annual', '10:00', '12:00')]);
+    assert.strictEqual(r.absentMinutes, 270); assert.strictEqual(r.status, 'absent');
+  });
+  test(`${label}: พักร้อน 08:30-10:00 + ป่วย 10:00-12:00 ไม่สแกน => ไม่ขาด`, () => {
+    assert.strictEqual(day([mk('annual', '08:30', '10:00'), mk('sick', '10:00', '12:00')]).absentMinutes, 0);
+  });
+  test(`${label}: พักร้อน 08:30-10:30 + ป่วย 14:00-15:00 ไม่สแกน => ขาดเฉพาะช่องว่าง 150`, () => {
+    assert.strictEqual(day([mk('annual', '08:30', '10:30'), mk('sick', '14:00', '15:00')]).absentMinutes, 150);
+  });
+  test(`${label}: พักร้อน 10:00-11:00 เข้าครั้งแรก 10:40 ลืมสแกนออก => ไม่ขาด สาย 90`, () => {
+    const r = day([mk('annual', '10:00', '11:00')], { checkIn: '10:40', doorScans: ['10:40'], status: 'late' });
+    assert.strictEqual(r.absentMinutes, 0); assert.strictEqual(r.status, 'late');
+    if (side === 'client') assert.strictEqual(r.__lateMin, 90);
+  });
+  test(`${label}: เข้า 08:20 ออก 10:40 (ก่อนลาจบ) => ยังขาดหลังเวลาลา`, () => {
+    const r = day([mk('annual', '10:00', '11:00')], { checkIn: '08:20', lastScan: '10:40', doorScans: ['08:20', '10:40'], status: 'present' });
+    assert.strictEqual(r.absentMinutes, 330);
+  });
+  const back1130 = { checkIn: '08:30', lastScan: '11:30', doorScans: ['08:30', '11:30'], status: 'present' };
+  test(`${label}: ลา 10:00-11:00 สแกน 08:30 แล้ว 11:30 => สาย 30`, () => {
+    const r = day([mk('annual', '10:00', '11:00')], back1130);
+    assert.strictEqual(r.status, 'late'); assert.strictEqual(r.absentMinutes, 0);
+    if (side === 'client') assert.strictEqual(r.__lateMin, 30);
+  });
+  test(`${label}: กลับตรงเวลาแล้วสแกนอีกทีตอนพักเที่ยง/เย็น => ไม่สาย`, () => {
+    const l = [mk('annual', '10:00', '11:00')];
+    assert.strictEqual(day(l, { checkIn: '08:30', checkOut: '12:20', doorScans: ['08:30', '10:55', '11:45', '12:20'], status: 'present' }).status, 'present');
+    assert.strictEqual(day(l, { checkIn: '08:30', checkOut: '17:40', doorScans: ['08:30', '17:40'], status: 'present' }).status, 'present');
+  });
+  test(`${label}: คนขับไม่ถูกนับสายจากการกลับช้า`, () => {
+    assert.strictEqual(day([mk('annual', '10:00', '11:00')], back1130, U({ role: 'driver' })).status, 'present');
+  });
+  test(`${label}: ได้รับยกเว้นแล้ว => ไม่สาย ไม่มีนาทีสาย`, () => {
+    const exc = { id: nextId++, userId: 7, type: 'excused', status: 'approved', dateFrom: MON, dateTo: MON };
+    const r = day([mk('annual', '10:00', '11:00'), exc], back1130);
+    assert.strictEqual(r.status, 'present');
+    if (side === 'client') assert.strictEqual(r.__lateMin, 0);
   });
 }
 

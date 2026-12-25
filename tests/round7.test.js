@@ -218,6 +218,7 @@ const SAMPLE = {
     backDays: 2, keptFrom: '2027-11-08', keptTo: '2027-11-09', keptDays: 2 },
   'cf-expiry-reminder': { minutes: 780, expiryDate: '2027-11-30' },
   'cf-run-overdue': { year: 2026 },
+  'sick-leave-extended': { type: 'sick', date: '2027-11-02', end: '17:30', restored: false },
   'cf-manual-decision': { employeeName: 'Somchai', userId: 9, year: 2026, deactivatedAt: '2026-06-30T03:00:00.000Z' },
 };
 test('every server kind has a client renderer; texts differ per language; unknown kind -> generic', () => {
