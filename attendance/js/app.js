@@ -70,7 +70,7 @@
 // is already bumped on every deploy that touches the front-end -- so this is the deploy round,
 // not a semantic version. The old code set a hardcoded 'v1.0.0' into `.sidebar-footer > div`,
 // an element that does not exist in index.html, so no version was ever actually displayed.
-const APP_BUILD = 259;
+const APP_BUILD = 260;
 function renderBuildLabel() {
   const el = document.getElementById('sidebar-build');
   if (el) el.textContent = 'Build ' + APP_BUILD;
@@ -8265,14 +8265,12 @@ function hourlyChains(leaves) {
 // กลับก่อนใบจบ = ถือว่าอยู่ที่ทำงานตั้งแต่ใบจบ (ใช้แทนสแกนหลังใบลาในกติกาขาดงาน)
 // 2026-12-25 (เจ้าของตัดสิน): สแกนประตูหลังช่วงขาออก 15 นาทีและทันเวลากลับ นับเหมือนกัน -- ลืมสแกนออกไม่ใช่ขาด
 // DUAL-SYNC: app.js / server.js
-// ช่วง "ขาออก" หลังเวลาเริ่มลา (นาที) · 2026-12-25 (เจ้าของตัดสิน): ใบที่เริ่มช่วงพักเที่ยงแล้วสแกนออกไปพักก่อนแล้ว
-// (สแกนช่วง 11:45 ถึงเริ่มลาเป็นจำนวนคี่ = อยู่นอกออฟฟิศ) สแกนถัดไปคือการกลับ ไม่ต้องรอพ้น 15 นาที
+// 2026-12-25 (เจ้าของตัดสิน): สแกนนับว่า "กลับจากลา" เมื่ออยู่ไม่เกิน 30 นาทีก่อนลาจบ -- เร็วกว่านั้นอาจแค่แวะมาเอาของ
+// ถ้ากลับก่อนเป็นชั่วโมง พนักงานยื่นใบ "เวลากลับจากลา" เพื่อคืนชั่วโมงลา · ของเดิมเดาจากสแกนช่วงพักเที่ยง แต่คนส่วนใหญ่ไม่สแกนออกพัก
 // DUAL-SYNC: app.js / server.js
-function leaveExitWindow(passMins, startMin) {
-  if (startMin < LUNCH_START_MIN || startMin > LUNCH_END_MIN) return 15;
-  const first = Math.min(...(passMins || []));              // สแกนแรกของวันคือการมาถึง ไม่ใช่การออกไปพัก
-  const atLunch = new Set((passMins || []).filter(p => p > first && p >= LUNCH_START_MIN - 15 && p < startMin));
-  return atLunch.size % 2 === 1 ? -1 : 15;                  // -1: กลับตรงเวลาเริ่มลาพอดีก็นับ (ผู้เรียกใช้ >)
+function returnFromMin(startMin, endMin) {
+  const due = endMin >= LUNCH_START_MIN && endMin <= LUNCH_END_MIN ? LUNCH_START_MIN : endMin;
+  return Math.max(startMin + 1, due - 30);
 }
 
 function returnedUntil(dayLeaves, stdStartMin, returnTimes, doorScans) {
@@ -8283,7 +8281,7 @@ function returnedUntil(dayLeaves, stdStartMin, returnTimes, doorScans) {
     return c ? Math.max(r, c.e) : NaN;
   }).filter(Number.isFinite);
   const passes = (doorScans || []).map(lateNightCheckoutMins);
-  const onTime = chains.filter(c => passes.some(p => p > c.s + (passes.some(q => q < c.s) ? leaveExitWindow(passes, c.s) : -1)
+  const onTime = chains.filter(c => passes.some(p => p >= (passes.some(q => q < c.s) ? returnFromMin(c.s, c.e) : c.s)
     && p <= (c.e >= LUNCH_START_MIN && c.e <= LUNCH_END_MIN ? LUNCH_END_MIN : c.e))).map(c => c.e);
   return [...fixed, ...onTime];
 }
@@ -8309,8 +8307,8 @@ function midLeaveReturnLate(dayLeaves, stdStartMin, checkIn, doorScans, returnTi
     if (!prior && (Number.isFinite(inMin) || insideLeave || c !== lastEnded
       || (first < STD_END_MIN && chains.some(x => x !== c && x.s <= stdStartMin + HALFDAY_TOL_MIN)))) return;
     const due = e >= LUNCH_START_MIN && e <= LUNCH_END_MIN ? LUNCH_END_MIN : e;
-    // สแกนประตูใช้กติกา 15 นาที · เวลากลับที่อนุมัติแล้วคือการกลับเสมอ
-    const scan = passes.find(p => (!morning && prior ? p > s + leaveExitWindow(passes, s) : p >= s));
+    // สแกนประตูใช้กติกา 30 นาทีก่อนลาจบ · เวลากลับที่อนุมัติแล้วคือการกลับเสมอ
+    const scan = passes.find(p => p >= (!morning && prior ? returnFromMin(s, e) : s));
     const fixed = (returnTimes || []).map(toMin).sort((a, b) => a - b).find(p => p >= s);
     const back = fixed !== undefined && !(scan < fixed) ? fixed : scan;
     if (back > due) away.push([e, Math.min(back, STD_END_MIN)]);
@@ -16010,11 +16008,18 @@ function autoExtendNote(l) {
   return ` · ${currentLang === 'ja' ? `打刻がないため${from}から自動延長` : L(`auto-extended from ${from}, no scan`, `ระบบต่อจาก ${from} เพราะไม่มีสแกน`)}`;
 }
 
+// 2026-12-25 (เจ้าของสั่ง): ใบที่ถูกย่อเพราะกลับก่อนกำหนด บอกว่าเดิมจบกี่โมง ชั่วโมงที่เหลือคืนโควตาแล้ว
+function returnShortenNote(l) {
+  if (!l.returnShortened || !l.returnShortened.fromEnd || l.hourlyEnd === l.returnShortened.fromEnd) return '';
+  const from = escapeHtml(l.returnShortened.fromEnd);
+  return ` · ${currentLang === 'ja' ? `早く戻ったため${from}から短縮` : L(`returned early, shortened from ${from}`, `กลับก่อนกำหนด ย่อจาก ${from}`)}`;
+}
+
 function leaveSummaryDurationLabel(l) {
   const mins = leaveRecordMinutes(l);
   const dur = minToStr(mins);
   if (l.hourlyStart && l.hourlyEnd && !(l.days > 0)) {
-    return `${escapeHtml(l.hourlyStart)}–${escapeHtml(l.hourlyEnd)} (${dur})${autoExtendNote(l)}`;
+    return `${escapeHtml(l.hourlyStart)}–${escapeHtml(l.hourlyEnd)} (${dur})${autoExtendNote(l)}${returnShortenNote(l)}`;
   }
   return dur;
 }
@@ -17604,7 +17609,7 @@ function formatTimePart(l) {
     return (currentLang === 'ja'
       ? `${hs}–${he} (${h > 0 ? h+'時間' : ''}${m > 0 ? m+'分' : ''})`
       : L(`${hs}–${he} (${h > 0 ? h+'h' : ''}${m > 0 ? m+'m' : ''})`,
-          `${hs}–${he} (${h > 0 ? h+'ชม.' : ''}${m > 0 ? m+'น.' : ''})`)) + autoExtendNote(l);
+          `${hs}–${he} (${h > 0 ? h+'ชม.' : ''}${m > 0 ? m+'น.' : ''})`)) + autoExtendNote(l) + returnShortenNote(l);
   }
   if (l.type === 'late-out' && l.lateOutTime) {
     // 2026-09-24: before-05:30 counts as after midnight (+24h), like lateNightPoints.
@@ -23713,8 +23718,8 @@ function isMidDayLeaveStart(hhmm) {
 // ปุ่ม "เวลากลับจากลา" มีเฉพาะวันที่เจ้าของข้อมูลมีใบลารายชั่วโมง (อนุมัติหรือรออนุมัติ)
 function refreshReturnButton(date, uid) {
   const spans = DATA_LEAVES.filter(l => l.userId === uid && l.hourlyStart && l.hourlyEnd && l.dateFrom === date
-    && ['annual','sick','business'].includes(l.type) && (l.status === 'approved' || String(l.status).startsWith('pending'))
-    && isMidDayLeaveStart(l.hourlyStart))
+    && ['annual','sick','business'].includes(l.type) && (l.status === 'approved' || String(l.status).startsWith('pending')))
+    // 2026-12-25 (เจ้าของตัดสิน): ใบช่วงเช้ามีปุ่มด้วย เพราะใบเวลากลับใช้คืนชั่วโมงลา
     .sort((a, b) => a.hourlyStart.localeCompare(b.hourlyStart));
   document.getElementById('tc-btn-return').style.display = spans.length ? '' : 'none';
   document.getElementById('tc-current-return').textContent = spans.map(l => `${l.hourlyStart}–${l.hourlyEnd}`).join(', ');

@@ -20,7 +20,7 @@ const ctx = {};
 vm.createContext(ctx);
 const FROM = /^const SICK_EXTEND_FROM = [^;]+;/m.exec(SRC);
 vm.runInContext([FROM ? FROM[0] : '', 'const BUSINESS_DAY_START_MINS = 330;',
-  extract('lateNightCheckoutMins'), extract('hourlyChains'), 'const LUNCH_START_MIN = 720, LUNCH_END_MIN = 780;', extract('leaveExitWindow'), extract('planSickExtensions')].join('\n') + '\nthis.plan = planSickExtensions;', ctx);
+  extract('lateNightCheckoutMins'), extract('hourlyChains'), 'const LUNCH_START_MIN = 720, LUNCH_END_MIN = 780;', extract('returnFromMin'), extract('planSickExtensions')].join('\n') + '\nthis.plan = planSickExtensions;', ctx);
 
 const D = '2027-01-04';                       // จันทร์
 let id = 1;
@@ -43,8 +43,14 @@ test('สแกนเข้าช่วงพักร้อนแล้วห�
 test('ลากิจก็เหมือนกัน', () => { const l = [lv('annual', '08:30', '10:30'), lv('business', '10:30', '12:00')]; assert.deepStrictEqual(plan(l, null), ext(l)); });
 test('สแกนกลับหลังใบป่วย => ไม่ต่อ', () => assert.deepStrictEqual(plan(base(), { checkOut: '13:10' }), []));
 test('สแกนครั้งแรกอยู่ในช่วงใบป่วย = มาแล้ว => ไม่ต่อ', () => assert.deepStrictEqual(plan(base(), { checkIn: '11:00' }), []));
-test('ป่วยอย่างเดียว / พักร้อนเป็นใบหลัง => ไม่ต่อ', () => {
-  assert.deepStrictEqual(plan([lv('sick', '10:30', '12:00')], null), []);
+// 2026-12-25 (เจ้าของตัดสิน): "ครอบให้ แต่ต้องไปหักโควตาเพิ่ม" -- ไม่ต้องมีใบพักร้อนอยู่ก่อน
+test('ป่วย/กิจใบเดียว ไม่กลับ => ต่อใบและหักโควตา', () => {
+  for (const type of ['sick', 'business']) {
+    const l = [lv(type, '13:00', '14:00')];
+    assert.deepStrictEqual(plan(l, { checkIn: '08:20', lastScan: '12:05', doorScans: ['08:20', '12:05'] }), [{ id: l[0].id, action: 'extend' }]);
+  }
+});
+test('พักร้อนเป็นใบหลัง => ไม่ต่อ', () => {
   assert.deepStrictEqual(plan([lv('sick', '08:30', '10:30'), lv('annual', '10:30', '12:00')], null), []);
 });
 test('ใบป่วยถึง 17:30 อยู่แล้ว / ยังรออนุมัติ => ไม่ต่อ', () => {
@@ -128,9 +134,9 @@ test('ขาออกของใบลาช่วงสายไม่ถื�
   const l = [lv('annual', '10:00', '11:00'), lv('sick', '14:00', '15:00')];
   assert.deepStrictEqual(plan(l, { checkIn: '08:20', lastScan: '10:01' }), ext(l));
 });
-test('สแกนออกภายใน 15 นาทีแรกของใบป่วย => ยังต่อ · หลังจากนั้นถือว่ากลับมา', () => {
-  const l = base(); assert.deepStrictEqual(plan(l, { checkIn: '08:20', lastScan: '10:44' }), ext(l));
-  assert.deepStrictEqual(plan(base(), { checkIn: '08:20', lastScan: '10:46' }), []);
+test('สแกนก่อนลาจบเกิน 30 นาที => ยังต่อ · ภายใน 30 นาทีถือว่ากลับมา', () => {
+  const l = base(); assert.deepStrictEqual(plan(l, { checkIn: '08:20', lastScan: '11:29' }), ext(l));
+  assert.deepStrictEqual(plan(base(), { checkIn: '08:20', lastScan: '11:30' }), []);
 });
 test('แก้ "เวลากลับ" ของใบพักร้อนเช้า ไม่ยกเลิกการต่อใบป่วยบ่าย · เวลาหลังเริ่มลาป่วยยกเลิก', () => {
   const tc = t => ({ id: id++, userId: 7, type: 'time-correction', status: 'approved', dateFrom: D, dateTo: D, correctionField: 'returnTime', correctedTime: t });
@@ -138,10 +144,10 @@ test('แก้ "เวลากลับ" ของใบพักร้อน�
   assert.deepStrictEqual(plan([...l, tc('10:25')], { checkIn: '10:25', lastScan: '14:02' }), ext(l));
   assert.deepStrictEqual(plan([...l, tc('14:55')], { checkIn: '10:25', lastScan: '14:02' }), []);
 });
-test('ลาป่วย 13:00 ออกพักเที่ยงแล้วกลับ 13:10 => ถือว่ากลับมา ไม่ต่อใบ', () => {
+test('ลาป่วย 13:00-14:00 สแกน 13:10 อาจแค่แวะเอาของ => ต่อ · 13:30 ถือว่ากลับมา', () => {
   const l = [lv('annual', '08:30', '10:30'), lv('sick', '13:00', '14:00')];
-  assert.deepStrictEqual(plan(l, { checkIn: '10:25', lastScan: '13:10', doorScans: ['10:25', '12:05', '13:10'] }), []);
-  assert.deepStrictEqual(plan(l, { checkIn: '10:25', lastScan: '13:10', doorScans: ['10:25', '13:10'] }), ext(l));
+  assert.deepStrictEqual(plan(l, { checkIn: '10:25', lastScan: '13:10', doorScans: ['10:25', '12:05', '13:10'] }), ext(l));
+  assert.deepStrictEqual(plan(l, { checkIn: '10:25', lastScan: '13:30', doorScans: ['10:25', '13:30'] }), []);
 });
 test('ใบที่โควตาไม่พอ (quotaShort) ถูกลองต่อเพิ่มใหม่ และคืนได้เมื่อมีสแกนกลับ', () => {
   const l = [lv('annual', '08:30', '10:30'), lv('sick', '10:30', '12:00', { quotaShort: true })];
