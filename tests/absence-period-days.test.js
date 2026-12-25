@@ -300,9 +300,9 @@ for (const side of ['server', 'client']) {
     assert.strictEqual(r.absentMinutes, 0); assert.strictEqual(r.status, 'late');
     if (side === 'client') assert.strictEqual(r.__lateMin, 90);
   });
-  test(`${label}: เข้า 08:20 ออก 10:40 (ก่อนลาจบ) => ยังขาดหลังเวลาลา`, () => {
+  test(`${label}: เข้า 08:20 กลับ 10:40 ก่อนลาจบ แล้วลืมสแกนออก => ไม่ขาด (เจ้าของตัดสิน 2026-12-25)`, () => {
     const r = day([mk('annual', '10:00', '11:00')], { checkIn: '08:20', lastScan: '10:40', doorScans: ['08:20', '10:40'], status: 'present' });
-    assert.strictEqual(r.absentMinutes, 330);
+    assert.strictEqual(r.absentMinutes, 0);
   });
   const back1130 = { checkIn: '08:30', lastScan: '11:30', doorScans: ['08:30', '11:30'], status: 'present' };
   test(`${label}: ลา 10:00-11:00 สแกน 08:30 แล้ว 11:30 => สาย 30`, () => {
@@ -349,7 +349,7 @@ for (const side of ['server', 'client']) {
   });
   test(`${label}: ลาบ่าย มาครั้งแรกบ่าย แต่ได้แก้เวลาเข้าเป็น 08:30 แล้ว => ไม่ขาดช่วงเช้า`, () => {
     const fix = { id: nextId++, userId: 7, type: 'time-correction', status: 'approved', dateFrom: MON, dateTo: MON, correctionField: 'checkIn', correctedTime: '08:30' };
-    assert.strictEqual(day([mk('annual', '14:00', '15:00'), fix], pm('14:30')).absentMinutes, 150);   // เหลือเฉพาะหลังลาตามกติกาเดิม ช่วงเช้าไม่นับ
+    assert.strictEqual(day([mk('annual', '14:00', '15:00'), fix], pm('14:30')).absentMinutes, 0);   // กลับทันเวลา ลืมสแกนออกไม่ใช่ขาด · เหลือเฉพาะหลังลาตามกติกาเดิม ช่วงเช้าไม่นับ
   });
   test(`${label}: ใบช่วงสายต่อกัน กลับตรงเวลาไม่ใช่สาย`, () => {
     const rec = t => ({ checkIn: '08:30', lastScan: t, doorScans: ['08:30', t], status: 'present' });
@@ -490,6 +490,14 @@ for (const side of ['server', 'client']) {
     for (const t of [[ret('10:55'), ret('14:55')], [ret('14:55'), ret('10:55')]]) {
       assert.strictEqual(day([...l(), ...t], scans('08:20', '17:35')).status, 'present');
     }
+  });
+  // เจ้าของตัดสิน 2026-12-25: สแกนกลับทันเวลาแล้วลืมสแกนออก ไม่นับขาด
+  test(`${label}: กลับตรงเวลาแล้วลืมสแกนออก => ไม่ขาด ไม่สาย`, () => {
+    const rec = (...t) => ({ checkIn: t[0], lastScan: t[t.length - 1], doorScans: t, status: 'present' });
+    const r = day([mk('annual', '14:00', '15:00')], rec('08:20', '14:01', '14:55'));
+    assert.strictEqual(r.absentMinutes, 0); assert.strictEqual(r.status, 'present');
+    assert.strictEqual(day([mk('annual', '10:00', '12:00')], rec('08:20', '10:01', '12:50')).absentMinutes, 0);
+    assert.strictEqual(day([mk('annual', '14:00', '15:00')], rec('08:20', '14:05')).absentMinutes, 150);   // ขาออก ยังขาด
   });
   test(`${label}: ลา 10:00-12:00 สแกนกลับ 13:00 ไม่สาย · 13:10 สาย 10`, () => {
     const l = () => [mk('annual', '10:00', '12:00')];

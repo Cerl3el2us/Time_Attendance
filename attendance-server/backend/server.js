@@ -11724,14 +11724,19 @@ function hourlyChains(leaves) {
 // นาทีที่มีใบลาอื่นครอบไม่นับ และช่วงที่ทับกันนับครั้งเดียว
 // DUAL-SYNC: เหมือนกันทุกตัวอักษรกับอีกไฟล์
 // กลับก่อนใบจบ = ถือว่าอยู่ที่ทำงานตั้งแต่ใบจบ (ใช้แทนสแกนหลังใบลาในกติกาขาดงาน)
+// 2026-12-25 (เจ้าของตัดสิน): สแกนประตูหลังช่วงขาออก 15 นาทีและทันเวลากลับ นับเหมือนกัน -- ลืมสแกนออกไม่ใช่ขาด
 // DUAL-SYNC: app.js / server.js
-function returnedUntil(dayLeaves, stdStartMin, returnTimes) {
-  const chains = hourlyChains(dayLeaves || []);
-  return (returnTimes || []).map(t => {
+function returnedUntil(dayLeaves, stdStartMin, returnTimes, doorScans) {
+  const chains = hourlyChains(dayLeaves || []).filter(c => c.s > stdStartMin + HALFDAY_TOL_MIN);
+  const fixed = (returnTimes || []).map(t => {
     const r = lateNightCheckoutMins(t);
-    const c = chains.filter(x => x.s <= r && x.s > stdStartMin + HALFDAY_TOL_MIN).pop();
+    const c = chains.filter(x => x.s <= r).pop();
     return c ? Math.max(r, c.e) : NaN;
   }).filter(Number.isFinite);
+  const passes = (doorScans || []).map(lateNightCheckoutMins);
+  const onTime = chains.filter(c => passes.some(p => p > c.s + 15
+    && p <= (c.e >= LUNCH_START_MIN && c.e <= LUNCH_END_MIN ? LUNCH_END_MIN : c.e))).map(c => c.e);
+  return [...fixed, ...onTime];
 }
 
 function returnTimeHasLeave(leaves, userId, date, time) {
@@ -12064,7 +12069,7 @@ function generatePeriodDays(start, end, isCurrent, user, attLog, leaves, appSett
     const _abs = _absEligible
       // ส่งใบดิบ (ไม่ต่อใบ) เพราะต้องรู้ประเภทของแต่ละใบ
       ? absenceForDay(_dayHourly, _absStd, !!(checkIn || checkOut || _absLastScan || _absClockFix.length),
-        _absScanMins.length ? Math.max(..._absScanMins, ...returnedUntil(_dayHourly, _absStd, _absReturns)) : null,
+        _absScanMins.length ? Math.max(..._absScanMins, ...returnedUntil(_dayHourly, _absStd, _absReturns, _ceRec && _ceRec.doorScans)) : null,
         _absReal.length ? Math.min(..._absReal) : (_absScanMins.length ? Math.min(..._absScanMins) : null),
         _absScanMins.length ? Math.min(..._absScanMins) : null)
       : { absentMinutes: 0, coveredAsFull: false };
