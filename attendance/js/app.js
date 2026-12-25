@@ -70,7 +70,7 @@
 // is already bumped on every deploy that touches the front-end -- so this is the deploy round,
 // not a semantic version. The old code set a hardcoded 'v1.0.0' into `.sidebar-footer > div`,
 // an element that does not exist in index.html, so no version was ever actually displayed.
-const APP_BUILD = 244;
+const APP_BUILD = 245;
 function renderBuildLabel() {
   const el = document.getElementById('sidebar-build');
   if (el) el.textContent = 'Build ' + APP_BUILD;
@@ -28538,6 +28538,32 @@ if (typeof window !== 'undefined') {
   });
 }
 
+// 2026-12-25 (เจ้าของสั่ง): เครื่องสแกน/NAS ล่มทั้งวัน = ทุกคนที่ไม่มีใบลาถูกหัก 8 ชม. ส่วนอีเมลเตือนถูกงด
+// บัญชีจึงต้องเห็นวันนั้นก่อนปิดเงินเดือน · เตือนอย่างเดียว สูตรเงินไม่เปลี่ยน ไม่ยกเว้นอัตโนมัติ
+// เกณฑ์เดียวกับ runAbsenceReminders() ใน server.js: คนที่ตรวจ >= 3 และขาดทุกคน
+function companyNoScanDates(start, end, periodIndex) {
+  const today = businessDateStr();
+  const seen = {}, absent = {};
+  DATA_USERS.filter(u => isActiveEmployee(u) && u.role !== 'md' && u.isObserver !== true
+    && !finalizeData[getMdApprovalKey(start, u.id)]?.approved).forEach(u => {
+    generatePeriodDays(start, end, periodIndex === 0, u.id).forEach(d => {
+      if (d.date >= today || !['present', 'late', 'absent', 'not-clocked-in'].includes(d.status)) return;
+      seen[d.date] = (seen[d.date] || 0) + 1;
+      if ((d.absentMinutes || 0) > 0) absent[d.date] = (absent[d.date] || 0) + 1;
+    });
+  });
+  return Object.keys(seen).filter(d => seen[d] >= 3 && absent[d] === seen[d]).sort();
+}
+function renderNoScanWarning(start, end, periodIndex) {
+  const el = document.getElementById('finalize-noscan-warning');
+  if (!el) return;
+  const dates = companyNoScanDates(start, end, periodIndex).map(fmtDateShort).join(', ');
+  el.innerHTML = !dates ? '' : `<div class="alert alert-warning">⚠️ ${currentLang === 'ja'
+    ? `${dates} は全社で打刻がありません。給与を確定する前に確認してください（打刻機の故障の可能性があります）`
+    : L(`No face scans from anyone on ${dates}. Check before finalizing payroll (the scanner may have been down).`,
+        `วันที่ ${dates} ไม่มีสแกนทั้งบริษัท กรุณาตรวจสอบก่อนปิดเงินเดือน (เครื่องสแกนอาจล่ม)`)}</div>`;
+}
+
 async function renderFinalize() {
   await loadFinalizeData();
   syncFinalizePeriodDropdown();
@@ -28553,6 +28579,7 @@ async function renderFinalize() {
   if (_fi('fin-th-status')) _fi('fin-th-status').textContent = t('fin_status');
   if (_fi('fin-th-md-approval')) _fi('fin-th-md-approval').textContent = L('Managing Director Approval Payroll', 'Managing Director อนุมัติ Payroll');
   const { start, end } = getPeriodBounds(finalizeSelectedPeriodIndex);
+  renderNoScanWarning(start, end, finalizeSelectedPeriodIndex);
 
   // MD approval banner — approval is per-employee now, so this is a summary count, not a
   // single period-level flag. Per-employee status shows in the table's MD Approval column below.
