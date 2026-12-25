@@ -70,7 +70,7 @@
 // is already bumped on every deploy that touches the front-end -- so this is the deploy round,
 // not a semantic version. The old code set a hardcoded 'v1.0.0' into `.sidebar-footer > div`,
 // an element that does not exist in index.html, so no version was ever actually displayed.
-const APP_BUILD = 262;
+const APP_BUILD = 263;
 function renderBuildLabel() {
   const el = document.getElementById('sidebar-build');
   if (el) el.textContent = 'Build ' + APP_BUILD;
@@ -4196,8 +4196,18 @@ const STATUS_TO_ROLE = { pending: 'manager', 'pending-accounting': 'accounting',
 // out-of-date version. Use this instead of `l.type` wherever a leave record's type feeds into
 // isMyTurnOrDelegate()/getApprovalRoute()-style routing logic.
 function effectiveRouteType(l) {
+  if (l.type === 'time-correction' && l.correctionField === 'returnTime' && l.returnLeaveType) return l.returnLeaveType;
   if (l.type !== 'ot') return l.type;
   return (l.isDriverOT || DATA_USERS.find(u => u.id === l.userId)?.role === 'driver') ? 'driver-ot' : 'ot';
+}
+
+// 2026-12-25 (เจ้าของสั่ง): ใบ "เวลากลับจากลา" เดินตามสายอนุมัติของใบลาที่ครอบเวลากลับ (ใบที่เริ่มทีหลังสุดก่อนเวลานั้น)
+// DUAL-SYNC: เหมือนกันทั้ง app.js และ server.js
+function returnLeaveTypeOf(leaves, userId, date, time) {
+  const hit = (leaves || []).filter(l => l.userId == userId && l.dateFrom === date && l.hourlyStart && ['annual', 'sick', 'business'].includes(l.type)
+    && (l.status === 'approved' || String(l.status).startsWith('pending')) && String(time) > l.hourlyStart)
+    .sort((a, b) => a.hourlyStart.localeCompare(b.hourlyStart)).pop();
+  return hit ? hit.type : undefined;
 }
 
 // Normalizes a routing value to an array — tolerates the old boolean format
@@ -14119,7 +14129,7 @@ function openMyRequestsModal() {
       // that disagree with what actually happened (e.g. a green "✅ Manager" checkmark for a step
       // that was never in that request's real route).
       approvalRoute: l.approvalRoute,
-      routeType:   (l.type === 'ot' && (l.isDriverOT || DATA_USERS.find(u => u.id === l.userId)?.role === 'driver')) ? 'driver-ot' : l.type,
+      routeType:   effectiveRouteType(l),
       status:      l.status,
       approver:    l.approver || null,
       note:        l.note || '',
@@ -18220,7 +18230,7 @@ function buildApprovalCard(l, role) {
   const attachLine = l.attachment
     ? `<div onclick="event.stopPropagation()" style="font-size:13px;margin-top:4px">📎 ${buildAttachmentLinkHtml(l)}</div>`
     : '';
-  const _routeType = l.type === 'ot' ? ((l.isDriverOT || DATA_USERS.find(u => u.id === l.userId)?.role === 'driver') ? 'driver-ot' : 'ot') : l.type;
+  const _routeType = effectiveRouteType(l);
   const isPendingForMe = isMyTurnNow(l, _routeType);
   const approveLabel = l.type === 'time-correction' ? L('✅ Approve + Save Time', '✅ อนุมัติ + บันทึกเวลา') : L('✅ Approve', '✅ อนุมัติ');
   const actionHtml = isPendingForMe
@@ -23711,16 +23721,19 @@ function openTimeCorrectionModal(date, checkIn, checkOut) {
   // configurable, same as every other type, NOT a fixed MD-only rule): was hardcoded to always
   // name "Managing Director" regardless of what ⚙️ Approval Settings actually routes it to.
   // Interpolated JA needs its own explicit branch, same reasoning as approvalRouteNoteText().
-  const _tcRoleLabel = { manager: L('Manager','Manager'), accounting: L('Accounting','Accounting'), md: L('Managing Director','Managing Director') };
-  const _tcApprover = _tcRoleLabel[getApprovalRoute('time-correction')[0]] || getApprovalRoute('time-correction')[0];
-  const banner = document.getElementById('tc-warning-banner');
-  banner.className = 'alert alert-warning';
-  banner.innerHTML = currentLang === 'ja'
-    ? `⚠️ 勤怠修正は<strong>${_tcApprover}</strong>の承認が必要です`
-    : L(`⚠️ Time corrections must be approved by <strong>${_tcApprover}</strong>`, `⚠️ การแก้ไขเวลาต้องได้รับการอนุมัติจาก <strong>${_tcApprover}</strong>`);
+  if (typeof showTcApproverBanner === 'function') showTcApproverBanner('time-correction');
   document.getElementById('tc-employee-line').style.display = 'none';
   document.getElementById('tc-submit-btn').textContent = L('📤 Submit Request', '📤 ยื่นคำร้อง');
   document.getElementById('time-correction-modal').classList.add('show');
+}
+function showTcApproverBanner(routeType) {
+  const roleLabel = { manager: L('Manager','Manager'), accounting: L('Accounting','Accounting'), md: L('Managing Director','Managing Director') };
+  const approver = roleLabel[getApprovalRoute(routeType)[0]] || getApprovalRoute(routeType)[0];
+  const banner = document.getElementById('tc-warning-banner');
+  banner.className = 'alert alert-warning';
+  banner.innerHTML = currentLang === 'ja'
+    ? `⚠️ 勤怠修正は<strong>${approver}</strong>の承認が必要です`
+    : L(`⚠️ Time corrections must be approved by <strong>${approver}</strong>`, `⚠️ การแก้ไขเวลาต้องได้รับการอนุมัติจาก <strong>${approver}</strong>`);
 }
 // ปุ่ม "เวลากลับจากลา" มีเฉพาะวันที่เจ้าของข้อมูลมีใบลารายชั่วโมง (อนุมัติหรือรออนุมัติ)
 function refreshReturnButton(date, uid) {
@@ -23778,6 +23791,14 @@ function selectCorrectionField(field) {
   inBtn.classList.toggle('tc-field-selected', field === 'checkIn');
   outBtn.classList.toggle('tc-field-selected', field === 'checkOut');
   document.getElementById('tc-btn-return').classList.toggle('tc-field-selected', field === 'returnTime');
+  if (typeof updateTcApproverBanner === 'function') updateTcApproverBanner(field);
+}
+
+// เลือก "เวลากลับจากลา" แล้วป้ายบอกผู้อนุมัติต้องเป็นของสายใบลา · ทางลัด MD/บัญชีมีป้ายของตัวเอง ห้ามเขียนทับ
+function updateTcApproverBanner(field) {
+  if (_tcQuickFixTarget || !currentUser) return;
+  showTcApproverBanner((field === 'returnTime' && returnLeaveTypeOf(DATA_LEAVES, currentUser.id,
+    document.getElementById('tc-date').value, '23:59')) || 'time-correction');
 }
 
 async function submitTimeCorrection() {
@@ -23814,6 +23835,7 @@ async function submitTimeCorrection() {
   const targetUid = isQuickFix ? _tcQuickFixTarget.userId : currentUser.id;
   const pp = payPeriodBlockedForDate(date, targetUid);
   if (pp.blocked) { showToast(payPeriodBlockedMessage(pp), 'warning'); return; }
+  const tcRouteType = (field === 'returnTime' && returnLeaveTypeOf(DATA_LEAVES, targetUid, date, time)) || 'time-correction';
   const leaveData = {
     userId: isQuickFix ? _tcQuickFixTarget.userId : currentUser.id,
     type: 'time-correction', dateFrom: date, dateTo: date,
@@ -23823,8 +23845,8 @@ async function submitTimeCorrection() {
     // approvalRoute -- same divergence pattern as everything else fixed this week. The real bug
     // this masked was server-side (userId not reaching the target employee for quick-fix); fixed
     // there too (server.js).
-    status: isQuickFix ? 'approved' : getInitialStatus('time-correction'),
-    approvalRoute: getApprovalRouteForRequester('time-correction'),
+    status: isQuickFix ? 'approved' : getInitialStatus(tcRouteType),
+    approvalRoute: getApprovalRouteForRequester(tcRouteType),
     approver: isQuickFix ? currentUser.name : null,
     submittedAt: fmtDateTime(new Date()), note: '',
   };
@@ -23856,7 +23878,7 @@ async function submitTimeCorrection() {
   // Director" regardless of what time-correction's route is actually configured to -- same class
   // as F4's submitOT() fix. Role label derived the same way (STATUS_TO_ROLE + roleLabel dict).
   const _tcRoleLabel = { manager: L('Manager','Manager'), accounting: L('Accounting','Accounting'), md: L('Managing Director','Managing Director') };
-  const _tcApproverName = _tcRoleLabel[STATUS_TO_ROLE[getInitialStatus('time-correction')]] || STATUS_TO_ROLE[getInitialStatus('time-correction')];
+  const _tcApproverName = _tcRoleLabel[STATUS_TO_ROLE[getInitialStatus(tcRouteType)]] || STATUS_TO_ROLE[getInitialStatus(tcRouteType)];
   showToast(
     isQuickFix && field === 'returnTime'
       ? (currentLang === 'ja' ? `✅ ${quickFixName}の休暇からの戻り時刻を登録しました — 即時反映`

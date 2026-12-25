@@ -5425,7 +5425,16 @@ function approvalRouteForRouteKey(routeKey) {
 // Regular office OT and Driver OT are two separate configurable routing keys ('ot' vs
 // 'driver-ot') — isDriverOT flag on the record, or the owner's live role being 'driver',
 // determines which one this record's approval route/status is derived from.
+// 2026-12-25 (เจ้าของสั่ง): ใบ "เวลากลับจากลา" เดินตามสายอนุมัติของใบลาที่ครอบเวลากลับ (ใบที่เริ่มทีหลังสุดก่อนเวลานั้น)
+// DUAL-SYNC: เหมือนกันทั้ง app.js และ server.js
+function returnLeaveTypeOf(leaves, userId, date, time) {
+  const hit = (leaves || []).filter(l => l.userId == userId && l.dateFrom === date && l.hourlyStart && ['annual', 'sick', 'business'].includes(l.type)
+    && (l.status === 'approved' || String(l.status).startsWith('pending')) && String(time) > l.hourlyStart)
+    .sort((a, b) => a.hourlyStart.localeCompare(b.hourlyStart)).pop();
+  return hit ? hit.type : undefined;
+}
 function routeKeyForLeave(leave, ownerRole) {
+  if (leave.type === 'time-correction' && leave.correctionField === 'returnTime' && leave.returnLeaveType) return leave.returnLeaveType;
   if (leave.type !== 'ot') return leave.type;
   return (leave.isDriverOT || ownerRole === 'driver') ? 'driver-ot' : 'ot';
 }
@@ -7378,7 +7387,10 @@ app.post('/api/leaves', withLeavesLock((req, res) => {
     // Every OTHER submit path already sends userId:currentUser.id — forcing it server-side
     // closes the "submit a leave as someone else" hole with zero legitimate regression.
     const userId = targetUser.id;
-    const routeKey = routeKeyForLeave({ type, isDriverOT }, targetUser.role);
+    // คำนวณเองเสมอ ไม่รับ returnLeaveType จากผู้ส่ง (ไม่งั้นเลือกสายอนุมัติเองได้)
+    const returnLeaveType = type === 'time-correction' && body.correctionField === 'returnTime'
+      ? returnLeaveTypeOf(leaves, userId, body.dateFrom, body.correctedTime) : undefined;
+    const routeKey = routeKeyForLeave({ type, isDriverOT, correctionField: body.correctionField, returnLeaveType }, targetUser.role);
     const approvalRoute = approvalRouteForRequester(routeKey, targetUser.role);
     if (isFullDayPersonalLeaveClaimBlocked(type, targetUser, body.dateFrom)) {
       return res.status(400).json({ success:false, message: fullDayPersonalLeaveNoClaimMessage() });
@@ -7605,6 +7617,7 @@ app.post('/api/leaves', withLeavesLock((req, res) => {
     const leave = {
       ...allowed,
       userId, status, approvalRoute, approver, approvedAt,
+      ...(returnLeaveType ? { returnLeaveType } : {}),
       // A paid amount must come from a server-computed value, never the request body.
       // 2026-07-31: rate centralized (Settings -> Allowance Rates -> Personal Car); still
       // requires the employee's own personalCarEligible flag, so moving the rate to Settings
@@ -8115,7 +8128,10 @@ app.put('/api/leaves/:id', withLeavesLock((req, res) => {
     if (Object.keys(safeUpdates).length === 0) {
       return res.status(400).json({ success:false, message:'No changes to save' });
     }
-    const newRouteKey = routeKeyForLeave({ type: newType, isDriverOT: editIsDriverOT }, ownerUser ? ownerUser.role : null);
+    const newField = updates.correctionField !== undefined ? updates.correctionField : leave.correctionField;
+    const newReturnType = newType === 'time-correction' && newField === 'returnTime'
+      ? returnLeaveTypeOf(leaves, leave.userId, updates.dateFrom || leave.dateFrom, updates.correctedTime || leave.correctedTime) : undefined;
+    const newRouteKey = routeKeyForLeave({ type: newType, isDriverOT: editIsDriverOT, correctionField: newField, returnLeaveType: newReturnType }, ownerUser ? ownerUser.role : null);
     // 2026-07-31: recompute (not trust) longDistanceAllowance/personalCarRate on edit too --
     // this owner-edit path previously passed the client's own value straight through for both,
     // same gap as POST /api/leaves (which was fixed for both there, but personal-car was missed
@@ -8370,6 +8386,7 @@ app.put('/api/leaves/:id', withLeavesLock((req, res) => {
       approvalRoute: approvalRouteForRequester(newRouteKey, ownerUser ? ownerUser.role : null),
       approver: null, approvedAt: null,
     };
+    if (newReturnType) leaves[idx].returnLeaveType = newReturnType; else delete leaves[idx].returnLeaveType;
     // 2026-12-13 (owner): แก้แล้วไม่มีเงิน = บันทึกเลย เหมือนตอนสร้าง
     if (newType === 'long-distance' && !(leaves[idx].longDistanceAllowance > 0)) {
       leaves[idx].status = 'approved';
