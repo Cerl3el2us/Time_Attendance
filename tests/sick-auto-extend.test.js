@@ -110,6 +110,9 @@ test('พักร้อนกับป่วยไม่ต่อกันก�
   const l = [lv('annual', '08:30', '10:30'), lv('sick', '14:00', '15:00')];
   assert.deepStrictEqual(plan(l, null), ext(l));
 });
+test('ใบไม่ต่อกันและกลับมาทำงานระหว่างสองใบแล้ว => ไม่ต่อ', () => {
+  assert.deepStrictEqual(plan([lv('annual', '08:30', '10:30'), lv('sick', '14:00', '15:00')], { checkIn: '10:25', lastScan: '14:02' }), []);
+});
 test('ใบที่โควตาไม่พอ (quotaShort) ไม่ถูกต่อซ้ำ และคืนได้เมื่อมีสแกนกลับ', () => {
   const l = [lv('annual', '08:30', '10:30'), lv('sick', '10:30', '12:00', { quotaShort: true })];
   assert.deepStrictEqual(plan(l, null), []);
