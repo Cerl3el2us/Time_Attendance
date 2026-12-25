@@ -11765,7 +11765,7 @@ function midLeaveReturnLate(dayLeaves, stdStartMin, checkIn, doorScans, returnTi
     const due = e >= LUNCH_START_MIN && e <= LUNCH_END_MIN ? LUNCH_END_MIN : e;
     // สแกนประตูใช้กติกา 15 นาที · เวลากลับที่อนุมัติแล้วคือการกลับเสมอ
     const scan = passes.find(p => (!morning && prior ? p > s + 15 : p >= s));
-    const fixed = (returnTimes || []).map(toMin).find(p => p >= s);
+    const fixed = (returnTimes || []).map(toMin).sort((a, b) => a - b).find(p => p >= s);
     const back = fixed !== undefined && !(scan < fixed) ? fixed : scan;
     if (back > due) away.push([e, Math.min(back, STD_END_MIN)]);
   });

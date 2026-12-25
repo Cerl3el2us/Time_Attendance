@@ -485,6 +485,12 @@ for (const side of ['server', 'client']) {
     assert.strictEqual(one.absentMinutes, 150); is(one, 150);
     is(day(l(), pm2('15:20', '17:35')), 170);
   });
+  test(`${label}: สองใบกลางวัน ลำดับที่ยื่นแก้เวลาไม่เปลี่ยนผล`, () => {
+    const l = () => [mk('annual', '10:00', '11:00'), mk('annual', '14:00', '15:00')];
+    for (const t of [[ret('10:55'), ret('14:55')], [ret('14:55'), ret('10:55')]]) {
+      assert.strictEqual(day([...l(), ...t], scans('08:20', '17:35')).status, 'present');
+    }
+  });
   test(`${label}: ลา 10:00-12:00 สแกนกลับ 13:00 ไม่สาย · 13:10 สาย 10`, () => {
     const l = () => [mk('annual', '10:00', '12:00')];
     assert.strictEqual(day(l(), scans('08:30', '13:00', '17:35')).status, 'present');

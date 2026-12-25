@@ -70,7 +70,7 @@
 // is already bumped on every deploy that touches the front-end -- so this is the deploy round,
 // not a semantic version. The old code set a hardcoded 'v1.0.0' into `.sidebar-footer > div`,
 // an element that does not exist in index.html, so no version was ever actually displayed.
-const APP_BUILD = 255;
+const APP_BUILD = 256;
 function renderBuildLabel() {
   const el = document.getElementById('sidebar-build');
   if (el) el.textContent = 'Build ' + APP_BUILD;
@@ -8296,7 +8296,7 @@ function midLeaveReturnLate(dayLeaves, stdStartMin, checkIn, doorScans, returnTi
     const due = e >= LUNCH_START_MIN && e <= LUNCH_END_MIN ? LUNCH_END_MIN : e;
     // สแกนประตูใช้กติกา 15 นาที · เวลากลับที่อนุมัติแล้วคือการกลับเสมอ
     const scan = passes.find(p => (!morning && prior ? p > s + 15 : p >= s));
-    const fixed = (returnTimes || []).map(toMin).find(p => p >= s);
+    const fixed = (returnTimes || []).map(toMin).sort((a, b) => a - b).find(p => p >= s);
     const back = fixed !== undefined && !(scan < fixed) ? fixed : scan;
     if (back > due) away.push([e, Math.min(back, STD_END_MIN)]);
   });
@@ -23715,8 +23715,8 @@ function closeTimeCorrectionModal() {
 // suspicious check-in (< 06:00) immediately with no separate approval step, since they are
 // already the approval authority. Any other time edit (this button doesn't apply) still goes
 // through the normal pending-md flow via openTimeCorrectionModal() unchanged.
-function openQuickFixReturn(date, userId) {
-  openQuickFixCheckIn(date, userId, null);
+function openQuickFixReturn(date, userId, currentCheckIn) {
+  openQuickFixCheckIn(date, userId, currentCheckIn);
   selectCorrectionField('returnTime');
   document.getElementById('tc-modal-title').textContent = L('🔧 Set Return-from-Leave Time', '🔧 ใส่เวลากลับจากลา');
 }
@@ -24842,13 +24842,6 @@ function showAttendanceDetail(date) {
       inFixBtn.style.display = 'none';
       inFixBtn.onclick = null;
     }
-  const retFixBtn = document.getElementById('att-detail-return-fix-btn');
-  if (retFixBtn) {
-    const can = !isViewingSelf && isMdAccountingView() && DATA_LEAVES.some(l => l.userId === targetUserId && l.dateFrom === date
-      && l.hourlyStart && l.status === 'approved' && ['annual','sick','business'].includes(l.type) && isMidDayLeaveStart(l.hourlyStart));
-    retFixBtn.style.display = can ? '' : 'none';
-    retFixBtn.onclick = can ? () => { closeAttDetail(); openQuickFixReturn(date, targetUserId); } : null;
-  }
   } else {
     inEl.textContent = '—';
     inEl.style.color = '#cbd5e1';
@@ -24861,6 +24854,14 @@ function showAttendanceDetail(date) {
     inWarn.textContent = '';
     inFixBtn.style.display = 'none';
     inFixBtn.onclick = null;
+  }
+
+  const retFixBtn = document.getElementById('att-detail-return-fix-btn');
+  if (retFixBtn) {
+    const can = !isViewingSelf && isMdAccountingView() && DATA_LEAVES.some(l => l.userId === targetUserId && l.dateFrom === date
+      && l.hourlyStart && l.status === 'approved' && ['annual','sick','business'].includes(l.type) && isMidDayLeaveStart(l.hourlyStart));
+    retFixBtn.style.display = can ? '' : 'none';
+    retFixBtn.onclick = can ? () => { closeAttDetail(); openQuickFixReturn(date, targetUserId, row.checkIn); } : null;
   }
 
   // Check-out time
