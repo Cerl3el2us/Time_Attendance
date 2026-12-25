@@ -70,7 +70,7 @@
 // is already bumped on every deploy that touches the front-end -- so this is the deploy round,
 // not a semantic version. The old code set a hardcoded 'v1.0.0' into `.sidebar-footer > div`,
 // an element that does not exist in index.html, so no version was ever actually displayed.
-const APP_BUILD = 264;
+const APP_BUILD = 265;
 function renderBuildLabel() {
   const el = document.getElementById('sidebar-build');
   if (el) el.textContent = 'Build ' + APP_BUILD;
@@ -8871,6 +8871,8 @@ function generatePeriodDays(start, end, isCurrent, userId) {
         returnLateMin = 0;
       }
     }
+    // 2026-12-25 (เจ้าของสั่ง): การลาคิดทีละ 1 ชม. ไม่มีหักเป็นนาที -- ขาดของแต่ละวันปัดขึ้นเป็นชั่วโมงเต็ม (เดิม 3 ชม. 30 น. หักตามนาที)
+    absentMinutes = Math.ceil(absentMinutes / 60) * 60;
 
     const holidayName = DATA_HOLIDAYS.find(h => h.date === dateStr)?.name || null;
     // 2026-09-23: after the overlay, so a review counts only for the effective (corrected) web
