@@ -70,7 +70,7 @@
 // is already bumped on every deploy that touches the front-end -- so this is the deploy round,
 // not a semantic version. The old code set a hardcoded 'v1.0.0' into `.sidebar-footer > div`,
 // an element that does not exist in index.html, so no version was ever actually displayed.
-const APP_BUILD = 252;
+const APP_BUILD = 253;
 function renderBuildLabel() {
   const el = document.getElementById('sidebar-build');
   if (el) el.textContent = 'Build ' + APP_BUILD;
@@ -8259,7 +8259,7 @@ function hourlyChains(leaves) {
 
 // 2026-12-25 (เจ้าของตัดสิน): ลาช่วงเช้า/สายต้องสแกนกลับภายในเวลาลาจบ ไม่งั้นสาย นับจากเวลาลาจบถึงสแกนถัดไป (ไม่นับพักเที่ยง)
 // ลา 10:00-11:00 กลับ 13:10 = สาย 70 นาที · มีแค่สแกนตอนเลิกงาน = สาย 330 · ใบที่จบ 12:00 สแกนกลับภายใน 13:00 ไม่สาย
-// ใบช่วงสาย: สแกนภายใน 10 นาทีแรกของใบถือเป็นขาออก · ใบที่เริ่มตอนเข้างาน: สแกนก่อนเวลาเริ่มลาไม่นับเป็นการกลับ
+// ใบช่วงสาย: สแกนภายใน 15 นาทีแรกของใบถือเป็นขาออก (เจ้าของตัดสิน 2026-12-25) · ใบที่เริ่มตอนเข้างาน: สแกนก่อนเวลาเริ่มลาไม่นับเป็นการกลับ
 // นาทีที่มีใบลาอื่นครอบไม่นับ และช่วงที่ทับกันนับครั้งเดียว
 // DUAL-SYNC: เหมือนกันทุกตัวอักษรกับอีกไฟล์
 function midLeaveReturnLate(dayLeaves, stdStartMin, checkIn, doorScans) {
@@ -8273,7 +8273,7 @@ function midLeaveReturnLate(dayLeaves, stdStartMin, checkIn, doorScans) {
     const morning = s <= stdStartMin + HALFDAY_TOL_MIN;
     if (!(inMin < s && e < STD_END_MIN && (morning || (s < LUNCH_START_MIN && e <= LUNCH_END_MIN)))) return;
     const due = e >= LUNCH_START_MIN && e <= LUNCH_END_MIN ? LUNCH_END_MIN : e;
-    const back = passes.find(p => (morning ? p >= s : p > s + 10));
+    const back = passes.find(p => (morning ? p >= s : p > s + 15));
     if (back > due) away.push([e, Math.min(back, STD_END_MIN)]);
   });
   let min = 0;

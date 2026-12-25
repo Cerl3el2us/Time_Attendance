@@ -426,6 +426,12 @@ for (const side of ['server', 'client']) {
     assert.strictEqual(day([mk('annual', '14:00', '15:00')], pm('17:35')).absentMinutes, 270);
     assert.strictEqual(day([mk('annual', '10:00', '11:00')], pm('17:35')).absentMinutes, 90);
   });
+  test(`${label}: สแกนภายใน 15 นาทีแรกของใบช่วงสาย = ขาออก (10:14 ยังไม่กลับ · 10:16 กลับแล้ว)`, () => {
+    const l = () => [mk('annual', '10:00', '11:00')];
+    const out = day(l(), scans('08:30', '10:14', '13:10', '17:35'));
+    assert.strictEqual(out.status, 'late'); if (side === 'client') assert.strictEqual(out.__lateMin, 70);
+    assert.strictEqual(day(l(), scans('08:30', '10:16', '13:10', '17:35')).status, 'present');
+  });
   test(`${label}: ลา 10:00-12:00 สแกนกลับ 13:00 ไม่สาย · 13:10 สาย 10`, () => {
     const l = () => [mk('annual', '10:00', '12:00')];
     assert.strictEqual(day(l(), scans('08:30', '13:00', '17:35')).status, 'present');

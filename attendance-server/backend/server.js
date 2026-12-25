@@ -8856,7 +8856,7 @@ function planSickExtensions(leaves, users, logs, today, isHoliday, isLocked, isM
       .filter(Boolean).map(lateNightCheckoutMins).filter(Number.isFinite);
     // กลับมาแล้ว = มีสแกนหลังเริ่มลาเกินช่วงสแกนออก (ขาออกตอนเริ่มลาไม่นับ) หรือสแกนครั้งแรกอยู่ในใบ = เพิ่งมาถึง
     const first = scans.length ? Math.min(...scans) : null;
-    const came = scans.some(m => m > start + 10) || (first !== null && first >= start && first <= end);
+    const came = scans.some(m => m > start + 15) || (first !== null && first >= start && first <= end);
     if (l.autoExtended || l.quotaShort) {
       if ((came || mine(l.userId, d, 'time-correction', approved) || mine(l.userId, d, 'excused', approved)) &&
           !isMdApproved(l.userId, d)) out.push({ id: l.id, action: 'revert' });
@@ -8879,7 +8879,7 @@ function planSickExtensions(leaves, users, logs, today, isHoliday, isLocked, isM
     const before = day.filter(x => x.type === 'annual' && toMin(x.hourlyEnd) <= start);
     const chain = hourlyChains([...day, l]).find(c => start >= c.s && start < c.e);
     if (!before.some(x => toMin(x.hourlyStart) >= chain.s) &&
-        before.some(x => scans.some(m => m >= toMin(x.hourlyStart) + (toMin(x.hourlyStart) > 8 * 60 + 45 ? 11 : 0) && m <= start + 10))) return;
+        before.some(x => scans.some(m => m >= toMin(x.hourlyStart) + (toMin(x.hourlyStart) > 8 * 60 + 45 ? 16 : 0) && m <= start + 15))) return;
     if (['abroad', 'excused'].some(t => mine(l.userId, d, t, approved))) return;
     if (mine(l.userId, d, 'time-correction', x => approved(x) || isPending(x))) return;
     // เครื่องสแกนล่มต้องไม่กลายเป็นการตัดโควตา: ต้องมีสแกนจาก "เครื่อง" ของใครสักคนช่วงเลิกงาน (16:00 ขึ้นไป)
@@ -11714,7 +11714,7 @@ function hourlyChains(leaves) {
 
 // 2026-12-25 (เจ้าของตัดสิน): ลาช่วงเช้า/สายต้องสแกนกลับภายในเวลาลาจบ ไม่งั้นสาย นับจากเวลาลาจบถึงสแกนถัดไป (ไม่นับพักเที่ยง)
 // ลา 10:00-11:00 กลับ 13:10 = สาย 70 นาที · มีแค่สแกนตอนเลิกงาน = สาย 330 · ใบที่จบ 12:00 สแกนกลับภายใน 13:00 ไม่สาย
-// ใบช่วงสาย: สแกนภายใน 10 นาทีแรกของใบถือเป็นขาออก · ใบที่เริ่มตอนเข้างาน: สแกนก่อนเวลาเริ่มลาไม่นับเป็นการกลับ
+// ใบช่วงสาย: สแกนภายใน 15 นาทีแรกของใบถือเป็นขาออก (เจ้าของตัดสิน 2026-12-25) · ใบที่เริ่มตอนเข้างาน: สแกนก่อนเวลาเริ่มลาไม่นับเป็นการกลับ
 // นาทีที่มีใบลาอื่นครอบไม่นับ และช่วงที่ทับกันนับครั้งเดียว
 // DUAL-SYNC: เหมือนกันทุกตัวอักษรกับอีกไฟล์
 function midLeaveReturnLate(dayLeaves, stdStartMin, checkIn, doorScans) {
@@ -11728,7 +11728,7 @@ function midLeaveReturnLate(dayLeaves, stdStartMin, checkIn, doorScans) {
     const morning = s <= stdStartMin + HALFDAY_TOL_MIN;
     if (!(inMin < s && e < STD_END_MIN && (morning || (s < LUNCH_START_MIN && e <= LUNCH_END_MIN)))) return;
     const due = e >= LUNCH_START_MIN && e <= LUNCH_END_MIN ? LUNCH_END_MIN : e;
-    const back = passes.find(p => (morning ? p >= s : p > s + 10));
+    const back = passes.find(p => (morning ? p >= s : p > s + 15));
     if (back > due) away.push([e, Math.min(back, STD_END_MIN)]);
   });
   let min = 0;

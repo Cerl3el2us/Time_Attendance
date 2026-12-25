@@ -128,6 +128,10 @@ test('ขาออกของใบลาช่วงสายไม่ถื�
   const l = [lv('annual', '10:00', '11:00'), lv('sick', '14:00', '15:00')];
   assert.deepStrictEqual(plan(l, { checkIn: '08:20', lastScan: '10:01' }), ext(l));
 });
+test('สแกนออกภายใน 15 นาทีแรกของใบป่วย => ยังต่อ · หลังจากนั้นถือว่ากลับมา', () => {
+  const l = base(); assert.deepStrictEqual(plan(l, { checkIn: '08:20', lastScan: '10:44' }), ext(l));
+  assert.deepStrictEqual(plan(base(), { checkIn: '08:20', lastScan: '10:46' }), []);
+});
 test('ใบที่โควตาไม่พอ (quotaShort) ถูกลองต่อเพิ่มใหม่ และคืนได้เมื่อมีสแกนกลับ', () => {
   const l = [lv('annual', '08:30', '10:30'), lv('sick', '10:30', '12:00', { quotaShort: true })];
   assert.deepStrictEqual(plan(l, null), [{ id: l[1].id, action: 'topup' }]);
