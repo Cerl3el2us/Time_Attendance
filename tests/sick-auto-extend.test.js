@@ -20,7 +20,7 @@ const ctx = {};
 vm.createContext(ctx);
 const FROM = /^const SICK_EXTEND_FROM = [^;]+;/m.exec(SRC);
 vm.runInContext([FROM ? FROM[0] : '', 'const BUSINESS_DAY_START_MINS = 330;',
-  extract('lateNightCheckoutMins'), extract('hourlyChains'), 'const LUNCH_START_MIN = 720, LUNCH_END_MIN = 780;', extract('planSickExtensions')].join('\n') + '\nthis.plan = planSickExtensions;', ctx);
+  extract('lateNightCheckoutMins'), extract('hourlyChains'), 'const LUNCH_START_MIN = 720, LUNCH_END_MIN = 780;', extract('leaveExitWindow'), extract('planSickExtensions')].join('\n') + '\nthis.plan = planSickExtensions;', ctx);
 
 const D = '2027-01-04';                       // จันทร์
 let id = 1;
@@ -137,6 +137,11 @@ test('แก้ "เวลากลับ" ของใบพักร้อน�
   const l = [lv('annual', '08:30', '10:30'), lv('sick', '14:00', '15:00')];
   assert.deepStrictEqual(plan([...l, tc('10:25')], { checkIn: '10:25', lastScan: '14:02' }), ext(l));
   assert.deepStrictEqual(plan([...l, tc('14:55')], { checkIn: '10:25', lastScan: '14:02' }), []);
+});
+test('ลาป่วย 13:00 ออกพักเที่ยงแล้วกลับ 13:10 => ถือว่ากลับมา ไม่ต่อใบ', () => {
+  const l = [lv('annual', '08:30', '10:30'), lv('sick', '13:00', '14:00')];
+  assert.deepStrictEqual(plan(l, { checkIn: '10:25', lastScan: '13:10', doorScans: ['10:25', '12:05', '13:10'] }), []);
+  assert.deepStrictEqual(plan(l, { checkIn: '10:25', lastScan: '13:10', doorScans: ['10:25', '13:10'] }), ext(l));
 });
 test('ใบที่โควตาไม่พอ (quotaShort) ถูกลองต่อเพิ่มใหม่ และคืนได้เมื่อมีสแกนกลับ', () => {
   const l = [lv('annual', '08:30', '10:30'), lv('sick', '10:30', '12:00', { quotaShort: true })];

@@ -8865,7 +8865,7 @@ function planSickExtensions(leaves, users, logs, today, isHoliday, isLocked, isM
       .filter(Boolean).map(lateNightCheckoutMins).filter(Number.isFinite);
     // กลับมาแล้ว = มีสแกนหลังเริ่มลาเกินช่วงสแกนออก (ขาออกตอนเริ่มลาไม่นับ) หรือสแกนครั้งแรกอยู่ในใบ = เพิ่งมาถึง
     const first = scans.length ? Math.min(...scans) : null;
-    const came = scans.some(m => m > start + 15) || (first !== null && first >= start && first <= end);
+    const came = scans.some(m => m > start + leaveExitWindow(scans, start)) || (first !== null && first >= start && first <= end);
     // "เวลากลับจากลา" ของใบก่อนหน้า ไม่เกี่ยวกับใบป่วยใบนี้
     const fixes = l2 => approved(l2) && (l2.correctionField !== 'returnTime' || toMin(l2.correctedTime) > start);
     if (l.autoExtended || l.quotaShort) {
@@ -11726,6 +11726,15 @@ function hourlyChains(leaves) {
 // กลับก่อนใบจบ = ถือว่าอยู่ที่ทำงานตั้งแต่ใบจบ (ใช้แทนสแกนหลังใบลาในกติกาขาดงาน)
 // 2026-12-25 (เจ้าของตัดสิน): สแกนประตูหลังช่วงขาออก 15 นาทีและทันเวลากลับ นับเหมือนกัน -- ลืมสแกนออกไม่ใช่ขาด
 // DUAL-SYNC: app.js / server.js
+// ช่วง "ขาออก" หลังเวลาเริ่มลา (นาที) · 2026-12-25 (เจ้าของตัดสิน): ใบที่เริ่มช่วงพักเที่ยงแล้วสแกนออกไปพักก่อนแล้ว
+// (สแกนช่วง 11:45 ถึงเริ่มลาเป็นจำนวนคี่ = อยู่นอกออฟฟิศ) สแกนถัดไปคือการกลับ ไม่ต้องรอพ้น 15 นาที
+// DUAL-SYNC: app.js / server.js
+function leaveExitWindow(passMins, startMin) {
+  if (startMin < LUNCH_START_MIN || startMin > LUNCH_END_MIN) return 15;
+  const atLunch = new Set((passMins || []).filter(p => p >= LUNCH_START_MIN - 15 && p < startMin));
+  return atLunch.size % 2 === 1 ? 0 : 15;
+}
+
 function returnedUntil(dayLeaves, stdStartMin, returnTimes, doorScans) {
   const chains = hourlyChains(dayLeaves || []).filter(c => c.s > stdStartMin + HALFDAY_TOL_MIN);
   const fixed = (returnTimes || []).map(t => {
@@ -11734,7 +11743,7 @@ function returnedUntil(dayLeaves, stdStartMin, returnTimes, doorScans) {
     return c ? Math.max(r, c.e) : NaN;
   }).filter(Number.isFinite);
   const passes = (doorScans || []).map(lateNightCheckoutMins);
-  const onTime = chains.filter(c => passes.some(p => p > c.s + 15
+  const onTime = chains.filter(c => passes.some(p => p > c.s + leaveExitWindow(passes, c.s)
     && p <= (c.e >= LUNCH_START_MIN && c.e <= LUNCH_END_MIN ? LUNCH_END_MIN : c.e))).map(c => c.e);
   return [...fixed, ...onTime];
 }
@@ -11769,7 +11778,7 @@ function midLeaveReturnLate(dayLeaves, stdStartMin, checkIn, doorScans, returnTi
       || (first < STD_END_MIN && chains.some(x => x !== c && x.s <= stdStartMin + HALFDAY_TOL_MIN)))) return;
     const due = e >= LUNCH_START_MIN && e <= LUNCH_END_MIN ? LUNCH_END_MIN : e;
     // สแกนประตูใช้กติกา 15 นาที · เวลากลับที่อนุมัติแล้วคือการกลับเสมอ
-    const scan = passes.find(p => (!morning && prior ? p > s + 15 : p >= s));
+    const scan = passes.find(p => (!morning && prior ? p > s + leaveExitWindow(passes, s) : p >= s));
     const fixed = (returnTimes || []).map(toMin).sort((a, b) => a - b).find(p => p >= s);
     const back = fixed !== undefined && !(scan < fixed) ? fixed : scan;
     if (back > due) away.push([e, Math.min(back, STD_END_MIN)]);
@@ -11881,7 +11890,8 @@ function absenceForDay(dayLeaves, stdStartMin, hadScan, lastScanMin, firstScanMi
     const cut = at ? at.s : earliest;
     const gone = Math.max(0, workMin(stdStartMin, cut) - hourlyChains(own).reduce((s, c) => s + workMin(c.s, Math.min(cut, c.e)), 0));
     // มาถึงก่อนใบลาเริ่มแล้วไม่มีสแกนหลังลาจบ ช่วงหลังลาก็ยังขาดตามกติกาเดิม
-    const tail = !autoEnd && earliest < startMin && lastScanMin < endMin ? workMin(endMin, STD_END_MIN) : 0;
+    // 2026-12-25 (เจ้าของตัดสิน): หลังใบพักร้อนใบสุดท้ายไม่มีสแกน = ขาด แม้มาครั้งแรกระหว่างสองใบ
+    const tail = !autoEnd && earliest < chains[chains.length - 1].s && lastScanMin < endMin ? workMin(endMin, STD_END_MIN) : 0;
     return { absentMinutes: Math.max(floor, gone + tail), coveredAsFull: false };
   }
   // ลาเช้า + ลาบ่าย แล้วมีแค่สแกนตอนเลิกงาน = ช่วงก่อนใบบ่ายที่ไม่มีใบครอบนับขาด
