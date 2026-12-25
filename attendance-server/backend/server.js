@@ -7804,11 +7804,6 @@ app.put('/api/leaves/:id', withLeavesLock((req, res) => {
       const myTurn = (turnRole === live.role && routeArr.includes(live.role)) || isDelegate
         || (isSuperAdminUser(live) && routeArr.includes(turnRole));
       if (!myTurn) return res.status(403).json({ success:false, message:'Forbidden: not your turn to approve this request' });
-      // 2026-12-25 (รีวิว Opus): ใบลาที่ใช้เลือกสายถูกยกเลิก/เปลี่ยนหลังยื่น = สายที่เก็บไว้ไม่ใช่ของจริง ให้ยื่นใหม่
-      if (updates.status === 'approved' && leave.returnLeaveType
-          && returnLeaveTypeOf(leaves, leave.userId, leave.dateFrom, leave.correctedTime) !== leave.returnLeaveType) {
-        return res.status(409).json({ success:false, message:'The leave on that date changed after this request was filed -- reject it and file the return time again' });
-      }
       // 2026-10-22 (owner): the rejection reason rides on this same decision PUT. Checked AFTER
       // the turn check on purpose -- somebody without a turn must get the 403, not a 400 that
       // would tell them their request shape was right. Validated against the status the approver
@@ -7823,6 +7818,12 @@ app.put('/api/leaves/:id', withLeavesLock((req, res) => {
       } else {
         const ri = routeArr.indexOf(turnRole);
         newStatus = (ri === -1 || ri === routeArr.length - 1) ? 'approved' : ROLE_TO_STATUS[routeArr[ri + 1]];
+      }
+      // 2026-12-25 (รีวิว Opus): ใบลาที่ใช้เลือกสายถูกยกเลิก/เปลี่ยนหลังยื่น = สายที่เก็บไว้ไม่ใช่ของจริง ให้ยื่นใหม่
+      // เช็กจากสถานะผลลัพธ์ -- ค่า updates.status ที่ client ส่งมาเป็นอย่างอื่นก็จบที่ approved ได้
+      if (newStatus === 'approved' && leave.returnLeaveType
+          && returnLeaveTypeOf(leaves, leave.userId, leave.dateFrom, leave.correctedTime) !== leave.returnLeaveType) {
+        return res.status(409).json({ success:false, code:'return-leave-changed', message:'The leave on that date changed after this request was filed -- reject it and file the return time again' });
       }
       // 2026-08-02: block the transition to 'approved' if this employee's payroll for the
       // request's period is already MD-approved (frozen snapshot) -- otherwise the request

@@ -70,7 +70,7 @@
 // is already bumped on every deploy that touches the front-end -- so this is the deploy round,
 // not a semantic version. The old code set a hardcoded 'v1.0.0' into `.sidebar-footer > div`,
 // an element that does not exist in index.html, so no version was ever actually displayed.
-const APP_BUILD = 266;
+const APP_BUILD = 267;
 function renderBuildLabel() {
   const el = document.getElementById('sidebar-build');
   if (el) el.textContent = 'Build ' + APP_BUILD;
@@ -19238,6 +19238,12 @@ async function approveMockLeaveInternal(id) {
   if (!data.success && data.code === 'abroad-travel-hw-conflict') {
     throw new Error(L("An OT or holiday work request already exists inside this trip's dates, and an Abroad day pays none of them. Reject this trip (the employee can resubmit it with other dates), or reject that request first if it is still pending",
       'มีคำขอ OT หรือทำงานวันหยุดอยู่แล้วในช่วงวันของทริปนี้ และวันทำงานต่างประเทศไม่จ่ายทั้งสองอย่าง — ให้ปฏิเสธทริปนี้ (พนักงานยื่นใหม่ด้วยวันที่อื่นได้) หรือปฏิเสธคำขอนั้นก่อนหากยังรออนุมัติอยู่'));
+  }
+  // 2026-12-25: ใบลาของวันนั้นเปลี่ยนหลังยื่นเวลากลับ
+  if (!data.success && data.code === 'return-leave-changed') {
+    throw new Error(currentLang === 'ja' ? 'この申請の提出後に当日の休暇が変更されました。この申請を却下して、戻り時刻を再申請してください'
+      : L('The leave on that date changed after this request was filed. Reject it and file the return time again',
+        'ใบลาของวันนั้นเปลี่ยนไปหลังยื่นคำขอนี้ ให้ปฏิเสธคำขอนี้แล้วยื่นเวลากลับใหม่'));
   }
   if (!data.success) throw new Error(data.message);
   Object.assign(l, data.leave);

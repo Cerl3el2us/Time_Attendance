@@ -43,4 +43,16 @@ test('POST /api/leaves อ่าน leaves ก่อนใช้', () => {
   const body = src.slice(src.indexOf("app.post('/api/leaves'"));
   assert.ok(body.indexOf('const leaves = readLeaves()') < body.indexOf('returnLeaveTypeOf(leaves'));
 });
+// 2026-12-25 (รีวิว Opus): ด่านต้องดูสถานะผลลัพธ์ ไม่ใช่ค่าที่ client ส่ง และต้องมี code ให้หน้าเว็บแปล
+test('ด่านใบลาเปลี่ยน เช็กหลังคำนวณ newStatus และมีข้อความ 3 ภาษา', () => {
+  const read = p => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
+  const src = read('attendance-server/backend/server.js');
+  assert.ok(src.includes("newStatus === 'approved' && leave.returnLeaveType"));
+  assert.ok(src.indexOf("code:'return-leave-changed'") > src.indexOf("newStatus = 'rejected';"));
+  const app = read('attendance/js/app.js');
+  const at = app.indexOf("data.code === 'return-leave-changed'");
+  assert.ok(at > 0);
+  const block = app.slice(at, at + 700);
+  assert.ok(/currentLang === 'ja'/.test(block) && /L\(/.test(block));
+});
 console.log(`return-time-route: ${n} passed`);
