@@ -81,7 +81,9 @@ function fakeEl(id) {
 
 // สองฟังก์ชันนี้คือลำดับที่ผู้ใช้เดินจริง: กด ✏️ แล้วกดปุ่มเลือกช่อง
 const OPEN_MODAL = extractFunction(APP_SRC, 'openTimeCorrectionModal');
-const SELECT_FIELD = extractFunction(APP_SRC, 'selectCorrectionField');
+// refreshReturnButton ถูกเรียกจากตัวเปิดโมดัล · DATA_LEAVES ว่าง = ปุ่ม "กลับจากลา" ซ่อนอยู่
+const SELECT_FIELD = extractFunction(APP_SRC, 'selectCorrectionField') +
+  '\nconst DATA_LEAVES = []; const currentUser = { id: 1 };\n' + extractFunction(APP_SRC, 'refreshReturnButton');
 
 // theme: 'light' | 'dark' -- ปุ่มต้องแยกออกได้ทั้งสองธีม (state contrast parity)
 function runUserFlow(theme, { selectField = 'checkIn', preSelected = null } = {}) {

@@ -110,11 +110,11 @@ test('พักร้อนกับป่วยไม่ต่อกันก�
   const l = [lv('annual', '08:30', '10:30'), lv('sick', '14:00', '15:00')];
   assert.deepStrictEqual(plan(l, null), ext(l));
 });
-test('ใบไม่ต่อกันและกลับมาทำงานระหว่างสองใบแล้ว => ไม่ต่อ', () => {
-  assert.deepStrictEqual(plan([lv('annual', '08:30', '10:30'), lv('sick', '14:00', '15:00')], { checkIn: '10:25', lastScan: '14:02' }), []);
-});
-test('ใบไม่ต่อกัน มีสแกนระหว่างใบพักร้อน (10:15) = มาทำงานแล้ว ไม่ต่อ', () => {
-  assert.deepStrictEqual(plan([lv('annual', '08:30', '10:30'), lv('sick', '14:00', '15:00')], { checkIn: '10:15' }), []);
+test('ใบไม่ต่อกัน แม้มาทำงานระหว่างสองใบแล้วไม่กลับหลังใบป่วย => ต่อ (เจ้าของตัดสิน 2026-12-25)', () => {
+  const l = [lv('annual', '08:30', '10:30'), lv('sick', '14:00', '15:00')];
+  assert.deepStrictEqual(plan(l, { checkIn: '10:25', lastScan: '14:02' }), ext(l));
+  assert.deepStrictEqual(plan(l, { checkIn: '10:15' }), ext(l));
+  assert.deepStrictEqual(plan(l, { checkIn: '10:25', checkOut: '15:10' }), []);
 });
 test('ต่อเพิ่ม (topup) ต้องไม่ทับใบลาที่ยื่นครอบช่วงหลังแล้ว หรือมีคำขอค้าง', () => {
   const l = [lv('annual', '08:30', '10:30'), lv('business', '10:30', '11:30', { quotaShort: true }), lv('annual', '13:00', '17:30')];
@@ -131,6 +131,12 @@ test('ขาออกของใบลาช่วงสายไม่ถื�
 test('สแกนออกภายใน 15 นาทีแรกของใบป่วย => ยังต่อ · หลังจากนั้นถือว่ากลับมา', () => {
   const l = base(); assert.deepStrictEqual(plan(l, { checkIn: '08:20', lastScan: '10:44' }), ext(l));
   assert.deepStrictEqual(plan(base(), { checkIn: '08:20', lastScan: '10:46' }), []);
+});
+test('แก้ "เวลากลับ" ของใบพักร้อนเช้า ไม่ยกเลิกการต่อใบป่วยบ่าย · เวลาหลังเริ่มลาป่วยยกเลิก', () => {
+  const tc = t => ({ id: id++, userId: 7, type: 'time-correction', status: 'approved', dateFrom: D, dateTo: D, correctionField: 'returnTime', correctedTime: t });
+  const l = [lv('annual', '08:30', '10:30'), lv('sick', '14:00', '15:00')];
+  assert.deepStrictEqual(plan([...l, tc('10:25')], { checkIn: '10:25', lastScan: '14:02' }), ext(l));
+  assert.deepStrictEqual(plan([...l, tc('14:55')], { checkIn: '10:25', lastScan: '14:02' }), []);
 });
 test('ใบที่โควตาไม่พอ (quotaShort) ถูกลองต่อเพิ่มใหม่ และคืนได้เมื่อมีสแกนกลับ', () => {
   const l = [lv('annual', '08:30', '10:30'), lv('sick', '10:30', '12:00', { quotaShort: true })];

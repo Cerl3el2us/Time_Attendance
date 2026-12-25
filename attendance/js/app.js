@@ -70,7 +70,7 @@
 // is already bumped on every deploy that touches the front-end -- so this is the deploy round,
 // not a semantic version. The old code set a hardcoded 'v1.0.0' into `.sidebar-footer > div`,
 // an element that does not exist in index.html, so no version was ever actually displayed.
-const APP_BUILD = 253;
+const APP_BUILD = 255;
 function renderBuildLabel() {
   const el = document.getElementById('sidebar-build');
   if (el) el.textContent = 'Build ' + APP_BUILD;
@@ -8258,22 +8258,46 @@ function hourlyChains(leaves) {
 }
 
 // 2026-12-25 (เจ้าของตัดสิน): ลาช่วงเช้า/สายต้องสแกนกลับภายในเวลาลาจบ ไม่งั้นสาย นับจากเวลาลาจบถึงสแกนถัดไป (ไม่นับพักเที่ยง)
-// ลา 10:00-11:00 กลับ 13:10 = สาย 70 นาที · มีแค่สแกนตอนเลิกงาน = สาย 330 · ใบที่จบ 12:00 สแกนกลับภายใน 13:00 ไม่สาย
+// ใช้กับใบช่วงบ่ายด้วย (ลา 14:00-15:00 ต้องสแกนภายใน 15:00) · ลา 10:00-11:00 กลับ 13:10 = สาย 70 นาที · มีแค่สแกนตอนเลิกงาน = สาย 330 · ใบที่จบ 12:00 สแกนกลับภายใน 13:00 ไม่สาย
 // ใบช่วงสาย: สแกนภายใน 15 นาทีแรกของใบถือเป็นขาออก (เจ้าของตัดสิน 2026-12-25) · ใบที่เริ่มตอนเข้างาน: สแกนก่อนเวลาเริ่มลาไม่นับเป็นการกลับ
 // นาทีที่มีใบลาอื่นครอบไม่นับ และช่วงที่ทับกันนับครั้งเดียว
 // DUAL-SYNC: เหมือนกันทุกตัวอักษรกับอีกไฟล์
-function midLeaveReturnLate(dayLeaves, stdStartMin, checkIn, doorScans) {
+// กลับก่อนใบจบ = ถือว่าอยู่ที่ทำงานตั้งแต่ใบจบ (ใช้แทนสแกนหลังใบลาในกติกาขาดงาน)
+// DUAL-SYNC: app.js / server.js
+function returnedUntil(dayLeaves, stdStartMin, returnTimes) {
+  const chains = hourlyChains(dayLeaves || []);
+  return (returnTimes || []).map(t => {
+    const r = lateNightCheckoutMins(t);
+    const c = chains.filter(x => x.s <= r && x.s > stdStartMin + HALFDAY_TOL_MIN).pop();
+    return c ? Math.max(r, c.e) : NaN;
+  }).filter(Number.isFinite);
+}
+
+function midLeaveReturnLate(dayLeaves, stdStartMin, checkIn, doorScans, returnTimes) {
   const toMin = s => { const [h, m] = String(s || '').split(':').map(Number); return h * 60 + m; };
   const inMin = toMin(checkIn);
   const passes = (Array.isArray(doorScans) ? doorScans : []).map(toMin).filter(Number.isFinite)
     .map(p => (p < BUSINESS_DAY_START_MINS ? p + 1440 : p)).sort((a, b) => a - b);
   const chains = hourlyChains(dayLeaves);
   const away = [];
-  chains.forEach(({ s, e }) => {
+  // ครั้งแรกที่มา: ไม่มีทั้งเวลาเข้าและสแกนก่อนใบลา (มาบ่าย) -- อยู่ในใบใดใบหนึ่ง = ไม่สาย ไม่งั้นสายเฉพาะจากใบที่จบล่าสุด
+  const first = passes[0];
+  const insideLeave = chains.some(c => first >= c.s && first <= c.e);
+  const lastEnded = chains.filter(c => c.e <= first).pop();
+  chains.forEach(c => {
+    const { s, e } = c;
+    if (!(e < STD_END_MIN)) return;
     const morning = s <= stdStartMin + HALFDAY_TOL_MIN;
-    if (!(inMin < s && e < STD_END_MIN && (morning || (s < LUNCH_START_MIN && e <= LUNCH_END_MIN)))) return;
+    const prior = inMin < s || passes.some(p => p < s);
+    if (morning && !(inMin < s)) return;                       // ใบเช้าที่มาหลังเริ่มลา ใช้กติกาสายของใบเช้าเดิม
+    // มีใบเช้าและไม่มีการมาก่อนใบนี้ = กติกาสายตอนมาถึงนับช่วงนี้ไปแล้ว ห้ามนับซ้ำ
+    if (!prior && (Number.isFinite(inMin) || insideLeave || c !== lastEnded
+      || (first < STD_END_MIN && chains.some(x => x !== c && x.s <= stdStartMin + HALFDAY_TOL_MIN)))) return;
     const due = e >= LUNCH_START_MIN && e <= LUNCH_END_MIN ? LUNCH_END_MIN : e;
-    const back = passes.find(p => (morning ? p >= s : p > s + 15));
+    // สแกนประตูใช้กติกา 15 นาที · เวลากลับที่อนุมัติแล้วคือการกลับเสมอ
+    const scan = passes.find(p => (!morning && prior ? p > s + 15 : p >= s));
+    const fixed = (returnTimes || []).map(toMin).find(p => p >= s);
+    const back = fixed !== undefined && !(scan < fixed) ? fixed : scan;
     if (back > due) away.push([e, Math.min(back, STD_END_MIN)]);
   });
   let min = 0;
@@ -8378,16 +8402,17 @@ function absenceForDay(dayLeaves, stdStartMin, hadScan, lastScanMin, firstScanMi
   // 2026-12-25 (เจ้าของตัดสิน): มีลาพักร้อนช่วงสาย/บ่าย แล้วมาครั้งแรกตอนบ่าย = ช่วงก่อนมาถึงที่ไม่มีใบครอบนับขาด
   // (มาระหว่างใบ นับถึงเวลาที่ใบนั้นเริ่ม · แก้เวลาเข้าแล้วไม่นับ)
   const earliest = earliestMin != null ? earliestMin : firstScanMin;
-  if (!morning && hourly.some(l => l.type === 'annual') && earliest >= LUNCH_END_MIN) {
-    const inside = hourlyChains(own).find(c => earliest >= c.s && earliest <= c.e);
-    // สแกนครั้งเดียวหลังใบจบ บอกไม่ได้ว่ามาหรือกลับ (เช่น ลืมสแกนเช้า สแกนตอนเลิกงาน) => นับเฉพาะก่อนใบลา
-    // สแกนติดกันภายใน 10 นาที หรือสแกนแรกหลังเลิกงาน = นับเป็นสแกนเดียว
-    const lone = lastScanMin - earliest <= 10 || earliest >= STD_END_MIN;
-    const cut = inside ? inside.s : lone && earliest >= startMin ? startMin : earliest;
+  if (!morning && earliest >= LUNCH_END_MIN) {
+    const at = hourlyChains(own).filter(c => c.s <= earliest).pop();
+    const cut = at ? at.s : earliest;
     const gone = Math.max(0, workMin(stdStartMin, cut) - hourlyChains(own).reduce((s, c) => s + workMin(c.s, Math.min(cut, c.e)), 0));
     // มาถึงก่อนใบลาเริ่มแล้วไม่มีสแกนหลังลาจบ ช่วงหลังลาก็ยังขาดตามกติกาเดิม
     const tail = !autoEnd && earliest < startMin && lastScanMin < endMin ? workMin(endMin, STD_END_MIN) : 0;
     return { absentMinutes: Math.max(floor, gone + tail), coveredAsFull: false };
+  }
+  // ลาเช้า + ลาบ่าย แล้วมีแค่สแกนตอนเลิกงาน = ช่วงก่อนใบบ่ายที่ไม่มีใบครอบนับขาด
+  if (morning && earliest >= STD_END_MIN && chains.length > 1) {
+    return { absentMinutes: Math.max(floor, openMin(stdStartMin, chains[chains.length - 1].s)), coveredAsFull: false };
   }
   // ใบพักร้อนเช้า: ต้องมีสแกนตั้งแต่เวลาเริ่มลาเป็นต้นไป -- เจ้าของตัดสินว่าคนที่ลาตั้งแต่ 08:30 ไม่ได้มาก่อนหน้านั้น
   const i = hourly.findIndex((l, n) => !((n === 0 && morning && isAuto(l)) || (lastScanMin != null && (lastScanMin >= toMin(l.hourlyEnd) ||
@@ -8468,7 +8493,7 @@ function returnLateMinutes(pl, firstScanAfterCutoff, rawCheckOut) {
 // เวลาที่ใช้เทียบ "สาย" ของแถววัน: เวลาเข้า หรือ (วันสายของใบลาครึ่งเช้าที่ไม่มีเวลาเข้า) สแกนแรกหลังตัด · ฝั่งเว็บอย่างเดียว
 function lateArrivalTime(d) {
   if (d.checkIn) return d.checkIn;
-  if (d.status === 'late' && d.partialLeave && d.firstScanAfterCutoff) return d.firstScanAfterCutoff;
+  if (d.status === 'late' && (d.partialLeave || d.returnLateMin) && d.firstScanAfterCutoff) return d.firstScanAfterCutoff;
   return null;
 }
 // นาทีสายของแถววัน · อ้างอิงเวลาลาจบ (ไม่นับพักเที่ยง) ถ้ามีใบลา ไม่งั้นเวลาเข้างานเหมือนเดิม
@@ -8478,6 +8503,9 @@ function dayLateMinutes(d, stdStartMin) {
   const [h, m] = t.split(':').map(Number);
   const arr = h * 60 + m;
   const ref = lateReferenceMin(d, stdStartMin);
+  // มาบ่ายหลังใบลาช่วงสาย/บ่าย: ช่วงก่อนใบลาเป็น "ขาด" แล้ว นาทีสายจึงมีเฉพาะที่นับจากเวลาลาจบ
+  // สแกนเดียวตอนเลิกงานไม่ใช่ "เวลามาถึง" -- นาทีสายมีเฉพาะที่นับจากเวลาลาจบ
+  if (!d.checkIn && d.returnLateMin && (ref === stdStartMin || arr >= STD_END_MIN)) return d.returnLateMin;
   let late = ref > stdStartMin ? lateAfterLeaveMin(ref, arr) : Math.max(0, arr - ref);
   // 2026-12-25 (เจ้าของตัดสิน): มาถึงระหว่าง/หลังใบลาช่วงสาย ชั่วโมงที่ลาไม่นับสาย (ลา 10:00-11:00 มา 10:40 = 90)
   (d.leaveSpans || []).forEach(c => {
@@ -8624,7 +8652,10 @@ function generatePeriodDays(start, end, isCurrent, userId) {
     const _absCorrections = _approvedDay.filter(l => l.type === 'time-correction' && l.dateFrom === dateStr);
     // 2026-12-25 (รีวิว Opus): สแกนกลับก่อนเที่ยงไม่ถูกเก็บเป็น checkOut อยู่แค่ใน lastScan -- ไม่นับแล้วคนที่กลับมาจริงถูกหักว่าขาด
     const _absLastScan = (_ceRec && _ceRec.lastScan) || null;
-    const _absScanMins = [checkIn, firstScanAfterCutoff, checkOut, _absLastScan, ..._absCorrections.map(l => l.correctedTime)]
+    // "เวลากลับจากลา" (returnTime) ไม่ใช่เวลาเข้า-ออก: ไม่พิสูจน์ว่ามาตอนเช้า ใช้เป็นหลักฐานว่า "กลับแล้ว" อย่างเดียว
+    const _absReturns = _absCorrections.filter(l => l.correctionField === 'returnTime').map(l => l.correctedTime);
+    const _absClockFix = _absCorrections.filter(l => l.correctionField !== 'returnTime');
+    const _absScanMins = [checkIn, firstScanAfterCutoff, checkOut, _absLastScan, ..._absClockFix.map(l => l.correctedTime)]
       .filter(Boolean).map(lateNightCheckoutMins).filter(Number.isFinite);
     const _dayHourly = (!isCompanyTrip && !isFuture && uid) ? DATA_LEAVES.filter(l => l.userId == uid && l.status === 'approved' &&
       ['annual', 'sick', 'business'].includes(l.type) && l.dateFrom <= dateStr && (l.dateTo || l.dateFrom) >= dateStr) : [];
@@ -8632,8 +8663,8 @@ function generatePeriodDays(start, end, isCurrent, userId) {
     const _absReal = [rawCheckIn || checkIn, firstScanAfterCutoff, checkOut, _absLastScan].filter(Boolean).map(lateNightCheckoutMins).filter(Number.isFinite);
     const _abs = _absEligible
       // ส่งใบดิบ (ไม่ต่อใบ) เพราะต้องรู้ประเภทของแต่ละใบ
-      ? absenceForDay(_dayHourly, _absStd, !!(checkIn || checkOut || _absLastScan || _absCorrections.length),
-        _absScanMins.length ? Math.max(..._absScanMins) : null,
+      ? absenceForDay(_dayHourly, _absStd, !!(checkIn || checkOut || _absLastScan || _absClockFix.length),
+        _absScanMins.length ? Math.max(..._absScanMins, ...returnedUntil(_dayHourly, _absStd, _absReturns)) : null,
         _absReal.length ? Math.min(..._absReal) : (_absScanMins.length ? Math.min(..._absScanMins) : null),
         _absScanMins.length ? Math.min(..._absScanMins) : null)
       : { absentMinutes: 0, coveredAsFull: false };
@@ -8780,8 +8811,8 @@ function generatePeriodDays(start, end, isCurrent, userId) {
     // ยกเว้นเหตุสุดวิสัยตั้งเป็น 0 โดย "ไม่เปลี่ยนสถานะ" ของวันที่ไม่ใช่ late/absent (ไม่งั้นวันที่มาทำงานครึ่งวัน
     // กลายเป็น excused แล้วหลุดจากจำนวนวันทำงาน)
     let absentMinutes = (_abs.coveredAsFull || isFullDayPersonalLeaveStatus(status) || status === 'abroad') ? 0 : _abs.absentMinutes;
-    let returnLateMin = (_absOn && !isWeekend && !isPubHoliday && _absUser?.role !== 'driver' && ['present', 'late'].includes(status))
-      ? midLeaveReturnLate(_dayHourly, _absStd, checkIn, (_ceRec && _ceRec.doorScans)) : 0;
+    let returnLateMin = (_absOn && !isWeekend && !isPubHoliday && _absUser?.role !== 'driver' && ['present', 'late', 'not-clocked-in'].includes(status))
+      ? midLeaveReturnLate(_dayHourly, _absStd, checkIn, (_ceRec && _ceRec.doorScans), _absReturns) : 0;
     if (returnLateMin > 0) status = 'late';
     let excused = false, excusedReason = '';
     if (uid && !isFuture && (status === 'late' || status === 'absent' || absentMinutes > 0)) {
@@ -13938,7 +13969,7 @@ function renderUserRequestsPanel(panel) {
     'long-distance':  L('🚗 Long Distance','🚗 แจ้ง Long Distance'),
   };
   const tcLabel = l => l.type === 'time-correction'
-    ? (l.correctionField === 'checkIn' ? L('✏️ Check-In Time Edit','✏️ ขออนุมัติแก้ไขเวลาเข้างาน') : L('✏️ Check-Out Time Edit','✏️ ขออนุมัติแก้ไขเวลาเลิกงาน'))
+    ? tcFieldTitle(l.correctionField)
     : null;
 
   // Merge DATA_LEAVES for current user
@@ -14037,7 +14068,7 @@ function openMyRequestsModal() {
     'long-distance':  L('🚗 Long Distance','🚗 แจ้ง Long Distance'),
   };
   const getTcLabel = l => l.type === 'time-correction'
-    ? (l.correctionField === 'checkIn' ? L('✏️ Check-In Time Edit','✏️ ขออนุมัติแก้ไขเวลาเข้างาน') : L('✏️ Check-Out Time Edit','✏️ ขออนุมัติแก้ไขเวลาเลิกงาน'))
+    ? tcFieldTitle(l.correctionField)
     : null;
 
   const fromLeaves = DATA_LEAVES
@@ -17579,8 +17610,21 @@ function formatTimePart(l) {
 }
 
 // ===== APPROVALS =====
+// 2026-12-25 (เจ้าของสั่ง): ใบขอแก้เวลามีช่องที่สาม 'returnTime' = เวลากลับจากลารายชั่วโมง
+function tcFieldTitle(f) {
+  return f === 'checkIn' ? L('✏️ Check-In Time Edit','✏️ ขออนุมัติแก้ไขเวลาเข้างาน')
+    : f === 'returnTime' ? L('✏️ Return-from-Leave Time Edit','✏️ ขออนุมัติแก้ไขเวลากลับจากลา')
+    : L('✏️ Check-Out Time Edit','✏️ ขออนุมัติแก้ไขเวลาเลิกงาน');
+}
+function tcFieldName(f) {
+  return f === 'checkIn' ? L('check-in time', 'เวลาเข้างาน')
+    : f === 'returnTime' ? L('return-from-leave time', 'เวลากลับจากลา') : L('check-out time', 'เวลาเลิกงาน');
+}
+function tcFieldArrow(f) { return f === 'checkIn' ? '⬆️' : f === 'returnTime' ? '↩️' : '⬇️'; }
+
 function leaveTypeLabel(l) {
   if (l.type === 'time-correction') {
+    if (l.correctionField === 'returnTime') return tcFieldTitle(l.correctionField);
     return l.correctionField === 'checkIn'
       ? (currentLang==='en' ? '✏️ Request Check-In Time Edit' : '✏️ ขออนุมัติแก้ไขเวลาเข้างาน')
       : (currentLang==='en' ? '✏️ Request Check-Out Time Edit' : '✏️ ขออนุมัติแก้ไขเวลาเลิกงาน');
@@ -18100,8 +18144,8 @@ function buildApprovalCard(l, role) {
   let detail = '';
   let reasonLine = '';
   if (l.type === 'time-correction') {
-    const fieldTh  = l.correctionField === 'checkIn' ? L('check-in time', 'เวลาเข้างาน') : L('check-out time', 'เวลาเลิกงาน');
-    const arrow    = l.correctionField === 'checkIn' ? '⬆️' : '⬇️';
+    const fieldTh  = tcFieldName(l.correctionField);
+    const arrow    = tcFieldArrow(l.correctionField);
     const origTxt  = l.originalTime && l.originalTime !== '—' ? (currentLang === 'ja' ? `変更前 ${escapeHtml(l.originalTime)}` : L(`was ${escapeHtml(l.originalTime)}`, `เดิม ${escapeHtml(l.originalTime)}`)) : L('no original data', 'ไม่มีข้อมูลเดิม');
     detail      = `<div style="font-size:13px;color:var(--text);margin-top:6px">${arrow} ${fieldTh} (${origTxt}) → <strong>${escapeHtml(l.correctedTime)}</strong></div>`;
     reasonLine  = `<div style="font-size:13px;color:var(--text-muted);margin-top:4px">📝 ${L('Reason', 'เหตุผล')}: ${escapeHtml(l.reason)}</div>`;
@@ -19566,7 +19610,9 @@ const NOTIFICATION_RENDERERS = {
   // so the message has to carry the whole fact: which time, which day, from what to what, by whom
   // and why -- otherwise the only way to find out is to notice the number changed.
   'time-corrected': p => {
-    const fld = p.field === 'checkOut'
+    const fld = p.field === 'returnTime'
+      ? (currentLang === 'ja' ? '休暇からの戻り時刻' : L('return-from-leave', 'เวลากลับจากลา'))
+      : p.field === 'checkOut'
       ? (currentLang === 'ja' ? '退勤時刻' : L('check-out', 'เวลาออกงาน'))
       : (currentLang === 'ja' ? '出勤時刻' : L('check-in', 'เวลาเข้างาน'));
     const from = p.originalTime && p.originalTime !== '—' ? p.originalTime : '—';
@@ -20146,8 +20192,8 @@ function showApprovalDetail(id) {
   // Type-specific detail block
   let detailHtml = '';
   if (l.type === 'time-correction') {
-    const fieldTh = l.correctionField === 'checkIn' ? L('check-in time', 'เวลาเข้างาน') : L('check-out time', 'เวลาเลิกงาน');
-    const arrow   = l.correctionField === 'checkIn' ? '⬆️' : '⬇️';
+    const fieldTh = tcFieldName(l.correctionField);
+    const arrow   = tcFieldArrow(l.correctionField);
     const origTxt = l.originalTime && l.originalTime !== '—' ? escapeHtml(l.originalTime) : L('no original data', 'ไม่มีข้อมูลเดิม');
     detailHtml = row(L('Details', 'รายละเอียด'), `${arrow} ${fieldTh}: ${origTxt} → <strong>${escapeHtml(l.correctedTime)}</strong>`);
   } else if (l.type === 'upcountry') {
@@ -23619,7 +23665,8 @@ function openTimeCorrectionModal(date, checkIn, checkOut) {
   // ไม่ใช่ทาสีทับ (tc-field ถูกล้างเป็นค่าว่างด้านบนอยู่แล้ว แต่ class ไม่เคยถูกถอด ⇒ เปิดรอบสอง
   // ปุ่มเดิมจะดูเหมือนยังถูกเลือกทั้งที่ฟอร์มถือว่ายังไม่ได้เลือก)
   // ยาม: tests/time-correction-selected-state.test.js
-  ['tc-btn-in','tc-btn-out'].forEach(id => {
+  refreshReturnButton(date, currentUser && currentUser.id);
+  ['tc-btn-in','tc-btn-out','tc-btn-return'].forEach(id => {
     document.getElementById(id).classList.remove('tc-field-selected');
   });
   // Reset to default (non-quick-fix) UI — openQuickFixCheckIn() overrides these right after calling this
@@ -23639,6 +23686,24 @@ function openTimeCorrectionModal(date, checkIn, checkOut) {
   document.getElementById('tc-submit-btn').textContent = L('📤 Submit Request', '📤 ยื่นคำร้อง');
   document.getElementById('time-correction-modal').classList.add('show');
 }
+// ใบลาที่เริ่มเช้าใช้ "แก้เวลาเข้างาน" แทน (ยังไม่เคยมาก่อนใบ จึงไม่มี "การกลับ")
+function isMidDayLeaveStart(hhmm) {
+  const ws = APP_SETTINGS.workSchedule;
+  const std = (ws?.standardStartHour ?? 8) * 60 + (ws?.standardStartMinute ?? 30);
+  const [h, m] = String(hhmm).split(':').map(Number);
+  return h * 60 + m > std + HALFDAY_TOL_MIN;
+}
+
+// ปุ่ม "เวลากลับจากลา" มีเฉพาะวันที่เจ้าของข้อมูลมีใบลารายชั่วโมง (อนุมัติหรือรออนุมัติ)
+function refreshReturnButton(date, uid) {
+  const spans = DATA_LEAVES.filter(l => l.userId === uid && l.hourlyStart && l.hourlyEnd && l.dateFrom === date
+    && ['annual','sick','business'].includes(l.type) && (l.status === 'approved' || String(l.status).startsWith('pending'))
+    && isMidDayLeaveStart(l.hourlyStart))
+    .sort((a, b) => a.hourlyStart.localeCompare(b.hourlyStart));
+  document.getElementById('tc-btn-return').style.display = spans.length ? '' : 'none';
+  document.getElementById('tc-current-return').textContent = spans.map(l => `${l.hourlyStart}–${l.hourlyEnd}`).join(', ');
+}
+
 function closeTimeCorrectionModal() {
   // a cancelled modal must not leave a refusal armed for whatever is corrected next
   _morningDenyTarget = null;
@@ -23650,11 +23715,18 @@ function closeTimeCorrectionModal() {
 // suspicious check-in (< 06:00) immediately with no separate approval step, since they are
 // already the approval authority. Any other time edit (this button doesn't apply) still goes
 // through the normal pending-md flow via openTimeCorrectionModal() unchanged.
+function openQuickFixReturn(date, userId) {
+  openQuickFixCheckIn(date, userId, null);
+  selectCorrectionField('returnTime');
+  document.getElementById('tc-modal-title').textContent = L('🔧 Set Return-from-Leave Time', '🔧 ใส่เวลากลับจากลา');
+}
+
 function openQuickFixCheckIn(date, userId, currentCheckIn) {
   const user = DATA_USERS.find(u => u.id === userId);
   openTimeCorrectionModal(date, currentCheckIn, null);
   selectCorrectionField('checkIn');
   _tcQuickFixTarget = user ? { userId, name: user.name } : null;
+  if (user) refreshReturnButton(date, userId);
 
   document.getElementById('tc-modal-title').textContent = L('🔧 Quick Fix Check-In Time', '🔧 แก้ไขเวลาเข้างานด่วน');
   const banner = document.getElementById('tc-warning-banner');
@@ -23667,7 +23739,6 @@ function openQuickFixCheckIn(date, userId, currentCheckIn) {
 
 function selectCorrectionField(field) {
   document.getElementById('tc-field').value = field;
-  const isIn = field === 'checkIn';
   const inBtn  = document.getElementById('tc-btn-in');
   const outBtn = document.getElementById('tc-btn-out');
   // 2026-10-21 (เจ้าของรายงานพร้อมภาพหน้าจอโหมดมืด): ของเดิมเขียนสีลงไปตรงๆ ตรงนี้ ซึ่งชนะกฎธีม
@@ -23676,8 +23747,9 @@ function selectCorrectionField(field) {
   // (เกณฑ์ขั้นต่ำคือ 4.5:1) = มองไม่เห็นข้อความบนปุ่มที่ตัวเองเพิ่งกดเลือก
   // สีทั้งหมดย้ายไป css/style.css (.tc-field-btn / .tc-field-selected) ซึ่งมีกฎของทั้งสองธีม
   // ยาม: tests/theme-aware-colors.test.js
-  inBtn.classList.toggle('tc-field-selected', isIn);
-  outBtn.classList.toggle('tc-field-selected', !isIn);
+  inBtn.classList.toggle('tc-field-selected', field === 'checkIn');
+  outBtn.classList.toggle('tc-field-selected', field === 'checkOut');
+  document.getElementById('tc-btn-return').classList.toggle('tc-field-selected', field === 'returnTime');
 }
 
 async function submitTimeCorrection() {
@@ -23690,7 +23762,7 @@ async function submitTimeCorrection() {
   // other submit function guards against an empty date; the server now rejects one anyway (see
   // DATE_RE/isValidDateStr), but failing fast client-side avoids a needless round trip.
   if (!date)   { showToast(L('⚠️ Please specify the date', '⚠️ กรุณาระบุวันที่'), 'warning'); return; }
-  if (!field)  { showToast(L('⚠️ Please choose check-in or check-out to edit', '⚠️ กรุณาเลือกว่าจะแก้ไขเวลาเข้าหรือออก'), 'warning'); return; }
+  if (!field)  { showToast(L('⚠️ Please choose which time to edit', '⚠️ กรุณาเลือกว่าจะแก้ไขเวลาไหน'), 'warning'); return; }
   if (!time)   { showToast(L('⚠️ Please enter a valid time', '⚠️ กรุณาระบุเวลาที่ถูกต้อง'), 'warning'); return; }
   if (!reason) { showToast(L('⚠️ Please specify the reason', '⚠️ กรุณาระบุเหตุผล'), 'warning'); return; }
   // 2026-10-02 (owner): refusing a flagged morning is two facts -- "this was not a real early
@@ -23709,7 +23781,7 @@ async function submitTimeCorrection() {
   const originalRaw = field === 'checkIn'
     ? document.getElementById('tc-current-in').textContent
     : document.getElementById('tc-current-out').textContent;
-  const originalTime = (originalRaw === L('— (no data)', '— (ไม่มีข้อมูล)')) ? '—' : originalRaw;
+  const originalTime = (field === 'returnTime' || originalRaw === L('— (no data)', '— (ไม่มีข้อมูล)')) ? '—' : originalRaw;
   const isQuickFix = !!_tcQuickFixTarget;
   const targetUid = isQuickFix ? _tcQuickFixTarget.userId : currentUser.id;
   const pp = payPeriodBlockedForDate(date, targetUid);
@@ -23758,7 +23830,10 @@ async function submitTimeCorrection() {
   const _tcRoleLabel = { manager: L('Manager','Manager'), accounting: L('Accounting','Accounting'), md: L('Managing Director','Managing Director') };
   const _tcApproverName = _tcRoleLabel[STATUS_TO_ROLE[getInitialStatus('time-correction')]] || STATUS_TO_ROLE[getInitialStatus('time-correction')];
   showToast(
-    isQuickFix
+    isQuickFix && field === 'returnTime'
+      ? (currentLang === 'ja' ? `✅ ${quickFixName}の休暇からの戻り時刻を登録しました — 即時反映`
+          : L(`✅ Return-from-leave time saved for ${quickFixName} — applied now`, `✅ บันทึกเวลากลับจากลาของ ${quickFixName} แล้ว — มีผลทันที`))
+    : isQuickFix
       ? (currentLang === 'ja' ? `✅ ${quickFixName}の${field === 'checkIn' ? '出勤' : '退勤'}時刻を修正しました — 即時反映` : L(`✅ ${field === 'checkIn' ? 'Check-in' : 'Check-out'} time fixed for ${quickFixName} — applied immediately`, `✅ แก้ไขเวลา${field === 'checkIn' ? 'เข้างาน' : 'ออกงาน'}ของ ${quickFixName} เรียบร้อย — มีผลทันที`))
       : (currentLang === 'ja'
           ? `✏️ 勤怠修正を送信しました — ${_tcApproverName}の承認待ちです`
@@ -23920,7 +23995,7 @@ function renderLeaveHistory() {
   tbody.innerHTML = myLeaves.map(l => {
     let cfg = getLEAVE_TYPE_CFG()[l.type] || { icon:'📋', label: l.type, badgeClass:'badge-info' };
     if (l.type === 'time-correction') {
-      cfg = { ...cfg, label: l.correctionField === 'checkIn' ? L('Check-In Time Edit','ขออนุมัติแก้ไขเวลาเข้างาน') : L('Check-Out Time Edit','ขออนุมัติแก้ไขเวลาเลิกงาน') };
+      cfg = { ...cfg, label: tcFieldTitle(l.correctionField).replace('✏️ ', '') };
     }
     // 2026-08-16 (Opus audit L-10): was a generic "Pending" for every pending-* status, unlike
     // renderMyRequests() which already names the specific approver -- same map, copied verbatim.
@@ -24767,6 +24842,13 @@ function showAttendanceDetail(date) {
       inFixBtn.style.display = 'none';
       inFixBtn.onclick = null;
     }
+  const retFixBtn = document.getElementById('att-detail-return-fix-btn');
+  if (retFixBtn) {
+    const can = !isViewingSelf && isMdAccountingView() && DATA_LEAVES.some(l => l.userId === targetUserId && l.dateFrom === date
+      && l.hourlyStart && l.status === 'approved' && ['annual','sick','business'].includes(l.type) && isMidDayLeaveStart(l.hourlyStart));
+    retFixBtn.style.display = can ? '' : 'none';
+    retFixBtn.onclick = can ? () => { closeAttDetail(); openQuickFixReturn(date, targetUserId); } : null;
+  }
   } else {
     inEl.textContent = '—';
     inEl.style.color = '#cbd5e1';
@@ -27862,7 +27944,7 @@ function renderAuditLog() {
       // fmtDate() follows the chosen language, which the raw string never did.
       const _audDate = v => v ? escapeHtml(fmtDate(new Date(v + 'T12:00:00'))) : '';
       if (r.type === 'time-correction') {
-        period = `${_audDate(r.dateFrom)} · ${r.correctionField==='checkIn'?L('Check In','เข้างาน'):L('Check Out','ออกงาน')} ${escapeHtml(r.originalTime||'')}→${escapeHtml(r.correctedTime||'')}`;
+        period = `${_audDate(r.dateFrom)} · ${r.correctionField==='checkIn'?L('Check In','เข้างาน'):r.correctionField==='returnTime'?L('Return from leave','กลับจากลา'):L('Check Out','ออกงาน')} ${escapeHtml(r.originalTime||'')}→${escapeHtml(r.correctedTime||'')}`;
       } else if (r.dateFrom === r.dateTo || !r.dateTo) {
         period = _audDate(r.dateFrom);
       } else {

@@ -616,7 +616,7 @@ function notifyLeaveStatusChange(oldStatus, leave) {
   // one the employee submitted themselves still follows the ordinary approved/rejected path.
   if (leave.type === 'time-correction' && oldStatus === null && leave.status === 'approved' && leave.approver) {
     const target = users.find(u => u.id === leave.userId);
-    const fieldEn = leave.correctionField === 'checkOut' ? 'check-out' : 'check-in';
+    const fieldEn = leave.correctionField === 'checkOut' ? 'check-out' : leave.correctionField === 'returnTime' ? 'return-from-leave' : 'check-in';
     sendPushToUser(leave.userId, {
       title: 'Attendance time corrected',
       body: `${leave.approver} set your ${fieldEn} on ${leave.dateFrom} to ${leave.correctedTime}`
@@ -627,7 +627,7 @@ function notifyLeaveStatusChange(oldStatus, leave) {
     }, {
       kind: 'time-corrected',
       params: {
-        leaveId: leave.id, date: leave.dateFrom, field: leave.correctionField === 'checkOut' ? 'checkOut' : 'checkIn',
+        leaveId: leave.id, date: leave.dateFrom, field: ['checkOut', 'returnTime'].includes(leave.correctionField) ? leave.correctionField : 'checkIn',
         originalTime: leave.originalTime || '', correctedTime: leave.correctedTime || '',
         by: leave.approver || '', reason: leave.reason || '',
       },
@@ -737,7 +737,7 @@ function buildResultDetailRows(leave, lang) {
     }
     if (leave.otEndTime) rows.push([t.lblReturnTime, leave.otEndTime]);
   } else if (leave.type === 'time-correction') {
-    if (leave.correctedTime) rows.push([t.lblCorrectedTime, leave.correctedTime]);
+    if (leave.correctedTime) rows.push([leave.correctionField === 'returnTime' ? t.lblReturnFromLeave : t.lblCorrectedTime, leave.correctedTime]);
   } else if (leave.type === 'personal-car') {
     if (leave.personalCarRate != null) rows.push([t.lblRate, `฿${Number(leave.personalCarRate).toLocaleString()}`]);
   }
@@ -6990,8 +6990,8 @@ function validateLeaveFreeFields(body) {
   if (body.correctedTime !== undefined && body.correctedTime !== '' && !HHMM_RE.test(body.correctedTime)) {
     return 'correctedTime must be in HH:MM format';
   }
-  if (body.correctionField !== undefined && !['checkIn', 'checkOut'].includes(body.correctionField)) {
-    return 'correctionField must be checkIn or checkOut';
+  if (body.correctionField !== undefined && !['checkIn', 'checkOut', 'returnTime'].includes(body.correctionField)) {
+    return 'correctionField must be checkIn, checkOut or returnTime';
   }
   // 2026-08-09 (2nd-pass audit): was lower-bound-only -- otHours:2000 used to pass.
   if (body.otHours !== undefined && (!isFiniteNonNegNumber(body.otHours) || Number(body.otHours) > OT_HOURS_MAX)) {
@@ -7245,8 +7245,8 @@ app.post('/api/leaves', withLeavesLock((req, res) => {
       if (!body.correctedTime || !HHMM_RE.test(body.correctedTime)) {
         return res.status(400).json({ success:false, message:'correctedTime is required and must be in HH:MM format for time-correction requests' });
       }
-      if (!['checkIn', 'checkOut'].includes(body.correctionField)) {
-        return res.status(400).json({ success:false, message:'correctionField must be checkIn or checkOut for time-correction requests' });
+      if (!['checkIn', 'checkOut', 'returnTime'].includes(body.correctionField)) {
+        return res.status(400).json({ success:false, message:'correctionField must be checkIn, checkOut or returnTime for time-correction requests' });
       }
     }
     if (type === 'abroad') {
@@ -7489,6 +7489,10 @@ app.post('/api/leaves', withLeavesLock((req, res) => {
     // MUST stay BELOW `const leaves = readLeaves()` above: this block reads `leaves`, and sitting
     // above the read is a TDZ ReferenceError on every excused POST -- the exact trap the abroad
     // check two lines up already carries a warning about, and which this code fell into once.
+    // 2026-12-25: "เวลากลับจากลา" ต้องมีใบลารายชั่วโมงที่เริ่มหลังเช้าในวันนั้นจริง ไม่ใช่แค่ซ่อนปุ่มในหน้าเว็บ
+    if (type === 'time-correction' && body.correctionField === 'returnTime' && !returnTimeHasLeave(leaves, userId, body.dateFrom, body.correctedTime)) {
+      return res.status(400).json({ success:false, message:'No mid-day hourly leave on that date for this return time' });
+    }
     const excusedReturns = [];
     if (type === 'excused') {
       const _excTo = body.dateTo || body.dateFrom;
@@ -8002,13 +8006,18 @@ app.put('/api/leaves/:id', withLeavesLock((req, res) => {
     // mirrored here against the RESOLVED value (this update's value if it touches the field,
     // otherwise the existing stored value), same pattern as the driver-OT check just above.
     if (newType === 'time-correction') {
+      if ((updates.correctionField !== undefined ? updates.correctionField : leave.correctionField) === 'returnTime'
+        && (updates.correctedTime !== undefined || updates.correctionField !== undefined || updates.dateFrom !== undefined)
+        && !returnTimeHasLeave(leaves, leave.userId, updates.dateFrom || leave.dateFrom, updates.correctedTime || leave.correctedTime)) {
+        return res.status(400).json({ success:false, message:'No mid-day hourly leave on that date for this return time' });
+      }
       const resolvedCorrectedTime = updates.correctedTime !== undefined ? updates.correctedTime : leave.correctedTime;
       const resolvedCorrectionField = updates.correctionField !== undefined ? updates.correctionField : leave.correctionField;
       if (!resolvedCorrectedTime || !HHMM_RE.test(resolvedCorrectedTime)) {
         return res.status(400).json({ success:false, message:'correctedTime is required and must be in HH:MM format for time-correction requests' });
       }
-      if (!['checkIn', 'checkOut'].includes(resolvedCorrectionField)) {
-        return res.status(400).json({ success:false, message:'correctionField must be checkIn or checkOut for time-correction requests' });
+      if (!['checkIn', 'checkOut', 'returnTime'].includes(resolvedCorrectionField)) {
+        return res.status(400).json({ success:false, message:'correctionField must be checkIn, checkOut or returnTime for time-correction requests' });
       }
     }
     // SECURITY FIX 2026-08-10 (round-11 re-audit): same class of gap as the two checks just above
@@ -8857,8 +8866,10 @@ function planSickExtensions(leaves, users, logs, today, isHoliday, isLocked, isM
     // กลับมาแล้ว = มีสแกนหลังเริ่มลาเกินช่วงสแกนออก (ขาออกตอนเริ่มลาไม่นับ) หรือสแกนครั้งแรกอยู่ในใบ = เพิ่งมาถึง
     const first = scans.length ? Math.min(...scans) : null;
     const came = scans.some(m => m > start + 15) || (first !== null && first >= start && first <= end);
+    // "เวลากลับจากลา" ของใบก่อนหน้า ไม่เกี่ยวกับใบป่วยใบนี้
+    const fixes = l2 => approved(l2) && (l2.correctionField !== 'returnTime' || toMin(l2.correctedTime) > start);
     if (l.autoExtended || l.quotaShort) {
-      if ((came || mine(l.userId, d, 'time-correction', approved) || mine(l.userId, d, 'excused', approved)) &&
+      if ((came || mine(l.userId, d, 'time-correction', fixes) || mine(l.userId, d, 'excused', approved)) &&
           !isMdApproved(l.userId, d)) out.push({ id: l.id, action: 'revert' });
       // โควตากลับมา (ใบอื่นถูกยกเลิก/ปฏิเสธ) ต่อเพิ่มได้อีก -- ผ่านด่านเดียวกับการต่อครั้งแรกข้างล่าง
       if (!l.quotaShort) return;
@@ -8875,13 +8886,8 @@ function planSickExtensions(leaves, users, logs, today, isHoliday, isLocked, isM
     if (day.some(x => (Number(x.days) || 0) > 0 || toMin(x.hourlyEnd) > end)) return;   // ต้องเป็นใบสุดท้ายของวัน
     // 2026-12-25 (เจ้าของตัดสิน): ต้องมีพักร้อนอยู่ก่อนหน้า ไม่ต้องต่อกัน -- ช่วงว่างนับขาดเอง
     if (!day.some(x => x.type === 'annual' && toMin(x.hourlyEnd) <= start)) return;
-    // ใบไม่ต่อกันและมีสแกนในช่องว่าง = กลับมาทำงานแล้ว เป็นเพียงลากลางวัน ไม่ต่อ
-    const before = day.filter(x => x.type === 'annual' && toMin(x.hourlyEnd) <= start);
-    const chain = hourlyChains([...day, l]).find(c => start >= c.s && start < c.e);
-    if (!before.some(x => toMin(x.hourlyStart) >= chain.s) &&
-        before.some(x => scans.some(m => m >= toMin(x.hourlyStart) + (toMin(x.hourlyStart) > 8 * 60 + 45 ? 16 : 0) && m <= start + 15))) return;
     if (['abroad', 'excused'].some(t => mine(l.userId, d, t, approved))) return;
-    if (mine(l.userId, d, 'time-correction', x => approved(x) || isPending(x))) return;
+    if (mine(l.userId, d, 'time-correction', x => (approved(x) || isPending(x)) && (x.correctionField !== 'returnTime' || toMin(x.correctedTime) > start))) return;
     // เครื่องสแกนล่มต้องไม่กลายเป็นการตัดโควตา: ต้องมีสแกนจาก "เครื่อง" ของใครสักคนช่วงเลิกงาน (16:00 ขึ้นไป)
     const deviceAlive = [...logs.values()].some(log => {
       const r = log[d] || {};
@@ -11713,22 +11719,54 @@ function hourlyChains(leaves) {
 }
 
 // 2026-12-25 (เจ้าของตัดสิน): ลาช่วงเช้า/สายต้องสแกนกลับภายในเวลาลาจบ ไม่งั้นสาย นับจากเวลาลาจบถึงสแกนถัดไป (ไม่นับพักเที่ยง)
-// ลา 10:00-11:00 กลับ 13:10 = สาย 70 นาที · มีแค่สแกนตอนเลิกงาน = สาย 330 · ใบที่จบ 12:00 สแกนกลับภายใน 13:00 ไม่สาย
+// ใช้กับใบช่วงบ่ายด้วย (ลา 14:00-15:00 ต้องสแกนภายใน 15:00) · ลา 10:00-11:00 กลับ 13:10 = สาย 70 นาที · มีแค่สแกนตอนเลิกงาน = สาย 330 · ใบที่จบ 12:00 สแกนกลับภายใน 13:00 ไม่สาย
 // ใบช่วงสาย: สแกนภายใน 15 นาทีแรกของใบถือเป็นขาออก (เจ้าของตัดสิน 2026-12-25) · ใบที่เริ่มตอนเข้างาน: สแกนก่อนเวลาเริ่มลาไม่นับเป็นการกลับ
 // นาทีที่มีใบลาอื่นครอบไม่นับ และช่วงที่ทับกันนับครั้งเดียว
 // DUAL-SYNC: เหมือนกันทุกตัวอักษรกับอีกไฟล์
-function midLeaveReturnLate(dayLeaves, stdStartMin, checkIn, doorScans) {
+// กลับก่อนใบจบ = ถือว่าอยู่ที่ทำงานตั้งแต่ใบจบ (ใช้แทนสแกนหลังใบลาในกติกาขาดงาน)
+// DUAL-SYNC: app.js / server.js
+function returnedUntil(dayLeaves, stdStartMin, returnTimes) {
+  const chains = hourlyChains(dayLeaves || []);
+  return (returnTimes || []).map(t => {
+    const r = lateNightCheckoutMins(t);
+    const c = chains.filter(x => x.s <= r && x.s > stdStartMin + HALFDAY_TOL_MIN).pop();
+    return c ? Math.max(r, c.e) : NaN;
+  }).filter(Number.isFinite);
+}
+
+function returnTimeHasLeave(leaves, userId, date, time) {
+  const ws = getAppSettings().workSchedule;
+  const std = (ws?.standardStartHour ?? 8) * 60 + (ws?.standardStartMinute ?? 30);
+  return (leaves || []).some(l => l.userId == userId && l.dateFrom === date && l.hourlyStart
+    && ['annual', 'sick', 'business'].includes(l.type) && (l.status === 'approved' || String(l.status).startsWith('pending'))
+    && parseHHMMToMins(l.hourlyStart) > std + HALFDAY_TOL_MIN && parseHHMMToMins(time) >= parseHHMMToMins(l.hourlyStart));
+}
+
+function midLeaveReturnLate(dayLeaves, stdStartMin, checkIn, doorScans, returnTimes) {
   const toMin = s => { const [h, m] = String(s || '').split(':').map(Number); return h * 60 + m; };
   const inMin = toMin(checkIn);
   const passes = (Array.isArray(doorScans) ? doorScans : []).map(toMin).filter(Number.isFinite)
     .map(p => (p < BUSINESS_DAY_START_MINS ? p + 1440 : p)).sort((a, b) => a - b);
   const chains = hourlyChains(dayLeaves);
   const away = [];
-  chains.forEach(({ s, e }) => {
+  // ครั้งแรกที่มา: ไม่มีทั้งเวลาเข้าและสแกนก่อนใบลา (มาบ่าย) -- อยู่ในใบใดใบหนึ่ง = ไม่สาย ไม่งั้นสายเฉพาะจากใบที่จบล่าสุด
+  const first = passes[0];
+  const insideLeave = chains.some(c => first >= c.s && first <= c.e);
+  const lastEnded = chains.filter(c => c.e <= first).pop();
+  chains.forEach(c => {
+    const { s, e } = c;
+    if (!(e < STD_END_MIN)) return;
     const morning = s <= stdStartMin + HALFDAY_TOL_MIN;
-    if (!(inMin < s && e < STD_END_MIN && (morning || (s < LUNCH_START_MIN && e <= LUNCH_END_MIN)))) return;
+    const prior = inMin < s || passes.some(p => p < s);
+    if (morning && !(inMin < s)) return;                       // ใบเช้าที่มาหลังเริ่มลา ใช้กติกาสายของใบเช้าเดิม
+    // มีใบเช้าและไม่มีการมาก่อนใบนี้ = กติกาสายตอนมาถึงนับช่วงนี้ไปแล้ว ห้ามนับซ้ำ
+    if (!prior && (Number.isFinite(inMin) || insideLeave || c !== lastEnded
+      || (first < STD_END_MIN && chains.some(x => x !== c && x.s <= stdStartMin + HALFDAY_TOL_MIN)))) return;
     const due = e >= LUNCH_START_MIN && e <= LUNCH_END_MIN ? LUNCH_END_MIN : e;
-    const back = passes.find(p => (morning ? p >= s : p > s + 15));
+    // สแกนประตูใช้กติกา 15 นาที · เวลากลับที่อนุมัติแล้วคือการกลับเสมอ
+    const scan = passes.find(p => (!morning && prior ? p > s + 15 : p >= s));
+    const fixed = (returnTimes || []).map(toMin).find(p => p >= s);
+    const back = fixed !== undefined && !(scan < fixed) ? fixed : scan;
     if (back > due) away.push([e, Math.min(back, STD_END_MIN)]);
   });
   let min = 0;
@@ -11833,16 +11871,17 @@ function absenceForDay(dayLeaves, stdStartMin, hadScan, lastScanMin, firstScanMi
   // 2026-12-25 (เจ้าของตัดสิน): มีลาพักร้อนช่วงสาย/บ่าย แล้วมาครั้งแรกตอนบ่าย = ช่วงก่อนมาถึงที่ไม่มีใบครอบนับขาด
   // (มาระหว่างใบ นับถึงเวลาที่ใบนั้นเริ่ม · แก้เวลาเข้าแล้วไม่นับ)
   const earliest = earliestMin != null ? earliestMin : firstScanMin;
-  if (!morning && hourly.some(l => l.type === 'annual') && earliest >= LUNCH_END_MIN) {
-    const inside = hourlyChains(own).find(c => earliest >= c.s && earliest <= c.e);
-    // สแกนครั้งเดียวหลังใบจบ บอกไม่ได้ว่ามาหรือกลับ (เช่น ลืมสแกนเช้า สแกนตอนเลิกงาน) => นับเฉพาะก่อนใบลา
-    // สแกนติดกันภายใน 10 นาที หรือสแกนแรกหลังเลิกงาน = นับเป็นสแกนเดียว
-    const lone = lastScanMin - earliest <= 10 || earliest >= STD_END_MIN;
-    const cut = inside ? inside.s : lone && earliest >= startMin ? startMin : earliest;
+  if (!morning && earliest >= LUNCH_END_MIN) {
+    const at = hourlyChains(own).filter(c => c.s <= earliest).pop();
+    const cut = at ? at.s : earliest;
     const gone = Math.max(0, workMin(stdStartMin, cut) - hourlyChains(own).reduce((s, c) => s + workMin(c.s, Math.min(cut, c.e)), 0));
     // มาถึงก่อนใบลาเริ่มแล้วไม่มีสแกนหลังลาจบ ช่วงหลังลาก็ยังขาดตามกติกาเดิม
     const tail = !autoEnd && earliest < startMin && lastScanMin < endMin ? workMin(endMin, STD_END_MIN) : 0;
     return { absentMinutes: Math.max(floor, gone + tail), coveredAsFull: false };
+  }
+  // ลาเช้า + ลาบ่าย แล้วมีแค่สแกนตอนเลิกงาน = ช่วงก่อนใบบ่ายที่ไม่มีใบครอบนับขาด
+  if (morning && earliest >= STD_END_MIN && chains.length > 1) {
+    return { absentMinutes: Math.max(floor, openMin(stdStartMin, chains[chains.length - 1].s)), coveredAsFull: false };
   }
   // ใบพักร้อนเช้า: ต้องมีสแกนตั้งแต่เวลาเริ่มลาเป็นต้นไป -- เจ้าของตัดสินว่าคนที่ลาตั้งแต่ 08:30 ไม่ได้มาก่อนหน้านั้น
   const i = hourly.findIndex((l, n) => !((n === 0 && morning && isAuto(l)) || (lastScanMin != null && (lastScanMin >= toMin(l.hourlyEnd) ||
@@ -12013,7 +12052,10 @@ function generatePeriodDays(start, end, isCurrent, user, attLog, leaves, appSett
     const _absCorrections = _approvedDay.filter(l => l.type === 'time-correction' && l.dateFrom === dateStr);
     // 2026-12-25 (รีวิว Opus): สแกนกลับก่อนเที่ยงไม่ถูกเก็บเป็น checkOut อยู่แค่ใน lastScan -- ไม่นับแล้วคนที่กลับมาจริงถูกหักว่าขาด
     const _absLastScan = (_ceRec && _ceRec.lastScan) || null;
-    const _absScanMins = [checkIn, firstScanAfterCutoff, checkOut, _absLastScan, ..._absCorrections.map(l => l.correctedTime)]
+    // "เวลากลับจากลา" (returnTime) ไม่ใช่เวลาเข้า-ออก: ไม่พิสูจน์ว่ามาตอนเช้า ใช้เป็นหลักฐานว่า "กลับแล้ว" อย่างเดียว
+    const _absReturns = _absCorrections.filter(l => l.correctionField === 'returnTime').map(l => l.correctedTime);
+    const _absClockFix = _absCorrections.filter(l => l.correctionField !== 'returnTime');
+    const _absScanMins = [checkIn, firstScanAfterCutoff, checkOut, _absLastScan, ..._absClockFix.map(l => l.correctedTime)]
       .filter(Boolean).map(lateNightCheckoutMins).filter(Number.isFinite);
     const _dayHourly = (!isCompanyTrip && !isFuture && uid) ? leaves.filter(l => l.userId == uid && l.status === 'approved' &&
       ['annual', 'sick', 'business'].includes(l.type) && l.dateFrom <= dateStr && (l.dateTo || l.dateFrom) >= dateStr) : [];
@@ -12021,8 +12063,8 @@ function generatePeriodDays(start, end, isCurrent, user, attLog, leaves, appSett
     const _absReal = [rawCheckIn || checkIn, firstScanAfterCutoff, checkOut, _absLastScan].filter(Boolean).map(lateNightCheckoutMins).filter(Number.isFinite);
     const _abs = _absEligible
       // ส่งใบดิบ (ไม่ต่อใบ) เพราะต้องรู้ประเภทของแต่ละใบ
-      ? absenceForDay(_dayHourly, _absStd, !!(checkIn || checkOut || _absLastScan || _absCorrections.length),
-        _absScanMins.length ? Math.max(..._absScanMins) : null,
+      ? absenceForDay(_dayHourly, _absStd, !!(checkIn || checkOut || _absLastScan || _absClockFix.length),
+        _absScanMins.length ? Math.max(..._absScanMins, ...returnedUntil(_dayHourly, _absStd, _absReturns)) : null,
         _absReal.length ? Math.min(..._absReal) : (_absScanMins.length ? Math.min(..._absScanMins) : null),
         _absScanMins.length ? Math.min(..._absScanMins) : null)
       : { absentMinutes: 0, coveredAsFull: false };
@@ -12153,8 +12195,8 @@ function generatePeriodDays(start, end, isCurrent, user, attLog, leaves, appSett
     // 2026-12-23: ชั่วโมงที่ขาดของวันนี้ (ตัวคู่ของ app.js) · วันที่ได้รับยกเว้นตั้งเป็น 0 โดยไม่เปลี่ยนสถานะของวัน
     // ที่ไม่ใช่ late/absent (ไม่งั้นวันที่มาทำงานครึ่งวันกลายเป็น excused แล้วหลุดจากจำนวนวันทำงาน)
     let absentMinutes = (_abs.coveredAsFull || isFullDayPersonalLeaveStatus(status) || status === 'abroad') ? 0 : _abs.absentMinutes;
-    let returnLateMin = (_absOn && !isWeekend && !isPubHoliday && user.role !== 'driver' && ['present', 'late'].includes(status))
-      ? midLeaveReturnLate(_dayHourly, _absStd, checkIn, (_ceRec && _ceRec.doorScans)) : 0;
+    let returnLateMin = (_absOn && !isWeekend && !isPubHoliday && user.role !== 'driver' && ['present', 'late', 'not-clocked-in'].includes(status))
+      ? midLeaveReturnLate(_dayHourly, _absStd, checkIn, (_ceRec && _ceRec.doorScans), _absReturns) : 0;
     if (returnLateMin > 0) status = 'late';
     let excused = false, excusedReason = '';
     if (uid && !isFuture && (status === 'late' || status === 'absent' || absentMinutes > 0)) {
@@ -13421,7 +13463,7 @@ const EMAIL_I18N = {
     lblRejectReason: 'เหตุผลที่ไม่อนุมัติ',
     lblDate: 'วันที่', lblReturnTime: 'เวลาที่กลับ', lblLocation: 'สถานที่ / ลูกค้า',
     lblMileage: 'เลขไมล์', lblDistance: 'ระยะทาง', lblWorkedDate: 'วันที่ไปทำงาน',
-    lblCorrectedTime: 'เวลาที่แก้ไข', lblOtHours: 'ชั่วโมง OT', lblRate: 'อัตรา', lblReason: 'เหตุผล', lblRequestedBy: 'ผู้ขอ',
+    lblCorrectedTime: 'เวลาที่แก้ไข', lblReturnFromLeave: 'เวลากลับจากลา', lblOtHours: 'ชั่วโมง OT', lblRate: 'อัตรา', lblReason: 'เหตุผล', lblRequestedBy: 'ผู้ขอ',
     payslipTitle: 'สลิปเงินเดือน', payslipSubject: (name, period) => `สลิปเงินเดือน ${period} — ${name}`,
     payslipGross: 'เงินเดือนและเบี้ยเลี้ยงต่างๆ', payslipBonus: 'โบนัส', payslipTotalIncome: 'รวมรายได้',
     payslipSSF: 'ประกันสังคม', payslipPVD: 'กองทุนสำรองเลี้ยงชีพ', payslipPIT: 'ภาษีหัก ณ ที่จ่าย', payslipAbsence: 'หักเงินเดือนจากการขาดงาน',
@@ -13447,7 +13489,7 @@ const EMAIL_I18N = {
     lblRejectReason: 'Reason for rejection',
     lblDate: 'Date', lblReturnTime: 'Return time', lblLocation: 'Location / Client',
     lblMileage: 'Mileage', lblDistance: 'Distance', lblWorkedDate: 'Worked on',
-    lblCorrectedTime: 'Corrected time', lblOtHours: 'OT hours', lblRate: 'Rate', lblReason: 'Reason', lblRequestedBy: 'Requested by',
+    lblCorrectedTime: 'Corrected time', lblReturnFromLeave: 'Return from leave', lblOtHours: 'OT hours', lblRate: 'Rate', lblReason: 'Reason', lblRequestedBy: 'Requested by',
     payslipTitle: 'Payslip', payslipSubject: (name, period) => `Payslip ${period} — ${name}`,
     payslipGross: 'Salary & Allowances', payslipBonus: 'Bonus', payslipTotalIncome: 'Total Income',
     payslipSSF: 'Social Security (SSF)', payslipPVD: 'Provident Fund (PVD)', payslipPIT: 'Income Tax (PIT)', payslipAbsence: 'Absence deduction',
@@ -13473,7 +13515,7 @@ const EMAIL_I18N = {
     lblRejectReason: '却下の理由',
     lblDate: '日付', lblReturnTime: '帰宅時間', lblLocation: '場所 / 訪問先',
     lblMileage: '走行距離', lblDistance: '距離', lblWorkedDate: '出勤日',
-    lblCorrectedTime: '修正後の時刻', lblOtHours: '残業時間', lblRate: 'レート', lblReason: '理由', lblRequestedBy: '申請者',
+    lblCorrectedTime: '修正後の時刻', lblReturnFromLeave: '休暇からの戻り', lblOtHours: '残業時間', lblRate: 'レート', lblReason: '理由', lblRequestedBy: '申請者',
     payslipTitle: '給与明細', payslipSubject: (name, period) => `給与明細 ${period} — ${name}`,
     payslipGross: '給与・諸手当', payslipBonus: 'ボーナス', payslipTotalIncome: '収入合計',
     payslipSSF: '社会保険料', payslipPVD: '積立基金 (PVD)', payslipPIT: '源泉徴収税', payslipAbsence: '欠勤控除',
