@@ -12334,7 +12334,8 @@ function generatePeriodDays(start, end, isCurrent, user, attLog, leaves, appSett
       }
     }
     // 2026-12-25 (เจ้าของสั่ง): การลาคิดทีละ 1 ชม. ไม่มีหักเป็นนาที -- ขาดของแต่ละวันปัดขึ้นเป็นชั่วโมงเต็ม (เดิม 3 ชม. 30 น. หักตามนาที)
-    absentMinutes = Math.ceil(absentMinutes / 60) * 60;
+    // เริ่มใช้กับวันที่ 1 ม.ค. 2027 เป็นต้นไป (เจ้าของสั่ง 2026-12-25) · ก่อนหน้านั้นหักตามนาทีเดิม
+    if (dateStr >= '2027-01-01') absentMinutes = Math.ceil(absentMinutes / 60) * 60;
     days.push({ date: dateStr, isWeekend, isPubHoliday, isFuture, status, checkIn, checkOut, lateOut, upcountry, longDistance, longDistanceKm, longDistanceAllowance, lateApproved, firstScanAfterCutoff, partialLeave, checkInSource, checkOutSource, checkOutReview, morningReviewNeeded, morningReview, rawCheckOut, rawCheckIn, checkInEdited, excused, excusedReason, absentMinutes, returnLateMin, leaveSpans: _absOn ? hourlyChains(_dayHourly) : [] });
     d.setDate(d.getDate() + 1);
   }

@@ -3,7 +3,7 @@
 // ใครไม่ถูกนับขาด (MD, ก่อนวันเริ่มงาน, abroad, วันนี้, วันหยุด, excused), ใบแก้เวลาถือเป็นสแกน,
 // สถานะวันที่ไม่ใช่ late/absent ต้องไม่ถูก excused เปลี่ยน, และใบ 'am' ต้องมาไม่เกินเวลาที่ลาจบ
 'use strict';
-// 2026-12-25: ค่าในวงเล็บคือช่องว่างจริงเป็นนาที · ที่หักจริงปัดขึ้นเป็นชั่วโมงเต็ม
+// ค่าในวงเล็บคือช่องว่างจริงเป็นนาที · MON อยู่หลัง 1 ม.ค. 2027 จึงหักปัดขึ้นเป็นชั่วโมงเต็ม
 const hr = m => Math.ceil(m / 60) * 60;
 const fs = require('fs');
 const path = require('path');
@@ -574,13 +574,15 @@ for (const side of ['server', 'client']) {
     assert.strictEqual(absent([lv('annual', '10:00', '11:00'), lv('sick', '14:00', '15:00', { quotaShort: true }), back('10:55')]), 240));
 }
 
-// ===== เจ้าของสั่ง 2026-12-25: ขาดหักเต็มชั่วโมง ไม่มีหักเป็นนาที (ปัดขึ้น ต่อวัน) =====
+// ===== เจ้าของสั่ง 2026-12-25: ตั้งแต่ 1 ม.ค. 2027 ขาดหักเต็มชั่วโมง (ปัดขึ้น ต่อวัน) ก่อนหน้านั้นตามนาที =====
 for (const side of ['server', 'client']) {
-  test(`${side} ลาป่วยบ่าย กลับ 13:50 ไม่มีสแกน ขาด 3 ชม. 30 น. => หัก 4 ชม.`, () => {
-    const lv = over => ({ id: nextId++, userId: 7, status: 'approved', dateFrom: MON, dateTo: MON, days: 0, ...over });
-    const leaves = [lv({ type: 'sick', hourlyStart: '13:00', hourlyEnd: '14:00' }), lv({ type: 'time-correction', correctionField: 'returnTime', correctedTime: '13:50' })];
-    assert.strictEqual(run(side, { user: U(), leaves, att: {} }, MON).absentMinutes, 240);
-  });
+  for (const [date, want] of [['2026-12-31', 210], ['2027-01-04', 240]]) {
+    test(`${side} กลับ 13:50 ไม่มีสแกน วันที่ ${date} => ${want}`, () => {
+      const lv = over => ({ id: nextId++, userId: 7, status: 'approved', dateFrom: date, dateTo: date, days: 0, ...over });
+      const leaves = [lv({ type: 'sick', hourlyStart: '13:00', hourlyEnd: '14:00' }), lv({ type: 'time-correction', correctionField: 'returnTime', correctedTime: '13:50' })];
+      assert.strictEqual(run(side, { user: U(), leaves, att: {} }, date).absentMinutes, want);
+    });
+  }
 }
 
 console.log(`\n${passed} passed`);
