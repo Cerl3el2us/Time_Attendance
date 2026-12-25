@@ -11731,8 +11731,9 @@ function hourlyChains(leaves) {
 // DUAL-SYNC: app.js / server.js
 function leaveExitWindow(passMins, startMin) {
   if (startMin < LUNCH_START_MIN || startMin > LUNCH_END_MIN) return 15;
-  const atLunch = new Set((passMins || []).filter(p => p >= LUNCH_START_MIN - 15 && p < startMin));
-  return atLunch.size % 2 === 1 ? 0 : 15;
+  const first = Math.min(...(passMins || []));              // สแกนแรกของวันคือการมาถึง ไม่ใช่การออกไปพัก
+  const atLunch = new Set((passMins || []).filter(p => p > first && p >= LUNCH_START_MIN - 15 && p < startMin));
+  return atLunch.size % 2 === 1 ? -1 : 15;                  // -1: กลับตรงเวลาเริ่มลาพอดีก็นับ (ผู้เรียกใช้ >)
 }
 
 function returnedUntil(dayLeaves, stdStartMin, returnTimes, doorScans) {
@@ -11743,7 +11744,7 @@ function returnedUntil(dayLeaves, stdStartMin, returnTimes, doorScans) {
     return c ? Math.max(r, c.e) : NaN;
   }).filter(Number.isFinite);
   const passes = (doorScans || []).map(lateNightCheckoutMins);
-  const onTime = chains.filter(c => passes.some(p => p > c.s + leaveExitWindow(passes, c.s)
+  const onTime = chains.filter(c => passes.some(p => p > c.s + (passes.some(q => q < c.s) ? leaveExitWindow(passes, c.s) : -1)
     && p <= (c.e >= LUNCH_START_MIN && c.e <= LUNCH_END_MIN ? LUNCH_END_MIN : c.e))).map(c => c.e);
   return [...fixed, ...onTime];
 }
