@@ -70,7 +70,7 @@
 // is already bumped on every deploy that touches the front-end -- so this is the deploy round,
 // not a semantic version. The old code set a hardcoded 'v1.0.0' into `.sidebar-footer > div`,
 // an element that does not exist in index.html, so no version was ever actually displayed.
-const APP_BUILD = 267;
+const APP_BUILD = 268;
 function renderBuildLabel() {
   const el = document.getElementById('sidebar-build');
   if (el) el.textContent = 'Build ' + APP_BUILD;
@@ -19730,6 +19730,15 @@ const NOTIFICATION_RENDERERS = {
       ? `${notifDateRange(p.date)}はその後の打刻がないため、${notifTypeLabel(p.type)}を${p.end}まで延長し、残数から差し引きました。出勤していた場合は打刻修正を申請してください`
       : L(`No scan after your leave on ${notifDateRange(p.date)}: ${notifTypeLabel(p.type)} was extended to ${p.end} and deducted from your balance. If you were at work, request a time correction`,
           `ไม่มีสแกนหลังใบลาวันที่ ${notifDateRange(p.date)}: ระบบต่อ${notifTypeLabel(p.type)}ถึง ${p.end} และหักโควตาแล้ว ถ้าคุณมาทำงาน ให้ยื่นขอแก้เวลา`)) }),
+  'leave-auto-extended': p => ({ icon: p.restored ? '↩️' : '⏱️', text: p.restored
+    ? (currentLang === 'ja'
+      ? `${p.employeeName || ''}さんの${notifDateRange(p.date)}の${notifTypeLabel(p.type)}は${p.end}までに戻り、残数も戻りました`
+      : L(`${p.employeeName || ''}'s ${notifTypeLabel(p.type)} on ${notifDateRange(p.date)} is back to ending at ${p.end}, and the balance is restored`,
+          `ใบ${notifTypeLabel(p.type)}ของ ${p.employeeName || ''} วันที่ ${notifDateRange(p.date)} กลับไปสิ้นสุด ${p.end} และคืนโควตาแล้ว`))
+    : (currentLang === 'ja'
+      ? `${p.employeeName || ''}さんは打刻がないため、${notifDateRange(p.date)}の${notifTypeLabel(p.type)}が${p.end}まで延長され、残数から差し引かれました`
+      : L(`${p.employeeName || ''}'s ${notifTypeLabel(p.type)} on ${notifDateRange(p.date)} was extended to ${p.end} and deducted from the balance (no scan afterwards)`,
+          `ระบบต่อใบ${notifTypeLabel(p.type)}ของ ${p.employeeName || ''} วันที่ ${notifDateRange(p.date)} ถึง ${p.end} และหักโควตาแล้ว (ไม่มีสแกนหลังใบลา)`)) }),
   'absence-reminder': p => ({ icon: '⏱️', text: currentLang === 'ja'
     ? `休暇でカバーされていない欠勤が${p.hours}時間あります（${p.days}日分、${notifDateRange(p.from, p.to)}）。休暇か打刻修正を申請してください。申請しないと給与から控除されます`
     : L(`You have ${p.hours} absent hours with no leave (${p.days} day(s), ${notifDateRange(p.from, p.to)}). File leave or a time correction, or it will be deducted from your salary`,

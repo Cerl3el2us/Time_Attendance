@@ -26,7 +26,7 @@ function constStmt(name) {
 const runStart = SRC.indexOf('const runSickExtensions = ');
 const RUN_SRC = SRC.slice(runStart, SRC.indexOf('function applySickExtensions()', runStart));
 const CODE = [
-  ...['LUNCH_START_MIN', 'LUNCH_END_MIN', 'BUSINESS_DAY_START_MINS', 'SICK_EXTEND_FROM'].map(constStmt),
+  ...['LUNCH_START_MIN', 'LUNCH_END_MIN', 'BUSINESS_DAY_START_MINS', 'SICK_EXTEND_FROM', 'OWNER_USER_ID'].map(constStmt),
   ...['hourlyLeaveChargedMinutes', 'returnFromMin', 'lateNightCheckoutMins', 'addDaysToDateStr', 'quotaExtendEnd',
     'planSickExtensions', 'planReturnShorten', 'applyReturnShorten', 'applySickExtensions'].map(extractFunction),
   RUN_SRC,
@@ -35,20 +35,20 @@ const CODE = [
 
 const D = '2027-01-04';                 // วันจันทร์
 let nextId = 1;
-const lv = (type, a, b, over = {}) => ({ id: nextId++, userId: 7, type, status: 'approved', dateFrom: D, dateTo: D, days: 0, hourlyStart: a, hourlyEnd: b, ...over });
-const ret = t => ({ id: nextId++, userId: 7, type: 'time-correction', status: 'approved', dateFrom: D, dateTo: D, correctionField: 'returnTime', correctedTime: t });
+const lv = (type, a, b, over = {}) => ({ id: nextId++, userId: 17, type, status: 'approved', dateFrom: D, dateTo: D, days: 0, hourlyStart: a, hourlyEnd: b, ...over });
+const ret = t => ({ id: nextId++, userId: 17, type: 'time-correction', status: 'approved', dateFrom: D, dateTo: D, correctionField: 'returnTime', correctedTime: t });
 
 function world(leaves, { quota = 100000, md = false, locked = false, confirmed = false } = {}) {
-  const w = { leaves, saves: 0, cf: 0, quota };
+  const w = { leaves, saves: 0, cf: 0, quota, review: [], owner: [] };
   const ctx = {
     console: { log() {}, error: (...a) => { throw new Error(a.join(' ')); } },
     withLeavesLock: fn => () => fn(),
     readLeaves: () => JSON.parse(JSON.stringify(w.leaves)),
     saveLeaves: next => { w.saves++; w.leaves = JSON.parse(JSON.stringify(next)); },
-    readUsers: () => [{ id: 7, role: 'user' }, { id: 8, role: 'user' }],
+    readUsers: () => [{ id: 17, role: 'user', name: 'A' }, { id: 18, role: 'user', name: 'B' }],
     readJSON: () => ({}),
     // คนอื่นสแกนออกจากเครื่อง = เครื่องสแกนไม่ล่ม
-    buildAttendanceLogForUser: u => (u.id === 7 ? { [D]: { checkIn: '08:20', doorScans: ['08:20'] } }
+    buildAttendanceLogForUser: u => (u.id === 17 ? { [D]: { checkIn: '08:20', doorScans: ['08:20'] } }
       : { [D]: { checkOut: '17:35', checkOutSource: 'device' } }),
     bangkokYmd: () => ({ h: 9 }), bangkokDateStr: () => '2027-01-05',
     getAppSettings: () => ({}), absenceRulesOn: () => true,
@@ -58,7 +58,8 @@ function world(leaves, { quota = 100000, md = false, locked = false, confirmed =
       .filter(l => l.userId === user.id && l.type === type && l.status === 'approved')
       .reduce((s, l) => s + ctx.charged(l.hourlyStart, l.hourlyEnd), 0),
     refreshSnapshottedCarryForward: () => { w.cf++; },
-    broadcast() {}, broadcastLeaveUpdated() {}, sendPushToUser: () => Promise.resolve(), getTypeLabel: t => t,
+    broadcast() {}, broadcastLeaveUpdated() {}, sendPushToUser: (to, payload, inbox) => { if (inbox.kind === 'leave-auto-extended') w.owner.push(to); return Promise.resolve(); }, getTypeLabel: t => t,
+    notifyMdAccounting: (payload, inbox, except) => w.review.push({ inbox, except }),
   };
   vm.createContext(ctx);
   vm.runInContext(CODE, ctx);
@@ -99,6 +100,18 @@ test('รันซ้ำแล้วไม่เขียนอีก', () => {
   assert.strictEqual(JSON.stringify(w.leaves), snapshot);
 });
 
+test('ต่อใบ => แจ้ง MD/บัญชีครั้งเดียว (ไม่ซ้ำเจ้าของใบ) · รันซ้ำไม่แจ้งอีก', () => {
+  const sick = lv('sick', '13:00', '16:00');
+  const w = world([sick]);
+  w.run(); w.run();
+  assert.strictEqual(w.review.length, 1);
+  assert.strictEqual(w.review[0].inbox.kind, 'leave-auto-extended');
+  assert.strictEqual(w.review[0].inbox.params.end, '17:30');
+  assert.strictEqual(w.review[0].inbox.params.restored, false);
+  assert.strictEqual(w.review[0].except, 17);
+  assert.deepStrictEqual(w.owner, [7]);          // เจ้าของระบบได้ด้วย ครั้งเดียว
+});
+
 test('โควตาไม่พอ => ต่อเท่าที่เหลือและติด quotaShort · โควตากลับมา => ต่อจนครบ', () => {
   const sick = lv('sick', '13:00', '16:00');
   const w = world([sick], { quota: 240 });
@@ -127,7 +140,7 @@ test('พักร้อน: ยื่นเวลากลับคืนชั
 
 for (const flag of ['md', 'locked', 'confirmed']) {
   test(`งวดปิด (${flag}) => ไม่ต่อ ไม่ย่อ ไม่เขียน`, () => {
-    const leaves = [lv('sick', '13:00', '16:00'), lv('annual', '09:30', '12:00', { userId: 8 }), { ...ret('10:20'), userId: 8 }];
+    const leaves = [lv('sick', '13:00', '16:00'), lv('annual', '09:30', '12:00', { userId: 18 }), { ...ret('10:20'), userId: 18 }];
     const w = world(leaves, { [flag]: true });
     w.run();
     assert.strictEqual(w.saves, 0);

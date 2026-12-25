@@ -219,6 +219,7 @@ const SAMPLE = {
   'cf-expiry-reminder': { minutes: 780, expiryDate: '2027-11-30' },
   'cf-run-overdue': { year: 2026 },
   'sick-leave-extended': { type: 'sick', date: '2027-11-02', end: '17:30', restored: false },
+  'leave-auto-extended': { employeeName: 'Somchai', type: 'sick', date: '2027-11-02', end: '17:30', restored: false },
   'absence-reminder': { days: 2, hours: '6.5', from: '2027-11-02', to: '2027-11-03' },
   'cf-manual-decision': { employeeName: 'Somchai', userId: 9, year: 2026, deactivatedAt: '2026-06-30T03:00:00.000Z' },
 };

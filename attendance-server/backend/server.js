@@ -429,7 +429,7 @@ const NOTIFICATION_RETENTION_DAYS = 90;
 const NOTIFICATION_MAX_PER_USER = 300;
 // Every kind the server writes (app.js NOTIFICATION_RENDERERS has one renderer per kind).
 const NOTIFICATION_KINDS = ['request-approved', 'request-rejected', 'approval-needed', 'request-revoked',
-  'accounting-revoked', 'approved-cancelled', 'leave-shortened', 'sick-leave-extended', 'absence-reminder', 'cf-expiry-reminder', 'cf-run-overdue',
+  'accounting-revoked', 'approved-cancelled', 'leave-shortened', 'sick-leave-extended', 'leave-auto-extended', 'absence-reminder', 'cf-expiry-reminder', 'cf-run-overdue',
   'cf-manual-decision', 'time-corrected'];
 // Pages a link may point at (app.js openNotificationLink).
 const NOTIFICATION_LINK_PAGES = ['my-requests', 'approval', 'approval-history', 'leave', 'settings', 'attendance'];
@@ -8859,6 +8859,7 @@ function autoYearEndCarryForward() {
 // ถึง 17:30 และหักโควตาจริง (โควตาคิดจากใบ) · ถ้าใบแก้เวลาของวันนั้นได้รับอนุมัติภายหลัง คืนใบเป็นของเดิม
 // เฉพาะวันตั้งแต่ SICK_EXTEND_FROM ไม่ย้อนแก้ใบเก่า · รอบที่ MD อนุมัติเงินเดือนแล้วไม่แตะ · ป่วยอย่างเดียวไม่เกี่ยว
 const SICK_EXTEND_FROM = '2026-12-26';
+const OWNER_USER_ID = 7;   // บัญชีพนักงานของ Teerawat (เจ้าของระบบ)
 // ใบต่อได้ถึงกี่โมงด้วยโควตาที่เหลือ: ถึง 17:30 ถ้าพอ ไม่งั้นเพิ่มเป็นชั่วโมงเต็มเท่าที่พอ · Pure
 function quotaExtendEnd(start, fromEnd, remainingMin) {
   const base = hourlyLeaveChargedMinutes(start, fromEnd);
@@ -9051,6 +9052,21 @@ function applySickExtensions() {
     }, { kind: 'sick-leave-extended', params: { type: l.type, date: l.dateFrom, end: l.hourlyEnd, restored },
       link: { page: 'my-requests', leaveId: l.id, date: l.dateFrom } })
       .catch(e => console.error('[LEAVE] extension notice failed:', e && e.message));
+    // 2026-12-25 (เจ้าของตัดสิน): การต่อ/คืนใบป่วย-กิจ แจ้งในแอปให้ MD และบัญชีด้วย (เจ้าของใบได้จากข้อความด้านบน) ไม่ส่งอีเมล
+    const name = (readUsers().find(u => u.id === l.userId) || {}).name || '';
+    notifyMdAccounting({ title: restored ? 'Leave Restored' : 'Leave Extended', body: `${name} ${l.dateFrom}: now ends at ${l.hourlyEnd}`,
+      tag: 'ta-sick-extended-staff', url: '/' },
+    { kind: 'leave-auto-extended', params: { employeeName: name, type: l.type, date: l.dateFrom, end: l.hourlyEnd, restored },
+      link: { page: 'approval-history', leaveId: l.id, date: l.dateFrom } }, l.userId);
+    // 2026-12-25 (เจ้าของสั่ง "เอาให้ผมด้วย"): บัญชีพนักงานของเจ้าของได้แจ้งเดียวกัน · บัญชีนี้ไม่ใช่ md/accounting
+    // จึงห้ามใส่ kind นี้ใน NOTIFICATION_ROLE_KINDS ไม่งั้นถูกกรองทิ้ง
+    if (l.userId !== OWNER_USER_ID) {
+      sendPushToUser(OWNER_USER_ID, { title: restored ? 'Leave Restored' : 'Leave Extended', body: `${name} ${l.dateFrom}: now ends at ${l.hourlyEnd}`,
+        tag: 'ta-sick-extended-staff', url: '/' },
+      { kind: 'leave-auto-extended', params: { employeeName: name, type: l.type, date: l.dateFrom, end: l.hourlyEnd, restored },
+        link: { page: 'attendance' } })
+        .catch(e => console.error('[LEAVE] owner notice failed:', e && e.message));
+    }
   });
 }
 
