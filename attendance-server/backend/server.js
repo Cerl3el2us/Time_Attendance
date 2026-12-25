@@ -10238,11 +10238,27 @@ function planAttachmentClear(leaves, record) {
   const ids = new Set(Array.isArray(record.targetIds) ? record.targetIds : []);
   const eligible = l => l.type !== 'clear-attachments' && l.dateFrom < cutoff;
   const files = new Set();
+  // 2026-12-25 (รีวิว Opus): สองข้อนี้กันลบถาวรผิดไฟล์ -- (1) targetIds เป็นเลขใบไม่ใช่ชื่อไฟล์ ถ้าไฟล์ถูกเปลี่ยน
+  // หลังยื่นคำขอ จะลบไฟล์ใหม่ที่ไม่มีใครเลือก จึงต้องตรงกับชื่อใน targetSnapshot (คำขอเก่าที่ไม่มีชื่อใช้แบบเดิม)
+  // (2) OT คนขับหลายแถวใช้ไฟล์เดียวกัน ลบได้เมื่อทุกใบที่ใช้อยู่ถูกเลือกและเก่ากว่าวันตัดเท่านั้น
+  const picked = new Map((Array.isArray(record.targetSnapshot) ? record.targetSnapshot : [])
+    .filter(s => s && !s.replaced && s.file).map(s => [Number(s.leaveId), path.basename(String(s.file))]));
+  // คำขอที่แนบรายชื่อไฟล์มา: ลบได้เฉพาะที่อยู่ในรายชื่อ (สิ่งที่ผู้อนุมัติเห็น) ทั้งไฟล์ปัจจุบันและประวัติ
+  const listed = new Set((Array.isArray(record.targetSnapshot) ? record.targetSnapshot : [])
+    .filter(s => s && s.file).map(s => path.basename(String(s.file))));
   leaves.forEach(l => {
-    if (ids.has(l.id) && l.attachment && eligible(l)) files.add(path.basename(l.attachment));
+    if (!(ids.has(l.id) && l.attachment && eligible(l))) return;
+    const name = path.basename(l.attachment);
+    if (listed.size && picked.get(l.id) !== name) return;
+    const stillNeeded = leaves.some(o => o !== l && (
+      (o.attachment && path.basename(o.attachment) === name && !(ids.has(o.id) && eligible(o))) ||
+      (o.type !== 'clear-attachments' && !(ids.has(o.id) && eligible(o)) && (o.attachmentHistory || [])
+        .some(h => h.attachment && !h.deletedAt && path.basename(h.attachment) === name))));
+    if (!stillNeeded) files.add(name);
   });
   (Array.isArray(record.targetHistoryFiles) ? record.targetHistoryFiles : []).forEach(raw => {
     const name = path.basename(String(raw));
+    if (listed.size && !listed.has(name)) return;
     const holders = leaves.filter(l => (l.attachmentHistory || [])
       .some(h => h.attachment && path.basename(h.attachment) === name));
     if (!holders.length || !holders.every(eligible)) return;
@@ -10308,12 +10324,14 @@ app.post('/api/attachments/clear', requireRole('md'), withLeavesLock((req, res) 
   // The replacement trail itself is kept (who replaced what, when); only stamp that the file is gone
   // so it is not offered again.
   const clearedHistoryFiles = [];
+  const historyClearedIds = [];
   const _clearedAt = new Date().toISOString();
   leaves.forEach(l => (l.attachmentHistory || []).forEach(h => {
     const name = h.attachment && path.basename(h.attachment);
     if (name && !h.deletedAt && deletedFilenames.has(name)) {
       h.deletedAt = _clearedAt;
       clearedHistoryFiles.push(h.attachment);
+      if (!historyClearedIds.includes(l.id)) historyClearedIds.push(l.id);
     }
   }));
   saveLeaves(leaves);
@@ -10338,7 +10356,8 @@ app.post('/api/attachments/clear', requireRole('md'), withLeavesLock((req, res) 
   // the full onmessage dispatch in app.js), so every other open tab kept stale `attachment` fields
   // until a manual reload regardless. Now sends only the actually-cleared ids, and app.js has a
   // real handler for it (see LEAVES_ATTACHMENTS_CLEARED in the WS dispatch).
-  broadcast({ type: 'LEAVES_ATTACHMENTS_CLEARED', clearedIds, clearedHistoryFiles });
+  // 2026-12-25: ส่งแค่เลขใบ -- ชื่อไฟล์อาจมีชื่อคนหรืออาการป่วย และข้อความนี้ถึงทุกคนที่ต่ออยู่
+  broadcast({ type: 'LEAVES_ATTACHMENTS_CLEARED', clearedIds, historyClearedIds });
   res.json({ success:true, cleared, clearedIds, clearedHistoryFiles });
 }));
 
@@ -11043,7 +11062,8 @@ function getAppSettings() {
     leave:        { ...DEFAULT_APP_SETTINGS.leave,        ...(raw.leave       || {}) },
     allowanceTypes:   raw.allowanceTypes   || DEFAULT_APP_SETTINGS.allowanceTypes,
     lateDeductPolicy: raw.lateDeductPolicy || DEFAULT_APP_SETTINGS.lateDeductPolicy,
-    absenceDeductPolicy: raw.absenceDeductPolicy || DEFAULT_APP_SETTINGS.absenceDeductPolicy,
+    // 2026-12-25: รวมกับค่าเริ่มต้นเหมือนฝั่งเว็บ -- {enabled:true} เปล่าๆ เคยมีผลย้อนทุกงวดเฉพาะฝั่ง server
+    absenceDeductPolicy: { ...DEFAULT_APP_SETTINGS.absenceDeductPolicy, ...(raw.absenceDeductPolicy || {}) },
     // 2026-10-13 (review C1): this object is built from an explicit key list with no spread of
     // `raw`, so a section missing HERE is invisible to every engine that runs off getAppSettings()
     // -- computePayroll included. The section was on both PUT allowlists and still unreachable:
@@ -11589,12 +11609,23 @@ function absenceForDay(dayLeaves, stdStartMin, hadScan, lastScanMin) {
     }
     return { absentMinutes: Math.max(0, workDayMin - leaveMin - (auto ? afterEnd : 0)), coveredAsFull: false };
   }
-  if (lastScanMin != null && lastScanMin >= endMin) return { absentMinutes: 0, coveredAsFull: false };
+  // 2026-12-25 (รีวิว Opus): ตัดสิน "กลับมาแล้ว" ทีละใบ -- ของเดิมดูเฉพาะเวลาจบของใบสุดท้าย ใบบ่ายใบที่สองจึงลบ
+  // ชั่วโมงที่หายตรงกลางได้ (ลา 10:00-11:00 ไม่กลับ + ลา 15:00-17:30 = ขาด 0) · ใบแรกที่ยังไม่กลับคือจุดเริ่มนับ
+  // แล้วหักใบลาที่ตามมาออก
   // 2026-12-23 (Opus หลัง deploy): ใบลาที่เริ่มตอนเข้างาน แล้วพนักงานสแกนเข้ามาก่อนเวลาลาจบ (เช่น ลา 08:30-10:30
   // เช็กอิน 10:20 ไม่ได้เช็กเอาต์) คือกลับมาทำงานแล้ว -- ห้ามนับ "ไม่มีสแกนหลังลาจบ" เป็นขาด ไม่งั้นมาเร็วถูกหักแต่มาสายไม่ถูกหัก
   // ใบบ่าย (เริ่มหลังเวลาเข้างาน) ยังต้องมีสแกนหลังเวลาลาจบ ตามกติกาเจ้าของ
-  if (startMin <= stdStartMin + HALFDAY_TOL_MIN) return { absentMinutes: 0, coveredAsFull: false };
-  return { absentMinutes: auto ? 0 : afterEnd, coveredAsFull: false };
+  const morning = startMin <= stdStartMin + HALFDAY_TOL_MIN;
+  // ใบช่วงเช้าใบถัดไปที่สแกนล่าสุดอยู่ในหรือหลังใบ = มาถึงระหว่างใบนั้น ไม่ใช่ขาด (มาเร็วต้องไม่ถูกหักมากกว่ามาสาย)
+  const i = hourly.findIndex((l, n) => !((n === 0 && morning) || (lastScanMin != null && (lastScanMin >= toMin(l.hourlyEnd) ||
+    (l.type === 'annual' && morning && toMin(l.hourlyStart) < LUNCH_START_MIN && lastScanMin >= toMin(l.hourlyStart))))));
+  if (i < 0 || ['sick', 'business'].includes(hourly[i].type)) return { absentMinutes: 0, coveredAsFull: false };
+  // ลาป่วย/ลากิจใบหลังครอบช่วงหลังใบของมันอัตโนมัติ จึงนับขาดถึงแค่เวลาที่ใบนั้นเริ่ม
+  const autoAt = hourly.findIndex((l, n) => n > i && ['sick', 'business'].includes(l.type));
+  const stopMin = autoAt < 0 ? STD_END_MIN : toMin(hourly[autoAt].hourlyStart);
+  const laterLeaveMin = hourly.slice(i + 1, autoAt < 0 ? hourly.length : autoAt)
+    .reduce((s, l) => s + workMin(toMin(l.hourlyStart), toMin(l.hourlyEnd)), 0);
+  return { absentMinutes: Math.max(0, workMin(toMin(hourly[i].hourlyEnd), stopMin) - laterLeaveMin), coveredAsFull: false };
 }
 
 // 2026-12-23 (เจ้าของสั่ง): กติกาขาดงานรายชั่วโมงมีผลตั้งแต่งวด 21 ธ.ค. 2026 -- ก่อนวันนั้น หรือเมื่อปิดค่าตั้ง
@@ -11750,12 +11781,14 @@ function generatePeriodDays(start, end, isCurrent, user, attLog, leaves, appSett
     const _absEligible = _absOn && !isCompanyTrip && !isFuture && !isWeekend && !isPubHoliday && dateStr < bizTodayStr &&
       !_absAbroad && user.role !== 'md' && (!user.startDate || dateStr >= user.startDate);
     const _absCorrections = _approvedDay.filter(l => l.type === 'time-correction' && l.dateFrom === dateStr);
-    const _absScanMins = [checkIn, checkOut, ..._absCorrections.map(l => l.correctedTime)]
+    // 2026-12-25 (รีวิว Opus): สแกนกลับก่อนเที่ยงไม่ถูกเก็บเป็น checkOut อยู่แค่ใน lastScan -- ไม่นับแล้วคนที่กลับมาจริงถูกหักว่าขาด
+    const _absLastScan = (_ceRec && _ceRec.lastScan) || null;
+    const _absScanMins = [checkIn, checkOut, _absLastScan, ..._absCorrections.map(l => l.correctedTime)]
       .filter(Boolean).map(lateNightCheckoutMins).filter(Number.isFinite);
     const _abs = _absEligible
       ? absenceForDay(_approvedDay.filter(l => ['annual', 'sick', 'business'].includes(l.type) &&
           l.dateFrom <= dateStr && (l.dateTo || l.dateFrom) >= dateStr),
-        _absStd, !!(checkIn || checkOut || _absCorrections.length), _absScanMins.length ? Math.max(..._absScanMins) : null)
+        _absStd, !!(checkIn || checkOut || _absLastScan || _absCorrections.length), _absScanMins.length ? Math.max(..._absScanMins) : null)
       : { absentMinutes: 0, coveredAsFull: false };
 
     // Overlay approved leaves so approvals always appear regardless of attLog state
@@ -11840,7 +11873,7 @@ function generatePeriodDays(start, end, isCurrent, user, attLog, leaves, appSett
       // 2026-12-23 (เจ้าของสั่ง · ย้อนหลังทั้งปี 2026): dual-sync twin of app.js -- ใบลาครึ่งเช้าที่กลับมาหลังตัด 13:00
       // ไม่มีเวลาเข้าให้เทียบ (not-clocked-in) ใช้สแกนแรกหลังตัดเป็นเวลากลับ สายเมื่อเกินเวลาที่ลาจบ (พักเที่ยงไม่นับ)
       if (partialLeave && partialLeave.coverage === 'am' && status === 'not-clocked-in') {
-        status = returnLateMinutes(partialLeave, firstScanAfterCutoff, rawCheckOut) > 0 ? 'late' : 'present';
+        status = (user.role !== 'driver' && returnLateMinutes(partialLeave, firstScanAfterCutoff, rawCheckOut) > 0) ? 'late' : 'present';
       } else if (partialLeave && (partialLeave.coverage === 'partial' || partialLeave.coverage === 'am') && status === 'late' && checkIn) {
         // 2026-08-07: 'partial' coverage never got the automatic clearing 'am' has -- a check-in
         // at/before the leave's own end time (not the standard start) should not read as late.

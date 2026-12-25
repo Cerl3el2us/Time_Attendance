@@ -36,6 +36,7 @@ function run({ start, end, date = '2027-01-12', type = 'sick', mode = 'hours', l
     document: { getElementById: id => els[id] || null, documentElement: { getAttribute: () => 'light' } },
     _leaveMode: mode, currentLang: lang,
     L: (en, th) => (ctx.currentLang === 'th' ? th : en),
+    isPublicHoliday: d => d === '2027-01-01', isCompanyTripDay: d => d === '2027-01-15',
     APP_SETTINGS: { workSchedule: { standardStartHour: 8, standardStartMinute: 30 }, absenceDeductPolicy: policy },
   };
   vm.createContext(ctx);
@@ -71,6 +72,16 @@ test('ก่อนวันที่กติกามีผล / ปิดค�
   assert.strictEqual(run({ start: '08:30', end: '09:30', policy: { enabled: false } }).shown, false);
   assert.strictEqual(run({ start: '08:30', end: '09:30', mode: 'days' }).shown, false);
   assert.strictEqual(run({ start: '', end: '' }).shown, false);
+});
+test('เสาร์-อาทิตย์ / นักขัตฤกษ์ / ทริปบริษัท ไม่มีการนับขาด => ไม่เตือน', () => {
+  for (const date of ['2027-01-16', '2027-01-17', '2027-01-01', '2027-01-15']) {
+    assert.strictEqual(run({ start: '08:30', end: '09:30', date }).shown, false, date);
+  }
+});
+test('ข้อความต้องตรงกับกฎสายจริง: พักเที่ยงไม่นับ (lateAfterLeaveMin)', () => {
+  assert.ok(run({ start: '08:30', end: '09:30' }).text.includes('พักเที่ยง 12:00-13:00 ไม่นับ'));
+  assert.ok(/not counted/.test(run({ start: '08:30', end: '09:30', lang: 'en' }).text));
+  assert.ok(run({ start: '08:30', end: '09:30', lang: 'ja' }).text.includes('昼休みは含みません'));
 });
 test('สามภาษา: EN/JA มีข้อความและเวลาจบ ไม่ใช่ภาษาไทย', () => {
   const en = run({ start: '08:30', end: '09:30', lang: 'en' }).text, ja = run({ start: '08:30', end: '09:30', lang: 'ja' }).text;

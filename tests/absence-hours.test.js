@@ -72,6 +72,24 @@ for (const [side, src] of [['server', SERVER_SRC], ['client', APP_SRC]]) {
   test('ใบลาบ่ายเริ่ม 13:30 สแกนแค่ช่วงเช้า => ยังขาดตามกติกาเดิม (ต้องมีสแกนหลังเวลาลาจบ)', () => {
     assert.strictEqual(abs([hl('annual', '13:30', '15:30')], scan('12:00')).absentMinutes, 120);
   });
+  test('2026-12-25 รีวิว: ใบลาใบที่สองช่วงบ่ายต้องไม่ลบชั่วโมงที่หายตรงกลาง (เช้าไม่กลับ 11:00-15:00 = 180)', () => {
+    assert.strictEqual(abs([hl('annual', '10:00', '11:00')], scan('08:20')).absentMinutes, 330);
+    assert.strictEqual(abs([hl('annual', '10:00', '11:00'), hl('annual', '15:00', '17:30')], scan('08:20')).absentMinutes, 180);
+  });
+  test('2026-12-25 รีวิว: ลาเช้า + ลาบ่าย กลับจากใบเช้าแล้วแต่ไม่มีสแกนหลังใบบ่าย => คิดใบบ่ายตามกติกาของมันเอง (150)', () => {
+    assert.strictEqual(abs([hl('annual', '08:30', '09:30'), hl('annual', '14:00', '15:00')], scan('09:25')).absentMinutes, 150);
+    assert.strictEqual(abs([hl('annual', '08:30', '09:30'), hl('annual', '14:00', '15:00')], scan('17:30')).absentMinutes, 0);
+  });
+  test('2026-12-25 รีวิวรอบสอง: ลาป่วย/ลากิจใบหลังยังครอบช่วงหลังใบของมันเอง (พักร้อน 10-11 + ป่วย 15-16, สแกน 08:20 = 180)', () => {
+    assert.strictEqual(abs([hl('annual', '10:00', '11:00'), hl('sick', '15:00', '16:00')], scan('08:20')).absentMinutes, 180);
+  });
+  test('2026-12-25 รีวิวรอบสอง: ใบเช้าสองใบเว้นช่องสั้นๆ มาเร็วต้องไม่ถูกหักมากกว่ามาสาย', () => {
+    assert.strictEqual(abs([hl('annual', '08:30', '09:30'), hl('annual', '09:45', '10:30')], scan('10:20')).absentMinutes, 0);
+    assert.strictEqual(abs([hl('annual', '08:00', '08:30'), hl('annual', '08:40', '10:30')], scan('10:20')).absentMinutes, 0);
+  });
+  test('2026-12-25 รีวิวรอบสาม: ป่วย/กิจที่ไม่กลับต้องครอบต่อ ไม่ใช่ถือว่ากลับแล้วจนใบพักร้อนใบถัดไปถูกคิด', () => {
+    assert.strictEqual(abs([hl('sick', '08:30', '09:30'), hl('sick', '09:45', '10:30'), hl('annual', '10:45', '12:15')], scan('10:24')).absentMinutes, 0);
+  });
   test('ไม่มีใบลา ไม่สแกน => ขาดทั้งวัน 480 นาที', () => {
     assert.deepStrictEqual({ ...abs([], NO_SCAN) }, { absentMinutes: 480, coveredAsFull: false });
   });
@@ -129,6 +147,23 @@ for (const [side, src] of [['server', SERVER_SRC], ['client', APP_SRC]]) {
   });
   test('ประเภทอื่นนอกจาก annual/sick/business ไม่ถูกนับเป็นใบลา', () => {
     assert.strictEqual(abs([hl('ot', '17:30', '19:00')], NO_SCAN).absentMinutes, 480);
+  });
+}
+
+console.log('สแกนที่ใช้ตัดสินว่า "กลับมาแล้ว" และสายของคนขับ');
+for (const [side, src] of [['server', SERVER_SRC], ['client', APP_SRC]]) {
+  // ตัดถึงคอลัมน์แรกที่ปิดฟังก์ชัน: ฝั่ง server มีค่าเริ่มต้น = {} ในวงเล็บพารามิเตอร์ extractFunction จึงใช้ไม่ได้
+  const from = src.indexOf('function generatePeriodDays(');
+  const body = src.slice(from, src.indexOf(src.includes('\r\n') ? '\r\n}' : '\n}', from));
+  test(`${side}: สแกนล่าสุดของวัน (lastScan) ถูกนับ -- สแกนกลับก่อนเที่ยงไม่อยู่ใน checkIn/checkOut`, () => {
+    const m = /const _absScanMins = \[([^\]]*)\]/.exec(body);
+    assert.ok(m && /_absLastScan/.test(m[1]), '_absScanMins ต้องมี _absLastScan');
+    assert.ok(/const _absLastScan = [^;]*lastScan/.test(body));
+    assert.ok(/!!\(checkIn \|\| checkOut \|\| _absLastScan \|\|/.test(body));
+  });
+  test(`${side}: คนขับไม่ถูกนับสายจากใบลาครึ่งเช้าที่กลับหลังพักเที่ยง`, () => {
+    const m = /status = ([^;]*)returnLateMinutes\(/.exec(body);
+    assert.ok(m && /role !== 'driver'/.test(m[1]));
   });
 }
 

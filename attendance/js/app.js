@@ -70,7 +70,7 @@
 // is already bumped on every deploy that touches the front-end -- so this is the deploy round,
 // not a semantic version. The old code set a hardcoded 'v1.0.0' into `.sidebar-footer > div`,
 // an element that does not exist in index.html, so no version was ever actually displayed.
-const APP_BUILD = 243;
+const APP_BUILD = 244;
 function renderBuildLabel() {
   const el = document.getElementById('sidebar-build');
   if (el) el.textContent = 'Build ' + APP_BUILD;
@@ -8304,12 +8304,23 @@ function absenceForDay(dayLeaves, stdStartMin, hadScan, lastScanMin) {
     }
     return { absentMinutes: Math.max(0, workDayMin - leaveMin - (auto ? afterEnd : 0)), coveredAsFull: false };
   }
-  if (lastScanMin != null && lastScanMin >= endMin) return { absentMinutes: 0, coveredAsFull: false };
+  // 2026-12-25 (รีวิว Opus): ตัดสิน "กลับมาแล้ว" ทีละใบ -- ของเดิมดูเฉพาะเวลาจบของใบสุดท้าย ใบบ่ายใบที่สองจึงลบ
+  // ชั่วโมงที่หายตรงกลางได้ (ลา 10:00-11:00 ไม่กลับ + ลา 15:00-17:30 = ขาด 0) · ใบแรกที่ยังไม่กลับคือจุดเริ่มนับ
+  // แล้วหักใบลาที่ตามมาออก
   // 2026-12-23 (Opus หลัง deploy): ใบลาที่เริ่มตอนเข้างาน แล้วพนักงานสแกนเข้ามาก่อนเวลาลาจบ (เช่น ลา 08:30-10:30
   // เช็กอิน 10:20 ไม่ได้เช็กเอาต์) คือกลับมาทำงานแล้ว -- ห้ามนับ "ไม่มีสแกนหลังลาจบ" เป็นขาด ไม่งั้นมาเร็วถูกหักแต่มาสายไม่ถูกหัก
   // ใบบ่าย (เริ่มหลังเวลาเข้างาน) ยังต้องมีสแกนหลังเวลาลาจบ ตามกติกาเจ้าของ
-  if (startMin <= stdStartMin + HALFDAY_TOL_MIN) return { absentMinutes: 0, coveredAsFull: false };
-  return { absentMinutes: auto ? 0 : afterEnd, coveredAsFull: false };
+  const morning = startMin <= stdStartMin + HALFDAY_TOL_MIN;
+  // ใบช่วงเช้าใบถัดไปที่สแกนล่าสุดอยู่ในหรือหลังใบ = มาถึงระหว่างใบนั้น ไม่ใช่ขาด (มาเร็วต้องไม่ถูกหักมากกว่ามาสาย)
+  const i = hourly.findIndex((l, n) => !((n === 0 && morning) || (lastScanMin != null && (lastScanMin >= toMin(l.hourlyEnd) ||
+    (l.type === 'annual' && morning && toMin(l.hourlyStart) < LUNCH_START_MIN && lastScanMin >= toMin(l.hourlyStart))))));
+  if (i < 0 || ['sick', 'business'].includes(hourly[i].type)) return { absentMinutes: 0, coveredAsFull: false };
+  // ลาป่วย/ลากิจใบหลังครอบช่วงหลังใบของมันอัตโนมัติ จึงนับขาดถึงแค่เวลาที่ใบนั้นเริ่ม
+  const autoAt = hourly.findIndex((l, n) => n > i && ['sick', 'business'].includes(l.type));
+  const stopMin = autoAt < 0 ? STD_END_MIN : toMin(hourly[autoAt].hourlyStart);
+  const laterLeaveMin = hourly.slice(i + 1, autoAt < 0 ? hourly.length : autoAt)
+    .reduce((s, l) => s + workMin(toMin(l.hourlyStart), toMin(l.hourlyEnd)), 0);
+  return { absentMinutes: Math.max(0, workMin(toMin(hourly[i].hourlyEnd), stopMin) - laterLeaveMin), coveredAsFull: false };
 }
 
 // 2026-12-23 (เจ้าของสั่ง): กติกาขาดงานรายชั่วโมงมีผลตั้งแต่งวด 21 ธ.ค. 2026 -- ก่อนวันนั้น หรือเมื่อปิดค่าตั้ง
@@ -8525,12 +8536,14 @@ function generatePeriodDays(start, end, isCurrent, userId) {
     const _absEligible = _absOn && !isCompanyTrip && !isFuture && !isWeekend && !isPubHoliday && !!uid && dateStr < bizTodayStr &&
       !_absAbroad && !!_absUser && _absUser.role !== 'md' && (!_absUser.startDate || dateStr >= _absUser.startDate);
     const _absCorrections = _approvedDay.filter(l => l.type === 'time-correction' && l.dateFrom === dateStr);
-    const _absScanMins = [checkIn, checkOut, ..._absCorrections.map(l => l.correctedTime)]
+    // 2026-12-25 (รีวิว Opus): สแกนกลับก่อนเที่ยงไม่ถูกเก็บเป็น checkOut อยู่แค่ใน lastScan -- ไม่นับแล้วคนที่กลับมาจริงถูกหักว่าขาด
+    const _absLastScan = (_ceRec && _ceRec.lastScan) || null;
+    const _absScanMins = [checkIn, checkOut, _absLastScan, ..._absCorrections.map(l => l.correctedTime)]
       .filter(Boolean).map(lateNightCheckoutMins).filter(Number.isFinite);
     const _abs = _absEligible
       ? absenceForDay(_approvedDay.filter(l => ['annual', 'sick', 'business'].includes(l.type) &&
           l.dateFrom <= dateStr && (l.dateTo || l.dateFrom) >= dateStr),
-        _absStd, !!(checkIn || checkOut || _absCorrections.length), _absScanMins.length ? Math.max(..._absScanMins) : null)
+        _absStd, !!(checkIn || checkOut || _absLastScan || _absCorrections.length), _absScanMins.length ? Math.max(..._absScanMins) : null)
       : { absentMinutes: 0, coveredAsFull: false };
 
     // Overlay approved DATA_LEAVES so approvals always appear regardless of attendanceLog state.
@@ -8646,7 +8659,7 @@ function generatePeriodDays(start, end, isCurrent, userId) {
       // not-clocked-in) -- เดิมล้างเป็น present เสมอ ทำให้ลา 08:30-12:00 แล้วกลับ 13:18 ไม่เคยถูกนับสาย · ตอนนี้ใช้สแกน
       // แรกหลังตัดเป็นเวลากลับ สายเมื่อเกินเวลาที่ลาจบ (พักเที่ยงไม่นับ) · มีเวลาเข้า: สายเมื่อเกินเวลาที่ลาจบ
       if (partialLeave && partialLeave.coverage === 'am' && status === 'not-clocked-in') {
-        status = returnLateMinutes(partialLeave, firstScanAfterCutoff, rawCheckOut) > 0 ? 'late' : 'present';
+        status = (_absUser?.role !== 'driver' && returnLateMinutes(partialLeave, firstScanAfterCutoff, rawCheckOut) > 0) ? 'late' : 'present';
       } else if (partialLeave && (partialLeave.coverage === 'partial' || partialLeave.coverage === 'am') && status === 'late' && checkIn) {
         // 2026-08-07: 'partial' coverage never got the automatic clearing 'am' has -- a check-in
         // at/before the leave's own end time (not the standard start) should not read as late.
@@ -13684,7 +13697,8 @@ function showDashPeriodDetail(kind) {
     // Holiday Work OT, each by its own eligibility) so the list matches the count.
     const leaves = (kind === 'ot' ? reportOtRecords(currentUser, startStr, endStr) : DATA_LEAVES.filter(l =>
       l.userId === uid && l.type === type && l.status === 'approved' &&
-      l.dateFrom >= startStr && l.dateFrom <= endStr && !isCompanyTripDay(l.dateFrom)
+      l.dateFrom >= startStr && l.dateFrom <= endStr && !isCompanyTripDay(l.dateFrom) &&
+      isPaidLongDistance(l) // 2026-12-25: การ์ดนับเฉพาะใบที่ได้เงิน รายการต้องนับแบบเดียวกัน
     )).sort((a, b) => a.dateFrom.localeCompare(b.dateFrom));
     if (kind === 'ot') {
       headers = TH(L('Date', 'วันที่'), c) + THC(L('OT Hours', 'ชั่วโมง OT'), c) + THC(L('Rate', 'อัตรา'), c);
@@ -20491,6 +20505,9 @@ function updateLeaveReturnWarning() {
   const type = document.getElementById('leave-form-type')?.value || 'annual';
   if (!start || !end || !dateVal || !['annual', 'sick', 'business'].includes(type)) return hide();
   if (!absenceRulesOn(APP_SETTINGS.absenceDeductPolicy, dateVal)) return hide();
+  // วันที่ไม่มีการนับขาดอยู่แล้ว ไม่ต้องเตือน
+  const dow = new Date(dateVal + 'T12:00:00').getDay();
+  if (dow === 0 || dow === 6 || isPublicHoliday(dateVal) || isCompanyTripDay(dateVal)) return hide();
   const toMin = s => { const [h, m] = s.split(':').map(Number); return h * 60 + m; };
   const ws = APP_SETTINGS.workSchedule;
   const stdStart = (ws?.standardStartHour ?? 8) * 60 + (ws?.standardStartMinute ?? 30);
@@ -20501,9 +20518,9 @@ function updateLeaveReturnWarning() {
   let msg;
   if (morningStart) {
     msg = currentLang === 'ja'
-      ? `⚠️ ${end} までの休暇です。その後は出勤して打刻してください（昼休みの時計も進みます）。${end} より後に出勤すると遅刻になります。${auto ? '打刻が全くない場合は全日休暇として扱われます。' : '打刻がない場合、残りの時間は欠勤として給与から控除されます（追加の休暇申請が必要）。'}`
-      : L(`⚠️ This leave ends at ${end}. Come back and scan after that (the clock keeps running over lunch). Arriving after ${end} counts as late. ${auto ? 'If you do not scan at all, it is treated as a full leave day.' : 'If you do not scan after it, the remaining time is absent and deducted from salary unless you file extra leave.'}`,
-          `⚠️ ลานี้สิ้นสุด ${end} ต้องกลับมาสแกนเข้าทำงานหลังจากนั้น (พักเที่ยงนาฬิกายังเดิน) ถ้ามาหลัง ${end} นับเป็นมาสาย ${auto ? 'ถ้าไม่สแกนเลย ระบบนับเป็นลาเต็มวัน' : 'ถ้าไม่สแกนหลังลาจบ เวลาที่เหลือนับเป็นขาดงานและถูกหักเงินเดือน ต้องยื่นลาเพิ่มให้ครอบคลุมเวลาที่เหลือ'}`);
+      ? `⚠️ ${end} までの休暇です。その後は出勤して打刻してください（遅刻の計算に12:00〜13:00の昼休みは含みません）。${end} より後に出勤すると遅刻になります。${auto ? '打刻が全くない場合は全日休暇として扱われます。' : '一度も打刻がない場合、残りの時間は欠勤として給与から控除されます（追加の休暇申請が必要）。'}`
+      : L(`⚠️ This leave ends at ${end}. Come back and scan after that (the 12:00-13:00 lunch break is not counted). Arriving after ${end} counts as late. ${auto ? 'If you do not scan at all, it is treated as a full leave day.' : 'If you do not scan at all, the remaining time is absent and deducted from salary unless you file extra leave.'}`,
+          `⚠️ ลานี้สิ้นสุด ${end} ต้องกลับมาสแกนเข้าทำงานหลังจากนั้น (พักเที่ยง 12:00-13:00 ไม่นับ) ถ้ามาหลัง ${end} นับเป็นมาสาย ${auto ? 'ถ้าไม่สแกนเลย ระบบนับเป็นลาเต็มวัน' : 'ถ้าไม่สแกนเลย เวลาที่เหลือนับเป็นขาดงานและถูกหักเงินเดือน ต้องยื่นลาเพิ่มให้ครอบคลุมเวลาที่เหลือ'}`);
   } else {
     msg = currentLang === 'ja'
       ? `⚠️ ${end} までの休暇です。その後に必ず打刻してください。${auto ? '打刻がなければ午後は自動で休暇として扱われます。' : '打刻がなければ残りの時間は欠勤になり給与から控除されます。'}午前中の出勤打刻も必要です（なければ午前が欠勤になります）。`
@@ -21531,6 +21548,7 @@ async function submitClearAttachments() {
   const targetHistoryFiles = selected.filter(c => c.replaced).map(c => c.file);
   const totalSize = selected.reduce((s, c) => s + c.size, 0);
 
+  let deletedCount = 0;
   if (isMd) {
     if (!confirm(currentLang === 'ja' ? `${selected.length}件のファイルを完全に削除しますか？元に戻せません。` : L(`Delete ${selected.length} file(s) permanently? This cannot be undone.`, `ลบไฟล์ ${selected.length} ไฟล์ถาวร? การลบนี้ย้อนกลับไม่ได้`))) return;
   }
@@ -21562,6 +21580,8 @@ async function submitClearAttachments() {
       const clearData = await clearRes.json();
       if (!clearData.success) throw new Error(clearData.message || 'Clear failed');
       applyClearedAttachments(clearData.clearedIds, clearData.clearedHistoryFiles);
+      // server อาจเก็บบางไฟล์ไว้ (ถูกเปลี่ยนแล้ว / ใบอื่นยังใช้) -- บอกจำนวนจริง ไม่ใช่จำนวนที่ติ๊ก
+      deletedCount = (clearData.cleared || 0) + (clearData.clearedHistoryFiles || []).length;
     }
   } catch(e) {
     showToast(L('❌ Could not process: ', '❌ ไม่สามารถดำเนินการได้: ') + e.message, 'danger');
@@ -21579,7 +21599,7 @@ async function submitClearAttachments() {
   const _caApproverName = _caRoleLabel[STATUS_TO_ROLE[getInitialStatus('clear-attachments')]] || STATUS_TO_ROLE[getInitialStatus('clear-attachments')];
   showToast(
     isMd
-      ? (currentLang === 'ja' ? `✅ ${selected.length}件のファイルを削除しました` : L(`✅ Deleted ${selected.length} file(s)`, `✅ ลบไฟล์ ${selected.length} ไฟล์เรียบร้อย`))
+      ? (currentLang === 'ja' ? `✅ ${deletedCount}件を削除しました（選択 ${selected.length}件。使用中または差し替え済みのファイルは残ります）` : L(`✅ Cleared ${deletedCount} attachment(s) of ${selected.length} selected (files still in use or replaced are kept)`, `✅ ล้างไฟล์แนบ ${deletedCount} รายการ จากที่เลือก ${selected.length} (ไฟล์ที่ยังมีใบอื่นใช้หรือถูกเปลี่ยนแล้วจะเก็บไว้)`))
       : (currentLang === 'ja'
           ? `📤 申請を送信しました — ${_caApproverName}の承認待ちです`
           : L(`📤 Request submitted — awaiting ${_caApproverName} approval`, `📤 ส่งคำขอเรียบร้อย — รอ ${_caApproverName} อนุมัติ`)),
@@ -26874,10 +26894,15 @@ function initHikvisionLive() {
       // fields (dead links to now-deleted files) until a manual reload. Only ids, no other data,
       // so no merge-vs-replace concern like LEAVE_CREATED/LEAVE_UPDATED above.
       if (data.type === 'LEAVES_ATTACHMENTS_CLEARED') {
-        applyClearedAttachments(data.clearedIds, data.clearedHistoryFiles);
-        if (currentPage === 'leave') renderLeaveHistory();
-        if (currentPage === 'my-requests') renderMyRequests();
-        if (currentPage === 'approval') renderApprovals();
+        applyClearedAttachments(data.clearedIds, []);
+        const redraw = () => {
+          if (currentPage === 'leave') renderLeaveHistory();
+          if (currentPage === 'my-requests') renderMyRequests();
+          if (currentPage === 'approval') renderApprovals();
+        };
+        redraw();
+        // ประวัติไฟล์ที่ถูกลบ: ข้อความไม่พาชื่อไฟล์มา ดึงใบจริงผ่าน GET ที่ย่อตามสิทธิ์แล้ววาดใหม่
+        if ((data.historyClearedIds || []).length) loadLeavesFromBackend().then(redraw);
       }
       // 2026-12-08: เจ้าของใบแนบไฟล์ย้อนหลังจากแท็บหนึ่ง แท็บอื่นที่เปิดหน้าเดิมค้างอยู่ต้องเห็น
       // ด้วย ไม่ใช่รอรีโหลด -- บทเรียนเดียวกับที่คอมเมนต์เหนือ LEAVES_ATTACHMENTS_CLEARED
@@ -28467,13 +28492,24 @@ function goToFinalizeForPeriod(dateStr) {
     const p2 = n => String(n).padStart(2,'0');
     const sStr = `${start.getFullYear()}${p2(start.getMonth()+1)}${p2(start.getDate())}`;
     if (sStr === dateStr) {
+      // 2026-12-25 (รีวิว Opus): หน้า Finalize เปิดได้ตั้งแต่งวด 21 ธ.ค. 2026 เท่านั้น ของเดิมเด้งไปรอบปัจจุบันเงียบๆ
+      // ให้อ่าน/ยืนยันผิดรอบได้ -- บอกตรงๆ แล้วอยู่หน้าเดิม
+      if (!finalizePeriodOptions().some(o => o.index === i)) {
+        showPeriodNotOpenable();
+        return;
+      }
       finalizeSelectedPeriodIndex = i;
       navigateTo('finalize');
       return;
     }
   }
-  // Period is older than 36 months — just navigate to finalize
-  navigateTo('finalize');
+  // Period is older than 36 months
+  showPeriodNotOpenable();
+}
+
+// หน้า Finalize มีให้เลือกเฉพาะรอบตั้งแต่ 21 ธ.ค. 2026 และย้อนได้จำกัด
+function showPeriodNotOpenable() {
+  showToast(currentLang === 'ja' ? 'この期間は確定ページで開けません' : L('This period cannot be opened on the Finalize page', 'รอบนี้เปิดในหน้า Finalize ไม่ได้'), 'warning');
 }
 
 // 2026-10-21: ตารางหน้านี้จัดวางต่างกันสองแบบตามความกว้างจอ (ดูเหตุผลที่จุดสร้าง

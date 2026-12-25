@@ -5284,3 +5284,19 @@ html:not([data-theme="dark"]) [style*="; color: rgb(16, 185, 129)"] { color: #04
   .topbar { padding-left: 8px; padding-right: 8px; }
   .topbar-right { gap: 3px; }
 }
+
+/* 2026-12-25 (เจ้าของสั่งตรวจโหมดมืดจุดที่ยังไม่เคยตรวจ): วัดในหน้าจริงแล้วป้ายเทา แท็บ "ลาเป็นชั่วโมง" และแถว
+   ใบที่ยกเลิก/เพิกถอน (จางทั้งแถว .6) อ่านได้แค่ 2.4-4.1:1 -- ยังจางกว่าแถวปกติ แต่ต้องอ่านออก
+   วางท้ายไฟล์เพื่อชนะกฎเดิมที่จำเพาะเท่ากัน */
+[data-theme="dark"] .badge-gray { color: #cbd5e1 !important; }
+[data-theme="dark"] .badge-amber { color: #fed7aa; }
+[data-theme="dark"] .leave-mode-btn:not(.is-active) { color: #cbd5e1; }
+[data-theme="dark"] .date-cell .day { color: #cbd5e1; }
+[data-theme="dark"] tr[style*="opacity:.6"],
+[data-theme="dark"] .card[style*="opacity:.6"],
+[data-theme="dark"] .card[style*="opacity: 0.6"],
+[data-theme="dark"] [style*="opacity:.6;text-decoration"] { opacity: .85 !important; }
+/* หัวกลุ่ม "ลางาน" ในหน้าต่างรายชื่อลงเวลา ยังเป็นแถบขาวในโหมดมืด (ตัวหนังสือ 1.72:1) · ปุ่มออกระบบแถบล่างมือถือ 3.89:1 */
+[data-theme="dark"] [style*="background:#faf5ff"],
+[data-theme="dark"] [style*="background: rgb(250, 245, 255)"] { background: rgba(124,58,237,0.14) !important; border-bottom-color: rgba(124,58,237,0.35) !important; }
+[data-theme="dark"] .bn-logout { color: #f87171 !important; }
