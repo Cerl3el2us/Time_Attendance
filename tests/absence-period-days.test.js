@@ -350,6 +350,11 @@ for (const side of ['server', 'client']) {
     assert.strictEqual(day([mk('annual', '09:30', '10:30'), mk('annual', '10:30', '11:30')], rec('11:30')).status, 'present');
     assert.strictEqual(day([mk('annual', '10:00', '11:00'), mk('sick', '11:00', '12:00')], rec('11:50')).status, 'present');
   });
+  test(`${label}: ป่วยเช้าต่อพักร้อน สแกนครั้งเดียว 08:20 ต้องไม่ถูกหักมากกว่ามา 08:31`, () => {
+    const l = () => [mk('sick', '08:30', '10:00'), mk('annual', '10:00', '12:00')];
+    assert.strictEqual(day(l(), one('08:20')).absentMinutes, 0);
+    assert.strictEqual(day(l(), one('08:31')).absentMinutes, 0);
+  });
   if (side === 'client') test(`${label}: สองใบช่วงสายไม่ต่อกัน หักออกจากนาทีสายทั้งสองใบ`, () => {
     assert.strictEqual(day([mk('annual', '09:30', '10:30'), mk('annual', '11:00', '12:00')], one('11:30')).__lateMin, 90);
   });

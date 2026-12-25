@@ -20,7 +20,7 @@ const ctx = {};
 vm.createContext(ctx);
 const FROM = /^const SICK_EXTEND_FROM = [^;]+;/m.exec(SRC);
 vm.runInContext([FROM ? FROM[0] : '', 'const BUSINESS_DAY_START_MINS = 330;',
-  extract('lateNightCheckoutMins'), extract('planSickExtensions')].join('\n') + '\nthis.plan = planSickExtensions;', ctx);
+  extract('lateNightCheckoutMins'), extract('hourlyChains'), 'const LUNCH_START_MIN = 720, LUNCH_END_MIN = 780;', extract('planSickExtensions')].join('\n') + '\nthis.plan = planSickExtensions;', ctx);
 
 const D = '2027-01-04';                       // จันทร์
 let id = 1;
@@ -29,9 +29,9 @@ const lv = (type, a, b, over = {}) => ({ id: id++, userId: 7, type, status: 'app
 const USER = { id: 7, role: 'user' };
 const COLLEAGUE = { id: 8, role: 'user' };
 const OUT = { checkIn: '08:20', checkInSource: 'device', checkOut: '17:35', checkOutSource: 'device' };
-function plan(leaves, rec, { user = USER, today = '2027-01-05', holiday = false, locked = false, nobody = false, colleague = OUT } = {}) {
+function plan(leaves, rec, { user = USER, today = '2027-01-05', holiday = false, locked = false, mdLocked = locked, nobody = false, colleague = OUT } = {}) {
   const logs = new Map([[7, rec ? { [D]: rec } : {}], [8, nobody ? {} : { [D]: colleague }]]);
-  return JSON.parse(JSON.stringify(ctx.plan(leaves, [user, COLLEAGUE], logs, today, () => holiday, () => locked)));
+  return JSON.parse(JSON.stringify(ctx.plan(leaves, [user, COLLEAGUE], logs, today, () => holiday, () => locked, () => mdLocked)));
 }
 const base = () => [lv('annual', '08:30', '10:30'), lv('sick', '10:30', '12:00')];
 let n = 0;
@@ -97,4 +97,14 @@ test('ต่อแล้ว ภายหลังพบสแกนกลับ 
   assert.deepStrictEqual(plan(l, { checkOut: '17:40' }), [{ id: l[1].id, action: 'revert' }]);
   assert.deepStrictEqual(plan([...l, lv('excused')], null), [{ id: l[1].id, action: 'revert' }]);
 });
+test('คืนค่าได้แม้ Accounting ยืนยันรอบแล้ว ถ้า MD ยังไม่อนุมัติเงินเดือน', () => {
+  const l = [lv('annual', '08:30', '10:30'), lv('sick', '10:30', '17:30', { autoExtended: { fromEnd: '12:00' } })];
+  assert.deepStrictEqual(plan(l, { checkOut: '17:40' }, { locked: true, mdLocked: false }), [{ id: l[1].id, action: 'revert' }]);
+});
+test('สามใบต่อกัน พักร้อน-ป่วย-กิจ => ต่อใบสุดท้าย', () => {
+  const l = [lv('annual', '08:30', '09:30'), lv('sick', '09:30', '10:30'), lv('business', '10:30', '11:30')];
+  assert.deepStrictEqual(plan(l, null), [{ id: l[2].id, action: 'extend' }]);
+});
+test('เครื่องสแกนดับกลางวัน (สแกนสุดท้ายของบริษัทแค่ 12:30) => ไม่ต่อ', () =>
+  assert.deepStrictEqual(plan(base(), null, { colleague: { checkIn: '08:20', checkInSource: 'device', checkOut: '12:30', checkOutSource: 'device' } }), []));
 console.log(`sick-auto-extend: ${n} passed`);

@@ -70,7 +70,7 @@
 // is already bumped on every deploy that touches the front-end -- so this is the deploy round,
 // not a semantic version. The old code set a hardcoded 'v1.0.0' into `.sidebar-footer > div`,
 // an element that does not exist in index.html, so no version was ever actually displayed.
-const APP_BUILD = 247;
+const APP_BUILD = 248;
 function renderBuildLabel() {
   const el = document.getElementById('sidebar-build');
   if (el) el.textContent = 'Build ' + APP_BUILD;
@@ -8333,7 +8333,8 @@ function absenceForDay(dayLeaves, stdStartMin, hadScan, lastScanMin, firstScanMi
   const chains = hourlyChains(hourly);
   // มาถึงก่อนเที่ยงในช่วงที่ใบลา (ที่ต่อกัน) ครอบใบนี้อยู่
   const cameDuring = l => firstScanMin < LUNCH_START_MIN && chains.some(c => toMin(l.hourlyStart) >= c.s && toMin(l.hourlyStart) < c.e &&
-    firstScanMin >= c.s && firstScanMin <= c.e);
+    // ช่วงที่เริ่มตอนเข้างาน: สแกนก่อนเวลาเริ่มก็นับ ไม่งั้นมา 08:20 ถูกหักแต่มา 08:31 ไม่ถูกหัก (เจ้าของ: ใบเช้า+มาก่อนเวลา ไม่ขาด)
+    (firstScanMin >= c.s || c.s <= stdStartMin + HALFDAY_TOL_MIN) && firstScanMin <= c.e);
   if (!hourly.length) return { absentMinutes: hadScan ? 0 : workDayMin, coveredAsFull: false };
   const startMin = toMin(hourly[0].hourlyStart);
   const endMin = Math.max(...hourly.map(l => toMin(l.hourlyEnd)));

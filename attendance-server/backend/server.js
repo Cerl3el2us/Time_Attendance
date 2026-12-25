@@ -7720,6 +7720,7 @@ app.post('/api/leaves', withLeavesLock((req, res) => {
     // authenticated refetch on this event instead of trusting the broadcast content directly, same
     // pattern as USER_CREATED.
     broadcast({ type: 'LEAVE_CREATED', leave: toPublicLeaveProjection(leave) });
+    if (['time-correction', 'excused'].includes(leave.type) && leave.status === 'approved') setImmediate(runSickExtensions);
     if (!isAutoRecordedMileage(leave)) notifyLeaveStatusChange(null, leave);
     // 2026-09-28: the grant tells the caller which leave it gave back, so the UI can say so instead
     // of the employee discovering a changed balance with no explanation.
@@ -7837,6 +7838,7 @@ app.put('/api/leaves/:id', withLeavesLock((req, res) => {
       }
       // SECURITY FIX 2026-08-13 (re-audit, F-1): same unauthenticated-broadcast leak as
       // LEAVE_CREATED above.
+      if (['time-correction', 'excused'].includes(leaves[idx].type) && leaves[idx].status === 'approved') setImmediate(runSickExtensions);
       broadcastLeaveUpdated(leaves[idx]);
       notifyLeaveStatusChange(oldStatus, leaves[idx]);
       return res.json({ success:true, leave: leaves[idx] });
@@ -8378,6 +8380,7 @@ app.put('/api/leaves/:id', withLeavesLock((req, res) => {
     }
     // SECURITY FIX 2026-08-13 (re-audit, F-1): same unauthenticated-broadcast leak as the other
     // 2 leave broadcasts.
+    if (['time-correction', 'excused'].includes(leaves[idx].type) && leaves[idx].status === 'approved') setImmediate(runSickExtensions);
     broadcastLeaveUpdated(leaves[idx]);
     if (!isAutoRecordedMileage(leaves[idx])) notifyLeaveStatusChange(oldStatus, leaves[idx]);
     res.json({ success:true, leave: leaves[idx] });
@@ -8823,7 +8826,7 @@ function autoYearEndCarryForward() {
 // เฉพาะวันตั้งแต่ SICK_EXTEND_FROM ไม่ย้อนแก้ใบเก่า · รอบที่ MD อนุมัติเงินเดือนแล้วไม่แตะ · ป่วยอย่างเดียวไม่เกี่ยว
 const SICK_EXTEND_FROM = '2026-12-26';
 // Pure. logs: Map(userId -> attendance log by date) · คืน [{ id, action: 'extend' | 'revert' }]
-function planSickExtensions(leaves, users, logs, today, isHoliday, isLocked) {
+function planSickExtensions(leaves, users, logs, today, isHoliday, isLocked, isMdApproved = isLocked) {
   const toMin = x => { const [h, m] = String(x || '').split(':').map(Number); return h * 60 + m; };
   const covers = (l, d) => l.dateFrom <= d && (l.dateTo || l.dateFrom) >= d;
   const isPending = l => String(l.status || '').startsWith('pending');
@@ -8842,7 +8845,7 @@ function planSickExtensions(leaves, users, logs, today, isHoliday, isLocked) {
     const came = scans.some(m => m > start + 10) || (first !== null && first >= start && first <= end);
     if (l.autoExtended) {
       if ((came || mine(l.userId, d, 'time-correction', approved) || mine(l.userId, d, 'excused', approved)) &&
-          !isLocked(l.userId, d)) out.push({ id: l.id, action: 'revert' });
+          !isMdApproved(l.userId, d)) out.push({ id: l.id, action: 'revert' });
       return;
     }
     const user = users.find(u => u.id == l.userId);
@@ -8856,15 +8859,15 @@ function planSickExtensions(leaves, users, logs, today, isHoliday, isLocked) {
     const day = mineDay.filter(approved);
     if (day.some(x => (Number(x.days) || 0) > 0 || toMin(x.hourlyEnd) > end)) return;   // ต้องเป็นใบสุดท้ายของวัน
     // ต้องมีพักร้อนต่อกันอยู่ข้างหน้า (ชิดกันหรือคร่อมพักเที่ยง)
-    if (!day.some(x => x.type === 'annual' && toMin(x.hourlyEnd) <= start &&
-      (toMin(x.hourlyEnd) === start || (toMin(x.hourlyEnd) >= 12 * 60 && start <= 13 * 60)))) return;
+    const chain = hourlyChains([...day, l]).find(c => start >= c.s && start < c.e);
+    if (!chain || !day.some(x => x.type === 'annual' && toMin(x.hourlyStart) >= chain.s && toMin(x.hourlyEnd) <= start)) return;
     if (['abroad', 'excused'].some(t => mine(l.userId, d, t, approved))) return;
     if (mine(l.userId, d, 'time-correction', x => approved(x) || isPending(x))) return;
-    // เครื่องสแกนล่มต้องไม่กลายเป็นการตัดโควตา: ต้องมีสแกนจาก "เครื่อง" ของใครสักคนหลังเวลาที่ใบลาจบ
+    // เครื่องสแกนล่มต้องไม่กลายเป็นการตัดโควตา: ต้องมีสแกนจาก "เครื่อง" ของใครสักคนช่วงเลิกงาน (16:00 ขึ้นไป)
     const deviceAlive = [...logs.values()].some(log => {
       const r = log[d] || {};
       return [[r.checkIn, r.checkInSource], [r.checkOut, r.checkOutSource]]
-        .some(([t, src]) => src === 'device' && t && lateNightCheckoutMins(t) >= end);
+        .some(([t, src]) => src === 'device' && t && lateNightCheckoutMins(t) >= Math.max(end, 16 * 60));
     });
     if (!deviceAlive) return;
     out.push({ id: l.id, action: 'extend' });
@@ -8885,15 +8888,18 @@ function applySickExtensions() {
   if (!absOn(today)) return;
   // ดูย้อนแค่ 31 วัน และอ่านสแกนก็ต่อเมื่อมีใบที่เข้าข่ายจริง (อ่าน events.json ต่อคนแพง)
   const since = addDaysToDateStr(today, -31);
+  // ใบที่ต่อไปแล้ว (autoExtended) ดูตลอด ไม่จำกัดอายุ -- ไม่งั้นแก้เวลาที่อนุมัติช้าจะไม่คืนโควตา
   const recent = leaves.filter(l => ['sick', 'business'].includes(l.type) && l.status === 'approved' && !((Number(l.days) || 0) > 0) &&
-    l.dateFrom >= since && l.dateFrom >= SICK_EXTEND_FROM && l.dateFrom < today);
+    (l.autoExtended || (l.dateFrom >= since && l.dateFrom >= SICK_EXTEND_FROM && l.dateFrom < today)));
   const candidate = recent.some(l => l.autoExtended || leaves.some(x => x.userId == l.userId && x.type === 'annual' &&
     x.status === 'approved' && x.dateFrom === l.dateFrom));
   if (!candidate) return;
   const logs = new Map(users.map(u => [u.id, buildAttendanceLogForUser(u)]));
-  const plan = planSickExtensions(leaves.filter(l => l.dateFrom >= since || (l.dateTo || l.dateFrom) >= since), users, logs, today,
+  const plan = planSickExtensions(leaves, users, logs, today,
     d => isPublicHoliday(d) || isCompanyTripDay(d) || !absOn(d),
-    (uid, d) => mdApprovedPeriodInRange(d, d, uid) || lockedPeriodInRange(d, d) || accountingConfirmedInRange(d, d, uid));
+    (uid, d) => mdApprovedPeriodInRange(d, d, uid) || lockedPeriodInRange(d, d) || accountingConfirmedInRange(d, d, uid),
+    (uid, d) => mdApprovedPeriodInRange(d, d, uid))
+    .filter(p => p.action === 'revert' || leaves.find(l => l.id === p.id).dateFrom >= since);
   if (!plan.length) return;
   plan.forEach(({ id, action }) => {
     const l = leaves.find(x => x.id === id);
@@ -11742,7 +11748,8 @@ function absenceForDay(dayLeaves, stdStartMin, hadScan, lastScanMin, firstScanMi
   const chains = hourlyChains(hourly);
   // มาถึงก่อนเที่ยงในช่วงที่ใบลา (ที่ต่อกัน) ครอบใบนี้อยู่
   const cameDuring = l => firstScanMin < LUNCH_START_MIN && chains.some(c => toMin(l.hourlyStart) >= c.s && toMin(l.hourlyStart) < c.e &&
-    firstScanMin >= c.s && firstScanMin <= c.e);
+    // ช่วงที่เริ่มตอนเข้างาน: สแกนก่อนเวลาเริ่มก็นับ ไม่งั้นมา 08:20 ถูกหักแต่มา 08:31 ไม่ถูกหัก (เจ้าของ: ใบเช้า+มาก่อนเวลา ไม่ขาด)
+    (firstScanMin >= c.s || c.s <= stdStartMin + HALFDAY_TOL_MIN) && firstScanMin <= c.e);
   if (!hourly.length) return { absentMinutes: hadScan ? 0 : workDayMin, coveredAsFull: false };
   const startMin = toMin(hourly[0].hourlyStart);
   const endMin = Math.max(...hourly.map(l => toMin(l.hourlyEnd)));
