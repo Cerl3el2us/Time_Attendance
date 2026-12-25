@@ -38,6 +38,7 @@ function load(src) {
   const ctx = {};
   vm.createContext(ctx);
   vm.runInContext([...CONSTS.map(n => constLine(src, n)), extractFunction(src, 'leaveDayCoverage'),
+    extractFunction(src, 'hourlyChains'),
     extractFunction(src, 'absenceForDay'), 'this.absenceForDay = absenceForDay;'].join('\n'), ctx);
   return ctx;
 }

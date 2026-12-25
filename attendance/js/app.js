@@ -70,7 +70,7 @@
 // is already bumped on every deploy that touches the front-end -- so this is the deploy round,
 // not a semantic version. The old code set a hardcoded 'v1.0.0' into `.sidebar-footer > div`,
 // an element that does not exist in index.html, so no version was ever actually displayed.
-const APP_BUILD = 246;
+const APP_BUILD = 247;
 function renderBuildLabel() {
   const el = document.getElementById('sidebar-build');
   if (el) el.textContent = 'Build ' + APP_BUILD;
@@ -8242,6 +8242,21 @@ function leaveDayCoverage(l, dateStr, stdStartMin) {
 // ไม่ถูกรวมข้าม · ต่างประเภทรวมได้ และใช้ประเภทของใบที่เริ่มก่อน (ยอดคงเหลือแต่ละประเภทไม่กระทบ เพราะนับจาก
 // ใบจริงทีละใบ ไม่ใช่จากใบรวมนี้) · ไม่แก้ใบเดิม คืนอาร์เรย์เดิมเมื่อไม่มีอะไรต้องรวม
 // DUAL-SYNC: เหมือนกันทุกตัวอักษรกับอีกไฟล์ · ยาม: tests/hourly-leave-same-day-attendance.test.js
+// ใบลารายชั่วโมงที่ต่อกัน (ชิดกัน หรือคร่อมพักเที่ยง) รวมเป็นช่วงเดียว · คืน [{ s, e }] เป็นนาที
+// DUAL-SYNC: เหมือนกันทุกตัวอักษรกับอีกไฟล์
+function hourlyChains(leaves) {
+  const toMin = s => { const [h, m] = String(s || '').split(':').map(Number); return h * 60 + m; };
+  const spans = (leaves || []).filter(l => ['annual', 'sick', 'business'].includes(l.type) && !((Number(l.days) || 0) > 0))
+    .map(l => ({ s: toMin(l.hourlyStart), e: toMin(l.hourlyEnd) })).filter(x => x.e > x.s).sort((a, b) => a.s - b.s);
+  const out = [];
+  spans.forEach(x => {
+    const last = out[out.length - 1];
+    if (last && (x.s <= last.e || (last.e >= LUNCH_START_MIN && last.e <= LUNCH_END_MIN && x.s <= LUNCH_END_MIN))) last.e = Math.max(last.e, x.e);
+    else out.push(x);
+  });
+  return out;
+}
+
 // 2026-12-25 (เจ้าของตัดสิน): ลาช่วงสายแล้วกลับช้า เช่น ลา 10:00-11:00 สแกน 08:30 แล้วสแกนอีกที 11:30 = สาย 30 นาที
 // นับเฉพาะใบรายชั่วโมงที่เริ่มหลังเวลาเข้างานและจบก่อนพักเที่ยง และต้องมีสแกนเข้าก่อนเริ่มลา · ใช้สแกนผ่านประตูครั้งแรก
 // "หลังเวลาเริ่มลา" -- ถ้ามีสแกนในช่วงลา (ออกตอนเริ่มลา หรือกลับทันเวลา) หรือสแกนถัดไปเป็นช่วงบ่าย ถือว่าบอกไม่ได้ ไม่นับ
@@ -8251,9 +8266,7 @@ function midLeaveReturnLate(dayLeaves, stdStartMin, checkIn, doorScans) {
   const inMin = toMin(checkIn);
   const passes = (Array.isArray(doorScans) ? doorScans : []).map(toMin).filter(Number.isFinite).sort((a, b) => a - b);
   let min = 0;
-  (dayLeaves || []).forEach(l => {
-    if (!['annual', 'sick', 'business'].includes(l.type) || (Number(l.days) || 0) > 0) return;
-    const s = toMin(l.hourlyStart), e = toMin(l.hourlyEnd);
+  hourlyChains(dayLeaves).forEach(({ s, e }) => {
     if (!(s > stdStartMin + HALFDAY_TOL_MIN && e < LUNCH_START_MIN && inMin < s)) return;
     const back = passes.find(p => p > s);
     if (back > e && back < LUNCH_START_MIN) min += back - e;
@@ -8308,8 +8321,19 @@ function absenceForDay(dayLeaves, stdStartMin, hadScan, lastScanMin, firstScanMi
   const leaves = (dayLeaves || []).filter(l => ['annual', 'sick', 'business'].includes(l.type));
   const cover = leaves.map(l => leaveDayCoverage(l, l.dateFrom, stdStartMin));
   if (cover.includes('full')) return { absentMinutes: 0, coveredAsFull: false };
-  const hourly = leaves.filter((l, i) => cover[i] !== 'none')
-    .sort((a, b) => toMin(a.hourlyStart) - toMin(b.hourlyStart));
+  // 2026-12-25 (รีวิว Opus): ใบกลุ่มเดียวกัน (พักร้อน กับ ป่วย/กิจ) ที่ต่อกันคิดเป็นใบเดียว ไม่งั้นลาเช้าสองใบต่อกันถูกหักว่าขาด
+  const isAuto = l => ['sick', 'business'].includes(l.type);
+  const hourly = [];
+  leaves.filter((l, i) => cover[i] !== 'none').sort((a, b) => toMin(a.hourlyStart) - toMin(b.hourlyStart)).forEach(l => {
+    const last = hourly[hourly.length - 1];
+    if (last && isAuto(last) === isAuto(l) && hourlyChains([last, l]).length === 1) {
+      if (toMin(l.hourlyEnd) > toMin(last.hourlyEnd)) hourly[hourly.length - 1] = { ...last, hourlyEnd: l.hourlyEnd };
+    } else hourly.push(l);
+  });
+  const chains = hourlyChains(hourly);
+  // มาถึงก่อนเที่ยงในช่วงที่ใบลา (ที่ต่อกัน) ครอบใบนี้อยู่
+  const cameDuring = l => firstScanMin < LUNCH_START_MIN && chains.some(c => toMin(l.hourlyStart) >= c.s && toMin(l.hourlyStart) < c.e &&
+    firstScanMin >= c.s && firstScanMin <= c.e);
   if (!hourly.length) return { absentMinutes: hadScan ? 0 : workDayMin, coveredAsFull: false };
   const startMin = toMin(hourly[0].hourlyStart);
   const endMin = Math.max(...hourly.map(l => toMin(l.hourlyEnd)));
@@ -8337,7 +8361,7 @@ function absenceForDay(dayLeaves, stdStartMin, hadScan, lastScanMin, firstScanMi
   const i = hourly.findIndex((l, n) => !((n === 0 && morning) || (lastScanMin != null && (lastScanMin >= toMin(l.hourlyEnd) ||
     (l.type === 'annual' && morning && toMin(l.hourlyStart) < LUNCH_START_MIN && lastScanMin >= toMin(l.hourlyStart)) ||
     // 2026-12-25 (เจ้าของตัดสิน): สแกนครั้งแรกอยู่ในช่วงที่ใบลาครอบ = มาทำงานแล้ว ลืมสแกนออกไม่ใช่ขาด
-    (l.type === 'annual' && firstScanMin >= toMin(l.hourlyStart) && firstScanMin <= toMin(l.hourlyEnd))))));
+    (l.type === 'annual' && cameDuring(l))))));
   if (i < 0 || ['sick', 'business'].includes(hourly[i].type)) return { absentMinutes: 0, coveredAsFull: false };
   // ลาป่วย/ลากิจใบหลังครอบช่วงหลังใบของมันอัตโนมัติ จึงนับขาดถึงแค่เวลาที่ใบนั้นเริ่ม
   const autoAt = hourly.findIndex((l, n) => n > i && ['sick', 'business'].includes(l.type));
@@ -8424,12 +8448,10 @@ function dayLateMinutes(d, stdStartMin) {
   const ref = lateReferenceMin(d, stdStartMin);
   let late = ref > stdStartMin ? lateAfterLeaveMin(ref, arr) : Math.max(0, arr - ref);
   // 2026-12-25 (เจ้าของตัดสิน): มาถึงระหว่าง/หลังใบลาช่วงสาย ชั่วโมงที่ลาไม่นับสาย (ลา 10:00-11:00 มา 10:40 = 90)
-  const pl = d.partialLeave;
-  if (d.midLeaveAdj && ref === stdStartMin && pl && pl.hourlyStart && pl.hourlyEnd) {
-    const toMin = x => { const [a, b] = x.split(':').map(Number); return a * 60 + b; };
-    const s = Math.max(toMin(pl.hourlyStart), stdStartMin), e = Math.min(toMin(pl.hourlyEnd), arr);
+  (d.leaveSpans || []).forEach(c => {
+    const s = Math.max(c.s, ref), e = Math.min(c.e, arr);
     if (e > s) late -= e - s - Math.max(0, Math.min(e, LUNCH_END_MIN) - Math.max(s, LUNCH_START_MIN));
-  }
+  });
   return Math.max(0, late) + (d.returnLateMin || 0);
 }
 
@@ -8574,10 +8596,13 @@ function generatePeriodDays(start, end, isCurrent, userId) {
       .filter(Boolean).map(lateNightCheckoutMins).filter(Number.isFinite);
     const _dayHourly = (!isCompanyTrip && !isFuture && uid) ? DATA_LEAVES.filter(l => l.userId == uid && l.status === 'approved' &&
       ['annual', 'sick', 'business'].includes(l.type) && l.dateFrom <= dateStr && (l.dateTo || l.dateFrom) >= dateStr) : [];
+    // สแกนแรก = สแกนจริงก่อนการแก้เวลา (แก้เวลาเข้าเป็น 08:30 ต้องไม่ทำให้คนที่มาระหว่างลากลายเป็นขาด)
+    const _absReal = [rawCheckIn || checkIn, checkOut, _absLastScan].filter(Boolean).map(lateNightCheckoutMins).filter(Number.isFinite);
     const _abs = _absEligible
       // ส่งใบดิบ (ไม่ต่อใบ) เพราะต้องรู้ประเภทของแต่ละใบ
       ? absenceForDay(_dayHourly, _absStd, !!(checkIn || checkOut || _absLastScan || _absCorrections.length),
-        _absScanMins.length ? Math.max(..._absScanMins) : null, _absScanMins.length ? Math.min(..._absScanMins) : null)
+        _absScanMins.length ? Math.max(..._absScanMins) : null,
+        _absReal.length ? Math.min(..._absReal) : (_absScanMins.length ? Math.min(..._absScanMins) : null))
       : { absentMinutes: 0, coveredAsFull: false };
 
     // Overlay approved DATA_LEAVES so approvals always appear regardless of attendanceLog state.
@@ -8697,7 +8722,7 @@ function generatePeriodDays(start, end, isCurrent, userId) {
       const _morningPartial = partialLeave?.coverage === 'partial' && _plStart[0] * 60 + _plStart[1] <= _stdStartMin2 + HALFDAY_TOL_MIN;
       if (partialLeave && partialLeave.coverage === 'am' && status === 'not-clocked-in') {
         status = (_absUser?.role !== 'driver' && returnLateMinutes(partialLeave, firstScanAfterCutoff, rawCheckOut) > 0) ? 'late' : 'present';
-      } else if (_morningPartial && status === 'not-clocked-in') {
+      } else if (_morningPartial && _absOn && status === 'not-clocked-in') {
         if (_absUser?.role !== 'driver' && returnLateMinutes(partialLeave, firstScanAfterCutoff, rawCheckOut) > 0) status = 'late';
       } else if (partialLeave && (partialLeave.coverage === 'partial' || partialLeave.coverage === 'am') && status === 'late' && checkIn) {
         // 2026-08-07: 'partial' coverage never got the automatic clearing 'am' has -- a check-in
@@ -8759,7 +8784,7 @@ function generatePeriodDays(start, end, isCurrent, userId) {
     // 2026-09-24 (owner): scan instants + GPS zone, for the display-only local time on Abroad days.
     const _abroadRec = (status === 'abroad' && uid) ? attendanceLog[attKey(uid, dateStr)] : null;
     const abroadScan = _abroadRec ? { inAt: _abroadRec.checkInAt || null, inTz: _abroadRec.checkInGpsTz || null, outAt: _abroadRec.checkOutAt || null, outTz: _abroadRec.checkOutGpsTz || null } : null;
-    days.push({ date: dateStr, dayName: dayNamesEn[d.getDay()], isWeekend, isPubHoliday, isFuture, isToday, status, checkIn, checkOut, earlyIn, lateOut, upcountry, longDistance, longDistanceKm, longDistanceAllowance, checkInSource, checkOutSource, earlyApproved, lateApproved, checkInGPS, checkOutGPS, checkInGpsAcc, checkOutGpsAcc, holidayName, firstScanAfterCutoff, partialLeave, checkOutReview, morningReviewNeeded, morningReview, rawCheckOut, rawCheckIn, checkInEdited, abroadScan, excused, excusedReason, absentMinutes, returnLateMin, midLeaveAdj: _absOn });
+    days.push({ date: dateStr, dayName: dayNamesEn[d.getDay()], isWeekend, isPubHoliday, isFuture, isToday, status, checkIn, checkOut, earlyIn, lateOut, upcountry, longDistance, longDistanceKm, longDistanceAllowance, checkInSource, checkOutSource, earlyApproved, lateApproved, checkInGPS, checkOutGPS, checkInGpsAcc, checkOutGpsAcc, holidayName, firstScanAfterCutoff, partialLeave, checkOutReview, morningReviewNeeded, morningReview, rawCheckOut, rawCheckIn, checkInEdited, abroadScan, excused, excusedReason, absentMinutes, returnLateMin, leaveSpans: _absOn ? hourlyChains(_dayHourly) : [] });
     d.setDate(d.getDate() + 1);
   }
   return days;
@@ -15899,7 +15924,8 @@ function leaveSummaryDateLabel(l) {
 
 // 2026-12-25 (เจ้าของสั่ง): บอกไว้บนใบว่าระบบต่อเวลาให้เอง (ไม่มีสแกนกลับหลังลา) และเดิมจบกี่โมง
 function autoExtendNote(l) {
-  if (!l.autoExtended || !l.autoExtended.fromEnd) return '';
+  // ดูเวลาจบด้วย: ข้อความสดฝั่งเพื่อนร่วมงานไม่ส่งฟิลด์นี้ ค่าเก่าในหน้าที่เปิดค้างจึงอาจยังอยู่หลังคืนค่า
+  if (!l.autoExtended || !l.autoExtended.fromEnd || l.hourlyEnd !== '17:30') return '';
   const from = escapeHtml(l.autoExtended.fromEnd);
   return ` · ${currentLang === 'ja' ? `打刻がないため${from}から自動延長` : L(`auto-extended from ${from}, no scan`, `ระบบต่อจาก ${from} เพราะไม่มีสแกน`)}`;
 }

@@ -8826,13 +8826,23 @@ const SICK_EXTEND_FROM = '2026-12-26';
 function planSickExtensions(leaves, users, logs, today, isHoliday, isLocked) {
   const toMin = x => { const [h, m] = String(x || '').split(':').map(Number); return h * 60 + m; };
   const covers = (l, d) => l.dateFrom <= d && (l.dateTo || l.dateFrom) >= d;
-  const mine = (uid, d, type, status) => leaves.some(l => l.userId == uid && l.type === type && l.status === status && covers(l, d));
+  const isPending = l => String(l.status || '').startsWith('pending');
+  const mine = (uid, d, type, test) => leaves.some(l => l.userId == uid && l.type === type && test(l) && covers(l, d));
+  const approved = l => l.status === 'approved';
   const out = [];
   leaves.forEach(l => {
     if (l.status !== 'approved' || !['sick', 'business'].includes(l.type) || (Number(l.days) || 0) > 0) return;
     const d = l.dateFrom;
+    const start = toMin(l.hourlyStart), end = toMin(l.autoExtended ? l.autoExtended.fromEnd : l.hourlyEnd);
+    const rec = (logs.get(l.userId) || {})[d] || {};
+    const scans = [rec.checkIn, rec.checkOut, rec.lastScan, rec.firstScanAfterCutoff, ...(rec.doorScans || [])]
+      .filter(Boolean).map(lateNightCheckoutMins).filter(Number.isFinite);
+    // กลับมาแล้ว = มีสแกนหลังเริ่มลาเกินช่วงสแกนออก (ขาออกตอนเริ่มลาไม่นับ) หรือสแกนครั้งแรกอยู่ในใบ = เพิ่งมาถึง
+    const first = scans.length ? Math.min(...scans) : null;
+    const came = scans.some(m => m > start + 10) || (first !== null && first >= start && first <= end);
     if (l.autoExtended) {
-      if (mine(l.userId, d, 'time-correction', 'approved') && !isLocked(l.userId, d)) out.push({ id: l.id, action: 'revert' });
+      if ((came || mine(l.userId, d, 'time-correction', approved) || mine(l.userId, d, 'excused', approved)) &&
+          !isLocked(l.userId, d)) out.push({ id: l.id, action: 'revert' });
       return;
     }
     const user = users.find(u => u.id == l.userId);
@@ -8840,26 +8850,32 @@ function planSickExtensions(leaves, users, logs, today, isHoliday, isLocked) {
     if (d < SICK_EXTEND_FROM || d >= today || (l.dateTo || d) !== d) return;
     const dow = new Date(d + 'T12:00:00').getDay();
     if (dow === 0 || dow === 6 || isHoliday(d) || isLocked(l.userId, d)) return;
-    const start = toMin(l.hourlyStart), end = toMin(l.hourlyEnd);
-    if (!(end > start && end < toMin('17:30'))) return;
-    const day = leaves.filter(x => x.userId == l.userId && x.status === 'approved' &&
-      ['annual', 'sick', 'business'].includes(x.type) && covers(x, d));
+    if (!(end > start && end < toMin('17:30')) || came) return;
+    const mineDay = leaves.filter(x => x.userId == l.userId && x.id !== l.id && ['annual', 'sick', 'business'].includes(x.type) && covers(x, d));
+    if (mineDay.some(isPending)) return;                                    // อนุมัติทีหลังจะหักโควตาซ้อน
+    const day = mineDay.filter(approved);
     if (day.some(x => (Number(x.days) || 0) > 0 || toMin(x.hourlyEnd) > end)) return;   // ต้องเป็นใบสุดท้ายของวัน
-    if (!day.some(x => x.type === 'annual' && toMin(x.hourlyEnd) <= start)) return;
-    if (['abroad', 'excused'].some(t => mine(l.userId, d, t, 'approved'))) return;
-    if (mine(l.userId, d, 'time-correction', 'approved') || mine(l.userId, d, 'time-correction', 'pending')) return;
-    // เครื่องสแกนล่มทั้งวันต้องไม่กลายเป็นการตัดโควตา
-    if (![...logs.values()].some(log => log[d])) return;
-    const rec = (logs.get(user.id) || {})[d] || {};
-    const scans = [rec.checkIn, rec.checkOut, rec.lastScan, rec.firstScanAfterCutoff, ...(rec.doorScans || [])]
-      .filter(Boolean).map(lateNightCheckoutMins).filter(Number.isFinite);
-    const first = scans.length ? Math.min(...scans) : null;
-    if (scans.some(m => m >= end) || (first !== null && first >= start && first <= end)) return;
+    // ต้องมีพักร้อนต่อกันอยู่ข้างหน้า (ชิดกันหรือคร่อมพักเที่ยง)
+    if (!day.some(x => x.type === 'annual' && toMin(x.hourlyEnd) <= start &&
+      (toMin(x.hourlyEnd) === start || (toMin(x.hourlyEnd) >= 12 * 60 && start <= 13 * 60)))) return;
+    if (['abroad', 'excused'].some(t => mine(l.userId, d, t, approved))) return;
+    if (mine(l.userId, d, 'time-correction', x => approved(x) || isPending(x))) return;
+    // เครื่องสแกนล่มต้องไม่กลายเป็นการตัดโควตา: ต้องมีสแกนจาก "เครื่อง" ของใครสักคนหลังเวลาที่ใบลาจบ
+    const deviceAlive = [...logs.values()].some(log => {
+      const r = log[d] || {};
+      return [[r.checkIn, r.checkInSource], [r.checkOut, r.checkOutSource]]
+        .some(([t, src]) => src === 'device' && t && lateNightCheckoutMins(t) >= end);
+    });
+    if (!deviceAlive) return;
     out.push({ id: l.id, action: 'extend' });
   });
   return out;
 }
 const runSickExtensions = () => withLeavesLock(() => {
+  // lock ตัวนี้ไม่ log ให้เมื่อไม่มี response จึงต้องจับเอง
+  try { applySickExtensions(); } catch (e) { console.error('[LEAVE] sick auto-extension failed:', e && e.message); }
+})(null, { headersSent: true });
+function applySickExtensions() {
   // เช้าวันถัดไปเท่านั้น (วันธุรกิจตัด 05:30 · รอให้สแกนเช้าเข้าครบก่อน)
   if (bangkokYmd().h < 8) return;
   const leaves = readLeaves(), users = readUsers();
@@ -8867,12 +8883,17 @@ const runSickExtensions = () => withLeavesLock(() => {
   const today = bangkokDateStr();
   const absOn = d => absenceRulesOn(getAppSettings().absenceDeductPolicy, d);
   if (!absOn(today)) return;
-  if (!leaves.some(l => l.autoExtended || (['sick', 'business'].includes(l.type) && l.status === 'approved' &&
-    l.dateFrom >= SICK_EXTEND_FROM && l.dateFrom < today))) return;
+  // ดูย้อนแค่ 31 วัน และอ่านสแกนก็ต่อเมื่อมีใบที่เข้าข่ายจริง (อ่าน events.json ต่อคนแพง)
+  const since = addDaysToDateStr(today, -31);
+  const recent = leaves.filter(l => ['sick', 'business'].includes(l.type) && l.status === 'approved' && !((Number(l.days) || 0) > 0) &&
+    l.dateFrom >= since && l.dateFrom >= SICK_EXTEND_FROM && l.dateFrom < today);
+  const candidate = recent.some(l => l.autoExtended || leaves.some(x => x.userId == l.userId && x.type === 'annual' &&
+    x.status === 'approved' && x.dateFrom === l.dateFrom));
+  if (!candidate) return;
   const logs = new Map(users.map(u => [u.id, buildAttendanceLogForUser(u)]));
-  const plan = planSickExtensions(leaves, users, logs, today,
+  const plan = planSickExtensions(leaves.filter(l => l.dateFrom >= since || (l.dateTo || l.dateFrom) >= since), users, logs, today,
     d => isPublicHoliday(d) || isCompanyTripDay(d) || !absOn(d),
-    (uid, d) => mdApprovedPeriodInRange(d, d, uid));
+    (uid, d) => mdApprovedPeriodInRange(d, d, uid) || lockedPeriodInRange(d, d) || accountingConfirmedInRange(d, d, uid));
   if (!plan.length) return;
   plan.forEach(({ id, action }) => {
     const l = leaves.find(x => x.id === id);
@@ -8881,7 +8902,7 @@ const runSickExtensions = () => withLeavesLock(() => {
       l.hourlyEnd = '17:30';
     } else {
       l.hourlyEnd = l.autoExtended.fromEnd;
-      l.autoExtended = null;   // ตั้ง null ไม่ลบคีย์ -- หน้าเว็บที่ merge ข้อความสดจะได้ทับค่าเดิม
+      l.autoExtended = null;
     }
   });
   saveLeaves(leaves);
@@ -8898,7 +8919,7 @@ const runSickExtensions = () => withLeavesLock(() => {
       link: { page: 'my-requests', leaveId: l.id, date: l.dateFrom } })
       .catch(e => console.error('[LEAVE] extension notice failed:', e && e.message));
   });
-})(null, { headersSent: true });
+}
 
 function runHourlyLeaveJobs() {
   autoYearEndCarryForward();
@@ -11630,6 +11651,21 @@ function leaveDayCoverage(l, dateStr, stdStartMin) {
 // ไม่ถูกรวมข้าม · ต่างประเภทรวมได้ และใช้ประเภทของใบที่เริ่มก่อน (ยอดคงเหลือแต่ละประเภทไม่กระทบ เพราะนับจาก
 // ใบจริงทีละใบ ไม่ใช่จากใบรวมนี้) · ไม่แก้ใบเดิม คืนอาร์เรย์เดิมเมื่อไม่มีอะไรต้องรวม
 // DUAL-SYNC: เหมือนกันทุกตัวอักษรกับอีกไฟล์ · ยาม: tests/hourly-leave-same-day-attendance.test.js
+// ใบลารายชั่วโมงที่ต่อกัน (ชิดกัน หรือคร่อมพักเที่ยง) รวมเป็นช่วงเดียว · คืน [{ s, e }] เป็นนาที
+// DUAL-SYNC: เหมือนกันทุกตัวอักษรกับอีกไฟล์
+function hourlyChains(leaves) {
+  const toMin = s => { const [h, m] = String(s || '').split(':').map(Number); return h * 60 + m; };
+  const spans = (leaves || []).filter(l => ['annual', 'sick', 'business'].includes(l.type) && !((Number(l.days) || 0) > 0))
+    .map(l => ({ s: toMin(l.hourlyStart), e: toMin(l.hourlyEnd) })).filter(x => x.e > x.s).sort((a, b) => a.s - b.s);
+  const out = [];
+  spans.forEach(x => {
+    const last = out[out.length - 1];
+    if (last && (x.s <= last.e || (last.e >= LUNCH_START_MIN && last.e <= LUNCH_END_MIN && x.s <= LUNCH_END_MIN))) last.e = Math.max(last.e, x.e);
+    else out.push(x);
+  });
+  return out;
+}
+
 // 2026-12-25 (เจ้าของตัดสิน): ลาช่วงสายแล้วกลับช้า เช่น ลา 10:00-11:00 สแกน 08:30 แล้วสแกนอีกที 11:30 = สาย 30 นาที
 // นับเฉพาะใบรายชั่วโมงที่เริ่มหลังเวลาเข้างานและจบก่อนพักเที่ยง และต้องมีสแกนเข้าก่อนเริ่มลา · ใช้สแกนผ่านประตูครั้งแรก
 // "หลังเวลาเริ่มลา" -- ถ้ามีสแกนในช่วงลา (ออกตอนเริ่มลา หรือกลับทันเวลา) หรือสแกนถัดไปเป็นช่วงบ่าย ถือว่าบอกไม่ได้ ไม่นับ
@@ -11639,9 +11675,7 @@ function midLeaveReturnLate(dayLeaves, stdStartMin, checkIn, doorScans) {
   const inMin = toMin(checkIn);
   const passes = (Array.isArray(doorScans) ? doorScans : []).map(toMin).filter(Number.isFinite).sort((a, b) => a - b);
   let min = 0;
-  (dayLeaves || []).forEach(l => {
-    if (!['annual', 'sick', 'business'].includes(l.type) || (Number(l.days) || 0) > 0) return;
-    const s = toMin(l.hourlyStart), e = toMin(l.hourlyEnd);
+  hourlyChains(dayLeaves).forEach(({ s, e }) => {
     if (!(s > stdStartMin + HALFDAY_TOL_MIN && e < LUNCH_START_MIN && inMin < s)) return;
     const back = passes.find(p => p > s);
     if (back > e && back < LUNCH_START_MIN) min += back - e;
@@ -11696,8 +11730,19 @@ function absenceForDay(dayLeaves, stdStartMin, hadScan, lastScanMin, firstScanMi
   const leaves = (dayLeaves || []).filter(l => ['annual', 'sick', 'business'].includes(l.type));
   const cover = leaves.map(l => leaveDayCoverage(l, l.dateFrom, stdStartMin));
   if (cover.includes('full')) return { absentMinutes: 0, coveredAsFull: false };
-  const hourly = leaves.filter((l, i) => cover[i] !== 'none')
-    .sort((a, b) => toMin(a.hourlyStart) - toMin(b.hourlyStart));
+  // 2026-12-25 (รีวิว Opus): ใบกลุ่มเดียวกัน (พักร้อน กับ ป่วย/กิจ) ที่ต่อกันคิดเป็นใบเดียว ไม่งั้นลาเช้าสองใบต่อกันถูกหักว่าขาด
+  const isAuto = l => ['sick', 'business'].includes(l.type);
+  const hourly = [];
+  leaves.filter((l, i) => cover[i] !== 'none').sort((a, b) => toMin(a.hourlyStart) - toMin(b.hourlyStart)).forEach(l => {
+    const last = hourly[hourly.length - 1];
+    if (last && isAuto(last) === isAuto(l) && hourlyChains([last, l]).length === 1) {
+      if (toMin(l.hourlyEnd) > toMin(last.hourlyEnd)) hourly[hourly.length - 1] = { ...last, hourlyEnd: l.hourlyEnd };
+    } else hourly.push(l);
+  });
+  const chains = hourlyChains(hourly);
+  // มาถึงก่อนเที่ยงในช่วงที่ใบลา (ที่ต่อกัน) ครอบใบนี้อยู่
+  const cameDuring = l => firstScanMin < LUNCH_START_MIN && chains.some(c => toMin(l.hourlyStart) >= c.s && toMin(l.hourlyStart) < c.e &&
+    firstScanMin >= c.s && firstScanMin <= c.e);
   if (!hourly.length) return { absentMinutes: hadScan ? 0 : workDayMin, coveredAsFull: false };
   const startMin = toMin(hourly[0].hourlyStart);
   const endMin = Math.max(...hourly.map(l => toMin(l.hourlyEnd)));
@@ -11725,7 +11770,7 @@ function absenceForDay(dayLeaves, stdStartMin, hadScan, lastScanMin, firstScanMi
   const i = hourly.findIndex((l, n) => !((n === 0 && morning) || (lastScanMin != null && (lastScanMin >= toMin(l.hourlyEnd) ||
     (l.type === 'annual' && morning && toMin(l.hourlyStart) < LUNCH_START_MIN && lastScanMin >= toMin(l.hourlyStart)) ||
     // 2026-12-25 (เจ้าของตัดสิน): สแกนครั้งแรกอยู่ในช่วงที่ใบลาครอบ = มาทำงานแล้ว ลืมสแกนออกไม่ใช่ขาด
-    (l.type === 'annual' && firstScanMin >= toMin(l.hourlyStart) && firstScanMin <= toMin(l.hourlyEnd))))));
+    (l.type === 'annual' && cameDuring(l))))));
   if (i < 0 || ['sick', 'business'].includes(hourly[i].type)) return { absentMinutes: 0, coveredAsFull: false };
   // ลาป่วย/ลากิจใบหลังครอบช่วงหลังใบของมันอัตโนมัติ จึงนับขาดถึงแค่เวลาที่ใบนั้นเริ่ม
   const autoAt = hourly.findIndex((l, n) => n > i && ['sick', 'business'].includes(l.type));
@@ -11894,10 +11939,13 @@ function generatePeriodDays(start, end, isCurrent, user, attLog, leaves, appSett
       .filter(Boolean).map(lateNightCheckoutMins).filter(Number.isFinite);
     const _dayHourly = (!isCompanyTrip && !isFuture && uid) ? leaves.filter(l => l.userId == uid && l.status === 'approved' &&
       ['annual', 'sick', 'business'].includes(l.type) && l.dateFrom <= dateStr && (l.dateTo || l.dateFrom) >= dateStr) : [];
+    // สแกนแรก = สแกนจริงก่อนการแก้เวลา (แก้เวลาเข้าเป็น 08:30 ต้องไม่ทำให้คนที่มาระหว่างลากลายเป็นขาด)
+    const _absReal = [rawCheckIn || checkIn, checkOut, _absLastScan].filter(Boolean).map(lateNightCheckoutMins).filter(Number.isFinite);
     const _abs = _absEligible
       // ส่งใบดิบ (ไม่ต่อใบ) เพราะต้องรู้ประเภทของแต่ละใบ
       ? absenceForDay(_dayHourly, _absStd, !!(checkIn || checkOut || _absLastScan || _absCorrections.length),
-        _absScanMins.length ? Math.max(..._absScanMins) : null, _absScanMins.length ? Math.min(..._absScanMins) : null)
+        _absScanMins.length ? Math.max(..._absScanMins) : null,
+        _absReal.length ? Math.min(..._absReal) : (_absScanMins.length ? Math.min(..._absScanMins) : null))
       : { absentMinutes: 0, coveredAsFull: false };
 
     // Overlay approved leaves so approvals always appear regardless of attLog state
@@ -11986,7 +12034,7 @@ function generatePeriodDays(start, end, isCurrent, user, attLog, leaves, appSett
       const _morningPartial = partialLeave?.coverage === 'partial' && _plStart[0] * 60 + _plStart[1] <= stdStartMin2 + HALFDAY_TOL_MIN;
       if (partialLeave && partialLeave.coverage === 'am' && status === 'not-clocked-in') {
         status = (user.role !== 'driver' && returnLateMinutes(partialLeave, firstScanAfterCutoff, rawCheckOut) > 0) ? 'late' : 'present';
-      } else if (_morningPartial && status === 'not-clocked-in') {
+      } else if (_morningPartial && _absOn && status === 'not-clocked-in') {
         if (user.role !== 'driver' && returnLateMinutes(partialLeave, firstScanAfterCutoff, rawCheckOut) > 0) status = 'late';
       } else if (partialLeave && (partialLeave.coverage === 'partial' || partialLeave.coverage === 'am') && status === 'late' && checkIn) {
         // 2026-08-07: 'partial' coverage never got the automatic clearing 'am' has -- a check-in
@@ -12042,7 +12090,7 @@ function generatePeriodDays(start, end, isCurrent, user, attLog, leaves, appSett
         returnLateMin = 0;
       }
     }
-    days.push({ date: dateStr, isWeekend, isPubHoliday, isFuture, status, checkIn, checkOut, lateOut, upcountry, longDistance, longDistanceKm, longDistanceAllowance, lateApproved, firstScanAfterCutoff, partialLeave, checkInSource, checkOutSource, checkOutReview, morningReviewNeeded, morningReview, rawCheckOut, rawCheckIn, checkInEdited, excused, excusedReason, absentMinutes, returnLateMin, midLeaveAdj: _absOn });
+    days.push({ date: dateStr, isWeekend, isPubHoliday, isFuture, status, checkIn, checkOut, lateOut, upcountry, longDistance, longDistanceKm, longDistanceAllowance, lateApproved, firstScanAfterCutoff, partialLeave, checkInSource, checkOutSource, checkOutReview, morningReviewNeeded, morningReview, rawCheckOut, rawCheckIn, checkInEdited, excused, excusedReason, absentMinutes, returnLateMin, leaveSpans: _absOn ? hourlyChains(_dayHourly) : [] });
     d.setDate(d.getDate() + 1);
   }
   return days;

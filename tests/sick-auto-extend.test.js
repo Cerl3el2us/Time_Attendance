@@ -28,8 +28,9 @@ const lv = (type, a, b, over = {}) => ({ id: id++, userId: 7, type, status: 'app
   hourlyStart: a, hourlyEnd: b, ...over });
 const USER = { id: 7, role: 'user' };
 const COLLEAGUE = { id: 8, role: 'user' };
-function plan(leaves, rec, { user = USER, today = '2027-01-05', holiday = false, locked = false, nobody = false } = {}) {
-  const logs = new Map([[7, rec ? { [D]: rec } : {}], [8, nobody ? {} : { [D]: { checkIn: '08:20' } }]]);
+const OUT = { checkIn: '08:20', checkInSource: 'device', checkOut: '17:35', checkOutSource: 'device' };
+function plan(leaves, rec, { user = USER, today = '2027-01-05', holiday = false, locked = false, nobody = false, colleague = OUT } = {}) {
+  const logs = new Map([[7, rec ? { [D]: rec } : {}], [8, nobody ? {} : { [D]: colleague }]]);
   return JSON.parse(JSON.stringify(ctx.plan(leaves, [user, COLLEAGUE], logs, today, () => holiday, () => locked)));
 }
 const base = () => [lv('annual', '08:30', '10:30'), lv('sick', '10:30', '12:00')];
@@ -71,4 +72,29 @@ test('ต่อแล้ว และคำขอแก้เวลาได้�
 });
 test('ต่อแล้ว ไม่ต่อซ้ำ', () => assert.deepStrictEqual(plan([lv('annual', '08:30', '10:30'),
   lv('sick', '10:30', '17:30', { autoExtended: { fromEnd: '12:00' } })], null), []));
+test('คำขอแก้เวลารอ MD / รอบัญชี => ไม่ต่อ', () => {
+  for (const status of ['pending-md', 'pending-accounting']) {
+    assert.deepStrictEqual(plan([...base(), lv('time-correction', undefined, undefined, { status })], null), []);
+  }
+});
+test('มีใบลาอื่นของวันนั้นรออนุมัติ => ไม่ต่อ (กันหักโควตาซ้อน)', () =>
+  assert.deepStrictEqual(plan([...base(), lv('annual', '13:00', '17:30', { status: 'pending-manager' })], null), []));
+test('ใบไม่ต่อกัน => ไม่ต่อ · คร่อมพักเที่ยงถือว่าต่อกัน', () => {
+  assert.deepStrictEqual(plan([lv('annual', '08:30', '10:30'), lv('sick', '14:00', '15:00')], null), []);
+  const l = [lv('annual', '08:30', '12:00'), lv('sick', '13:00', '14:00')];
+  assert.deepStrictEqual(plan(l, null), ext(l));
+});
+test('มีสแกนกลางใบป่วย (ไม่ใช่สแกนออกตอนเริ่มลา) => ไม่ต่อ · สแกนออกตอนเริ่มลา => ต่อ', () => {
+  assert.deepStrictEqual(plan(base(), { checkIn: '08:20', lastScan: '11:50' }), []);
+  const l = base(); assert.deepStrictEqual(plan(l, { checkIn: '08:20', lastScan: '10:35' }), ext(l));
+});
+test('เครื่องสแกนล่ม: มีแค่สแกนเว็บ หรือไม่มีสแกนเครื่องหลังเวลาลาจบ => ไม่ต่อ', () => {
+  assert.deepStrictEqual(plan(base(), null, { colleague: { checkIn: '08:20', checkInSource: 'web', checkOut: '17:35', checkOutSource: 'web' } }), []);
+  assert.deepStrictEqual(plan(base(), null, { colleague: { checkIn: '08:20', checkInSource: 'device' } }), []);
+});
+test('ต่อแล้ว ภายหลังพบสแกนกลับ หรือได้รับยกเว้น => คืนค่าเดิม', () => {
+  const l = [lv('annual', '08:30', '10:30'), lv('sick', '10:30', '17:30', { autoExtended: { fromEnd: '12:00' } })];
+  assert.deepStrictEqual(plan(l, { checkOut: '17:40' }), [{ id: l[1].id, action: 'revert' }]);
+  assert.deepStrictEqual(plan([...l, lv('excused')], null), [{ id: l[1].id, action: 'revert' }]);
+});
 console.log(`sick-auto-extend: ${n} passed`);

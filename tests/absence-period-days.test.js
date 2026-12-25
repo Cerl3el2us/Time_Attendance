@@ -30,7 +30,7 @@ function constLine(src, name) {
   return m[0];
 }
 const CONSTS = ['LUNCH_START_MIN', 'LUNCH_END_MIN', 'STD_END_MIN', 'HALFDAY_TOL_MIN', 'PM_HALFDAY_LATEST_START_MIN', 'BUSINESS_DAY_START_MINS'];
-const SHARED_FNS = ['midLeaveReturnLate', 'leaveDayCoverage', 'mergeAdjacentHourlyLeaves', 'absenceForDay', 'absenceRulesOn', 'lateReferenceMin',
+const SHARED_FNS = ['hourlyChains', 'midLeaveReturnLate', 'leaveDayCoverage', 'mergeAdjacentHourlyLeaves', 'absenceForDay', 'absenceRulesOn', 'lateReferenceMin',
   'lateNightCheckoutMins', 'isFullDayPersonalLeaveStatus', 'lateAfterLeaveMin', 'returnLateMinutes', 'generatePeriodDays'];
 const CLIENT_ONLY_FNS = ['lateArrivalTime', 'dayLateMinutes'];
 
@@ -323,6 +323,35 @@ for (const side of ['server', 'client']) {
     const r = day([mk('annual', '10:00', '11:00'), exc], back1130);
     assert.strictEqual(r.status, 'present');
     if (side === 'client') assert.strictEqual(r.__lateMin, 0);
+  });
+}
+
+// ===== รีวิว Opus 2026-12-25 รอบกฎใหม่ =====
+for (const side of ['server', 'client']) {
+  const label = `${side} รีวิว`;
+  const mk = (type, from, to) => ({ id: nextId++, userId: 7, type, status: 'approved', dateFrom: MON, dateTo: MON, days: 0, hourlyStart: from, hourlyEnd: to });
+  const day = (leaves, rec) => run(side, { user: U(), leaves, att: rec ? { [MON]: rec } : {} }, MON);
+  const one = t => ({ checkIn: t, doorScans: [t], status: t > '08:30' ? 'late' : 'present' });
+  test(`${label}: ใบต่อกันแล้วมีสแกนเดียว ต้องไม่กลายเป็นขาด`, () => {
+    assert.strictEqual(day([mk('annual', '08:30', '10:00'), mk('annual', '10:00', '12:00')], one('09:00')).absentMinutes, 0);
+    assert.strictEqual(day([mk('sick', '08:30', '10:00'), mk('annual', '10:00', '12:00')], one('09:00')).absentMinutes, 0);
+    assert.strictEqual(day([mk('annual', '10:00', '11:00'), mk('annual', '11:00', '12:00')], one('10:40')).absentMinutes, 0);
+    assert.strictEqual(day([mk('annual', '08:30', '10:00'), mk('annual', '10:00', '12:00')], one('08:20')).absentMinutes, 0);
+  });
+  test(`${label}: แก้เวลาเข้าเป็น 08:30 ต้องไม่ทำให้กลายเป็นขาด`, () => {
+    const fix = { id: nextId++, userId: 7, type: 'time-correction', status: 'approved', dateFrom: MON, dateTo: MON, correctionField: 'checkIn', correctedTime: '08:30' };
+    assert.strictEqual(day([mk('annual', '10:00', '11:00'), fix], one('10:40')).absentMinutes, 0);
+  });
+  test(`${label}: สแกนครั้งแรกช่วงบ่ายในใบบ่าย ยังคิดแบบเดิม (150)`, () => {
+    assert.strictEqual(day([mk('annual', '14:00', '15:00')], { firstScanAfterCutoff: '14:30', checkOut: '14:30', doorScans: ['14:30'], status: 'not-clocked-in' }).absentMinutes, 150);
+  });
+  test(`${label}: ใบช่วงสายต่อกัน กลับตรงเวลาไม่ใช่สาย`, () => {
+    const rec = t => ({ checkIn: '08:30', lastScan: t, doorScans: ['08:30', t], status: 'present' });
+    assert.strictEqual(day([mk('annual', '09:30', '10:30'), mk('annual', '10:30', '11:30')], rec('11:30')).status, 'present');
+    assert.strictEqual(day([mk('annual', '10:00', '11:00'), mk('sick', '11:00', '12:00')], rec('11:50')).status, 'present');
+  });
+  if (side === 'client') test(`${label}: สองใบช่วงสายไม่ต่อกัน หักออกจากนาทีสายทั้งสองใบ`, () => {
+    assert.strictEqual(day([mk('annual', '09:30', '10:30'), mk('annual', '11:00', '12:00')], one('11:30')).__lateMin, 90);
   });
 }
 
