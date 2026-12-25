@@ -8860,9 +8860,8 @@ function planSickExtensions(leaves, users, logs, today, isHoliday, isLocked, isM
     if (l.autoExtended || l.quotaShort) {
       if ((came || mine(l.userId, d, 'time-correction', approved) || mine(l.userId, d, 'excused', approved)) &&
           !isMdApproved(l.userId, d)) out.push({ id: l.id, action: 'revert' });
-      // โควตากลับมา (ใบอื่นถูกยกเลิก/ปฏิเสธ) ต่อเพิ่มได้อีก
-      else if (l.quotaShort && !isLocked(l.userId, d)) out.push({ id: l.id, action: 'topup' });
-      return;
+      // โควตากลับมา (ใบอื่นถูกยกเลิก/ปฏิเสธ) ต่อเพิ่มได้อีก -- ผ่านด่านเดียวกับการต่อครั้งแรกข้างล่าง
+      if (!l.quotaShort) return;
     }
     const user = users.find(u => u.id == l.userId);
     if (!user || user.role === 'md' || user.isObserver === true || (user.startDate && d < user.startDate)) return;
@@ -8880,7 +8879,7 @@ function planSickExtensions(leaves, users, logs, today, isHoliday, isLocked, isM
     const before = day.filter(x => x.type === 'annual' && toMin(x.hourlyEnd) <= start);
     const chain = hourlyChains([...day, l]).find(c => start >= c.s && start < c.e);
     if (!before.some(x => toMin(x.hourlyStart) >= chain.s) &&
-        before.some(x => scans.some(m => m >= toMin(x.hourlyStart) && m <= start + 10))) return;
+        before.some(x => scans.some(m => m >= toMin(x.hourlyStart) + (toMin(x.hourlyStart) > 8 * 60 + 45 ? 11 : 0) && m <= start + 10))) return;
     if (['abroad', 'excused'].some(t => mine(l.userId, d, t, approved))) return;
     if (mine(l.userId, d, 'time-correction', x => approved(x) || isPending(x))) return;
     // เครื่องสแกนล่มต้องไม่กลายเป็นการตัดโควตา: ต้องมีสแกนจาก "เครื่อง" ของใครสักคนช่วงเลิกงาน (16:00 ขึ้นไป)
@@ -8890,7 +8889,7 @@ function planSickExtensions(leaves, users, logs, today, isHoliday, isLocked, isM
         .some(([t, src]) => src === 'device' && t && lateNightCheckoutMins(t) >= Math.max(end, 16 * 60));
     });
     if (!deviceAlive) return;
-    out.push({ id: l.id, action: 'extend' });
+    out.push({ id: l.id, action: l.quotaShort ? 'topup' : 'extend' });
   });
   return out;
 }
@@ -11837,10 +11836,12 @@ function absenceForDay(dayLeaves, stdStartMin, hadScan, lastScanMin, firstScanMi
   if (!morning && hourly.some(l => l.type === 'annual') && earliest >= LUNCH_END_MIN) {
     const inside = hourlyChains(own).find(c => earliest >= c.s && earliest <= c.e);
     // สแกนครั้งเดียวหลังใบจบ บอกไม่ได้ว่ามาหรือกลับ (เช่น ลืมสแกนเช้า สแกนตอนเลิกงาน) => นับเฉพาะก่อนใบลา
-    const cut = inside ? inside.s : lastScanMin > earliest || earliest < startMin ? earliest : startMin;
+    // สแกนติดกันภายใน 10 นาที หรือสแกนแรกหลังเลิกงาน = นับเป็นสแกนเดียว
+    const lone = lastScanMin - earliest <= 10 || earliest >= STD_END_MIN;
+    const cut = inside ? inside.s : lone && earliest >= startMin ? startMin : earliest;
     const gone = Math.max(0, workMin(stdStartMin, cut) - hourlyChains(own).reduce((s, c) => s + workMin(c.s, Math.min(cut, c.e)), 0));
     // มาถึงก่อนใบลาเริ่มแล้วไม่มีสแกนหลังลาจบ ช่วงหลังลาก็ยังขาดตามกติกาเดิม
-    const tail = earliest < startMin && lastScanMin < endMin ? workMin(endMin, STD_END_MIN) : 0;
+    const tail = !autoEnd && earliest < startMin && lastScanMin < endMin ? workMin(endMin, STD_END_MIN) : 0;
     return { absentMinutes: Math.max(floor, gone + tail), coveredAsFull: false };
   }
   // ใบพักร้อนเช้า: ต้องมีสแกนตั้งแต่เวลาเริ่มลาเป็นต้นไป -- เจ้าของตัดสินว่าคนที่ลาตั้งแต่ 08:30 ไม่ได้มาก่อนหน้านั้น

@@ -411,6 +411,14 @@ for (const side of ['server', 'client']) {
     assert.strictEqual(day(l(), pm2('15:10', '17:35')).absentMinutes, 280);
     assert.strictEqual(day([mk('annual', '10:00', '11:00')], pm2('13:10', '17:35')).absentMinutes, 160);
   });
+  test(`${label}: สแกนสองครั้งติดกันตอนเลิกงาน ถือเป็นสแกนเดียว`, () => {
+    assert.strictEqual(day([mk('annual', '14:00', '15:00')], pm2('17:33', '17:35')).absentMinutes, 270);
+    assert.strictEqual(day([mk('annual', '10:00', '11:00')], pm2('17:33', '17:35')).absentMinutes, 90);
+    assert.strictEqual(day([mk('annual', '10:00', '11:00')], pm2('17:35', '20:00')).absentMinutes, 90);
+  });
+  test(`${label}: ป่วยต่อท้ายครอบช่วงหลังให้อยู่แล้ว ไม่นับซ้ำ`, () => {
+    assert.strictEqual(day([mk('annual', '14:00', '15:00'), mk('sick', '15:00', '16:00')], pm2('13:10', '14:01')).absentMinutes, 220);
+  });
   test(`${label}: มาบ่ายก่อนใบลาเริ่ม แล้วไม่มีสแกนหลังลาจบ => ขาดทั้งก่อนมาถึงและหลังลา`, () => {
     assert.strictEqual(day([mk('annual', '14:00', '15:00')], pm('13:10')).absentMinutes, 370);
   });

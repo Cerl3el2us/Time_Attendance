@@ -116,6 +116,18 @@ test('ใบไม่ต่อกันและกลับมาทำงา�
 test('ใบไม่ต่อกัน มีสแกนระหว่างใบพักร้อน (10:15) = มาทำงานแล้ว ไม่ต่อ', () => {
   assert.deepStrictEqual(plan([lv('annual', '08:30', '10:30'), lv('sick', '14:00', '15:00')], { checkIn: '10:15' }), []);
 });
+test('ต่อเพิ่ม (topup) ต้องไม่ทับใบลาที่ยื่นครอบช่วงหลังแล้ว หรือมีคำขอค้าง', () => {
+  const l = [lv('annual', '08:30', '10:30'), lv('business', '10:30', '11:30', { quotaShort: true }), lv('annual', '13:00', '17:30')];
+  assert.deepStrictEqual(plan(l, null), []);
+  assert.deepStrictEqual(plan([l[0], l[1], { ...l[2], status: 'pending-md' }], null), []);
+});
+test('ไม่พบข้อมูลพนักงานของใบ quotaShort => ข้าม ไม่พัง', () => {
+  assert.deepStrictEqual(plan([lv('annual', '08:30', '10:30', { userId: 99 }), lv('sick', '10:30', '12:00', { userId: 99, quotaShort: true })], null), []);
+});
+test('ขาออกของใบลาช่วงสายไม่ถือว่ากลับมา', () => {
+  const l = [lv('annual', '10:00', '11:00'), lv('sick', '14:00', '15:00')];
+  assert.deepStrictEqual(plan(l, { checkIn: '08:20', lastScan: '10:01' }), ext(l));
+});
 test('ใบที่โควตาไม่พอ (quotaShort) ถูกลองต่อเพิ่มใหม่ และคืนได้เมื่อมีสแกนกลับ', () => {
   const l = [lv('annual', '08:30', '10:30'), lv('sick', '10:30', '12:00', { quotaShort: true })];
   assert.deepStrictEqual(plan(l, null), [{ id: l[1].id, action: 'topup' }]);

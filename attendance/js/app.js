@@ -70,7 +70,7 @@
 // is already bumped on every deploy that touches the front-end -- so this is the deploy round,
 // not a semantic version. The old code set a hardcoded 'v1.0.0' into `.sidebar-footer > div`,
 // an element that does not exist in index.html, so no version was ever actually displayed.
-const APP_BUILD = 251;
+const APP_BUILD = 252;
 function renderBuildLabel() {
   const el = document.getElementById('sidebar-build');
   if (el) el.textContent = 'Build ' + APP_BUILD;
@@ -8381,10 +8381,12 @@ function absenceForDay(dayLeaves, stdStartMin, hadScan, lastScanMin, firstScanMi
   if (!morning && hourly.some(l => l.type === 'annual') && earliest >= LUNCH_END_MIN) {
     const inside = hourlyChains(own).find(c => earliest >= c.s && earliest <= c.e);
     // สแกนครั้งเดียวหลังใบจบ บอกไม่ได้ว่ามาหรือกลับ (เช่น ลืมสแกนเช้า สแกนตอนเลิกงาน) => นับเฉพาะก่อนใบลา
-    const cut = inside ? inside.s : lastScanMin > earliest || earliest < startMin ? earliest : startMin;
+    // สแกนติดกันภายใน 10 นาที หรือสแกนแรกหลังเลิกงาน = นับเป็นสแกนเดียว
+    const lone = lastScanMin - earliest <= 10 || earliest >= STD_END_MIN;
+    const cut = inside ? inside.s : lone && earliest >= startMin ? startMin : earliest;
     const gone = Math.max(0, workMin(stdStartMin, cut) - hourlyChains(own).reduce((s, c) => s + workMin(c.s, Math.min(cut, c.e)), 0));
     // มาถึงก่อนใบลาเริ่มแล้วไม่มีสแกนหลังลาจบ ช่วงหลังลาก็ยังขาดตามกติกาเดิม
-    const tail = earliest < startMin && lastScanMin < endMin ? workMin(endMin, STD_END_MIN) : 0;
+    const tail = !autoEnd && earliest < startMin && lastScanMin < endMin ? workMin(endMin, STD_END_MIN) : 0;
     return { absentMinutes: Math.max(floor, gone + tail), coveredAsFull: false };
   }
   // ใบพักร้อนเช้า: ต้องมีสแกนตั้งแต่เวลาเริ่มลาเป็นต้นไป -- เจ้าของตัดสินว่าคนที่ลาตั้งแต่ 08:30 ไม่ได้มาก่อนหน้านั้น
