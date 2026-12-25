@@ -313,7 +313,6 @@ for (const side of ['server', 'client']) {
   test(`${label}: กลับตรงเวลาแล้วสแกนอีกทีตอนพักเที่ยง/เย็น => ไม่สาย`, () => {
     const l = [mk('annual', '10:00', '11:00')];
     assert.strictEqual(day(l, { checkIn: '08:30', checkOut: '12:20', doorScans: ['08:30', '10:55', '11:45', '12:20'], status: 'present' }).status, 'present');
-    assert.strictEqual(day(l, { checkIn: '08:30', checkOut: '17:40', doorScans: ['08:30', '17:40'], status: 'present' }).status, 'present');
   });
   test(`${label}: คนขับไม่ถูกนับสายจากการกลับช้า`, () => {
     assert.strictEqual(day([mk('annual', '10:00', '11:00')], back1130, U({ role: 'driver' })).status, 'present');
@@ -336,24 +335,54 @@ for (const side of ['server', 'client']) {
     assert.strictEqual(day([mk('annual', '08:30', '10:00'), mk('annual', '10:00', '12:00')], one('09:00')).absentMinutes, 0);
     assert.strictEqual(day([mk('sick', '08:30', '10:00'), mk('annual', '10:00', '12:00')], one('09:00')).absentMinutes, 0);
     assert.strictEqual(day([mk('annual', '10:00', '11:00'), mk('annual', '11:00', '12:00')], one('10:40')).absentMinutes, 0);
-    assert.strictEqual(day([mk('annual', '08:30', '10:00'), mk('annual', '10:00', '12:00')], one('08:20')).absentMinutes, 0);
+    // เจ้าของตัดสิน: สแกนก่อนเวลาเริ่มลาเช้าไม่นับเป็นการมาทำงาน -- ไม่มีสแกนหลังลาจบ = ขาดช่วงบ่าย
+    assert.strictEqual(day([mk('annual', '08:30', '10:00'), mk('annual', '10:00', '12:00')], one('08:20')).absentMinutes, 270);
   });
   test(`${label}: แก้เวลาเข้าเป็น 08:30 ต้องไม่ทำให้กลายเป็นขาด`, () => {
     const fix = { id: nextId++, userId: 7, type: 'time-correction', status: 'approved', dateFrom: MON, dateTo: MON, correctionField: 'checkIn', correctedTime: '08:30' };
     assert.strictEqual(day([mk('annual', '10:00', '11:00'), fix], one('10:40')).absentMinutes, 0);
   });
-  test(`${label}: สแกนครั้งแรกช่วงบ่ายในใบบ่าย ยังคิดแบบเดิม (150)`, () => {
-    assert.strictEqual(day([mk('annual', '14:00', '15:00')], { firstScanAfterCutoff: '14:30', checkOut: '14:30', doorScans: ['14:30'], status: 'not-clocked-in' }).absentMinutes, 150);
+  const pm = t => ({ firstScanAfterCutoff: t, checkOut: t, doorScans: [t], status: 'not-clocked-in' });
+  test(`${label}: ลาบ่าย 14:00-15:00 มาครั้งแรก 14:30 => ขาดช่วงก่อนลา 270 หลังลาไม่นับ`, () => {
+    assert.strictEqual(day([mk('annual', '14:00', '15:00')], pm('14:30')).absentMinutes, 270);
+    assert.strictEqual(day([mk('annual', '14:00', '15:00')], pm('15:10')).absentMinutes, 270);
+  });
+  test(`${label}: ลาบ่าย มาครั้งแรกบ่าย แต่ได้แก้เวลาเข้าเป็น 08:30 แล้ว => ไม่ขาดช่วงเช้า`, () => {
+    const fix = { id: nextId++, userId: 7, type: 'time-correction', status: 'approved', dateFrom: MON, dateTo: MON, correctionField: 'checkIn', correctedTime: '08:30' };
+    assert.strictEqual(day([mk('annual', '14:00', '15:00'), fix], pm('14:30')).absentMinutes, 150);   // เหลือเฉพาะหลังลาตามกติกาเดิม ช่วงเช้าไม่นับ
   });
   test(`${label}: ใบช่วงสายต่อกัน กลับตรงเวลาไม่ใช่สาย`, () => {
     const rec = t => ({ checkIn: '08:30', lastScan: t, doorScans: ['08:30', t], status: 'present' });
     assert.strictEqual(day([mk('annual', '09:30', '10:30'), mk('annual', '10:30', '11:30')], rec('11:30')).status, 'present');
     assert.strictEqual(day([mk('annual', '10:00', '11:00'), mk('sick', '11:00', '12:00')], rec('11:50')).status, 'present');
   });
-  test(`${label}: ป่วยเช้าต่อพักร้อน สแกนครั้งเดียว 08:20 ต้องไม่ถูกหักมากกว่ามา 08:31`, () => {
-    const l = () => [mk('sick', '08:30', '10:00'), mk('annual', '10:00', '12:00')];
-    assert.strictEqual(day(l(), one('08:20')).absentMinutes, 0);
-    assert.strictEqual(day(l(), one('08:31')).absentMinutes, 0);
+  test(`${label}: ป่วยเช้าต่อพักร้อน / พักร้อนเช้าใบเดียว มีแค่สแกนก่อน 08:30 => ขาดหลังลาจบ`, () => {
+    assert.strictEqual(day([mk('sick', '08:30', '10:00'), mk('annual', '10:00', '12:00')], one('08:20')).absentMinutes, 270);
+    assert.strictEqual(day([mk('annual', '08:30', '12:00')], one('08:20')).absentMinutes, 270);
+    assert.strictEqual(day([mk('annual', '08:30', '12:00')], one('10:40')).absentMinutes, 0);
+  });
+  test(`${label}: โควตาไม่พอ (quotaShort) => ส่วนที่ใบป่วยไม่ครอบนับขาด`, () => {
+    const l = () => [mk('annual', '08:30', '10:30'), { ...mk('sick', '10:30', '14:00'), quotaShort: true }];
+    assert.strictEqual(day(l(), null).absentMinutes, 210);
+    assert.strictEqual(day(l(), one('08:40')).absentMinutes, 210);
+  });
+  const scans = (...t) => ({ checkIn: t[0], checkOut: t[t.length - 1], doorScans: t, status: 'present' });
+  test(`${label}: ลา 10:00-11:00 ออก 10:00 กลับ 13:10 => สาย 70`, () => {
+    const r = day([mk('annual', '10:00', '11:00')], scans('08:30', '10:01', '13:10', '17:35'));
+    assert.strictEqual(r.status, 'late');
+    if (side === 'client') assert.strictEqual(r.__lateMin, 70);
+  });
+  test(`${label}: ลา 10:00-11:00 มีแค่ 08:30 กับ 17:30 => สาย 330 ไม่ขาด`, () => {
+    const r = day([mk('annual', '10:00', '11:00')], scans('08:30', '17:30'));
+    assert.strictEqual(r.status, 'late'); assert.strictEqual(r.absentMinutes, 0);
+    if (side === 'client') assert.strictEqual(r.__lateMin, 330);
+  });
+  test(`${label}: ลา 10:00-12:00 สแกนกลับ 13:00 ไม่สาย · 13:10 สาย 10`, () => {
+    const l = () => [mk('annual', '10:00', '12:00')];
+    assert.strictEqual(day(l(), scans('08:30', '13:00', '17:35')).status, 'present');
+    const r = day(l(), scans('08:30', '13:10', '17:35'));
+    assert.strictEqual(r.status, 'late');
+    if (side === 'client') assert.strictEqual(r.__lateMin, 10);
   });
   if (side === 'client') test(`${label}: สองใบช่วงสายไม่ต่อกัน หักออกจากนาทีสายทั้งสองใบ`, () => {
     assert.strictEqual(day([mk('annual', '09:30', '10:30'), mk('annual', '11:00', '12:00')], one('11:30')).__lateMin, 90);

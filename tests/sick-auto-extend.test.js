@@ -79,8 +79,7 @@ test('คำขอแก้เวลารอ MD / รอบัญชี => ไ�
 });
 test('มีใบลาอื่นของวันนั้นรออนุมัติ => ไม่ต่อ (กันหักโควตาซ้อน)', () =>
   assert.deepStrictEqual(plan([...base(), lv('annual', '13:00', '17:30', { status: 'pending-manager' })], null), []));
-test('ใบไม่ต่อกัน => ไม่ต่อ · คร่อมพักเที่ยงถือว่าต่อกัน', () => {
-  assert.deepStrictEqual(plan([lv('annual', '08:30', '10:30'), lv('sick', '14:00', '15:00')], null), []);
+test('ใบคร่อมพักเที่ยง => ต่อ', () => {
   const l = [lv('annual', '08:30', '12:00'), lv('sick', '13:00', '14:00')];
   assert.deepStrictEqual(plan(l, null), ext(l));
 });
@@ -107,4 +106,24 @@ test('สามใบต่อกัน พักร้อน-ป่วย-ก�
 });
 test('เครื่องสแกนดับกลางวัน (สแกนสุดท้ายของบริษัทแค่ 12:30) => ไม่ต่อ', () =>
   assert.deepStrictEqual(plan(base(), null, { colleague: { checkIn: '08:20', checkInSource: 'device', checkOut: '12:30', checkOutSource: 'device' } }), []));
+test('พักร้อนกับป่วยไม่ต่อกันก็ต่อใบป่วย', () => {
+  const l = [lv('annual', '08:30', '10:30'), lv('sick', '14:00', '15:00')];
+  assert.deepStrictEqual(plan(l, null), ext(l));
+});
+test('ใบที่โควตาไม่พอ (quotaShort) ไม่ถูกต่อซ้ำ และคืนได้เมื่อมีสแกนกลับ', () => {
+  const l = [lv('annual', '08:30', '10:30'), lv('sick', '10:30', '12:00', { quotaShort: true })];
+  assert.deepStrictEqual(plan(l, null), []);
+  assert.deepStrictEqual(plan(l, { checkOut: '17:40' }), [{ id: l[1].id, action: 'revert' }]);
+});
+const q = {};
+vm.createContext(q);
+vm.runInContext([extract('hourlyLeaveChargedMinutes'), extract('quotaExtendEnd')].join('\n') + '\nthis.f = quotaExtendEnd;', q);
+test('ต่อใบตามโควตาที่เหลือ ทีละ 1 ชั่วโมง', () => {
+  assert.strictEqual(q.f('10:30', '12:00', 9999), '17:30');
+  assert.strictEqual(q.f('10:30', '12:00', 330), '17:30');   // 10:30-17:30 = 360 นาที ใช้ไปแล้ว 90 เพิ่ม 270
+  assert.strictEqual(q.f('10:30', '12:00', 60), '14:00');    // ข้ามพักเที่ยง · เพิ่มได้ชั่วโมงเต็มเท่านั้น
+  assert.strictEqual(q.f('10:30', '11:30', 120), '14:30');
+  assert.strictEqual(q.f('10:30', '12:00', 59), '12:00');
+  assert.strictEqual(q.f('10:30', '12:00', -60), '12:00');
+});
 console.log(`sick-auto-extend: ${n} passed`);

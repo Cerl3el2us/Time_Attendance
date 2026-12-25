@@ -70,7 +70,7 @@
 // is already bumped on every deploy that touches the front-end -- so this is the deploy round,
 // not a semantic version. The old code set a hardcoded 'v1.0.0' into `.sidebar-footer > div`,
 // an element that does not exist in index.html, so no version was ever actually displayed.
-const APP_BUILD = 248;
+const APP_BUILD = 249;
 function renderBuildLabel() {
   const el = document.getElementById('sidebar-build');
   if (el) el.textContent = 'Build ' + APP_BUILD;
@@ -8257,9 +8257,9 @@ function hourlyChains(leaves) {
   return out;
 }
 
-// 2026-12-25 (เจ้าของตัดสิน): ลาช่วงสายแล้วกลับช้า เช่น ลา 10:00-11:00 สแกน 08:30 แล้วสแกนอีกที 11:30 = สาย 30 นาที
-// นับเฉพาะใบรายชั่วโมงที่เริ่มหลังเวลาเข้างานและจบก่อนพักเที่ยง และต้องมีสแกนเข้าก่อนเริ่มลา · ใช้สแกนผ่านประตูครั้งแรก
-// "หลังเวลาเริ่มลา" -- ถ้ามีสแกนในช่วงลา (ออกตอนเริ่มลา หรือกลับทันเวลา) หรือสแกนถัดไปเป็นช่วงบ่าย ถือว่าบอกไม่ได้ ไม่นับ
+// 2026-12-25 (เจ้าของตัดสิน): ลาช่วงสายต้องสแกนกลับภายในเวลาลาจบ ไม่งั้นสาย นับจากเวลาลาจบถึงสแกนถัดไป (ไม่นับพักเที่ยง)
+// ลา 10:00-11:00 กลับ 13:10 = สาย 70 นาที · มีแค่สแกนตอนเลิกงาน = สาย 330 · ใบที่จบ 12:00 สแกนกลับภายใน 13:00 ไม่สาย
+// สแกนภายใน 10 นาทีแรกของใบลาถือเป็นขาออก ไม่ใช่ขากลับ
 // DUAL-SYNC: เหมือนกันทุกตัวอักษรกับอีกไฟล์
 function midLeaveReturnLate(dayLeaves, stdStartMin, checkIn, doorScans) {
   const toMin = s => { const [h, m] = String(s || '').split(':').map(Number); return h * 60 + m; };
@@ -8267,9 +8267,12 @@ function midLeaveReturnLate(dayLeaves, stdStartMin, checkIn, doorScans) {
   const passes = (Array.isArray(doorScans) ? doorScans : []).map(toMin).filter(Number.isFinite).sort((a, b) => a - b);
   let min = 0;
   hourlyChains(dayLeaves).forEach(({ s, e }) => {
-    if (!(s > stdStartMin + HALFDAY_TOL_MIN && e < LUNCH_START_MIN && inMin < s)) return;
-    const back = passes.find(p => p > s);
-    if (back > e && back < LUNCH_START_MIN) min += back - e;
+    if (!(s > stdStartMin + HALFDAY_TOL_MIN && s < LUNCH_START_MIN && e <= LUNCH_END_MIN && inMin < s)) return;
+    const due = e >= LUNCH_START_MIN ? LUNCH_END_MIN : e;
+    const back = passes.find(p => p > s + 10);
+    if (!(back > due)) return;
+    const to = Math.min(back, STD_END_MIN);
+    min += to - e - Math.max(0, Math.min(to, LUNCH_END_MIN) - Math.max(e, LUNCH_START_MIN));
   });
   return min;
 }
@@ -8309,7 +8312,7 @@ function mergeAdjacentHourlyLeaves(list, dateStr) {
 // dayLeaves = ใบ annual/sick/business ของวันนั้นหลัง mergeAdjacentHourlyLeaves · lastScanMin = นาทีของสแกนล่าสุด
 // (เวลาข้ามเที่ยงคืนต้องบวก 1440 มาก่อน) · คืน { absentMinutes, coveredAsFull }
 // DUAL-SYNC: เหมือนกันทุกตัวอักษรกับอีกไฟล์ · ยาม: tests/absence-hours.test.js
-function absenceForDay(dayLeaves, stdStartMin, hadScan, lastScanMin, firstScanMin) {
+function absenceForDay(dayLeaves, stdStartMin, hadScan, lastScanMin, firstScanMin, earliestMin) {
   const workDayMin = STD_END_MIN - stdStartMin - (LUNCH_END_MIN - LUNCH_START_MIN);
   const toMin = s => { const [h, m] = String(s).split(':').map(Number); return h * 60 + m; };
   // นาทีทำงานของช่วง [a, b) ตัดให้อยู่ในวันทำงานและไม่นับพักเที่ยง
@@ -8318,7 +8321,11 @@ function absenceForDay(dayLeaves, stdStartMin, hadScan, lastScanMin, firstScanMi
     if (to <= from) return 0;
     return Math.max(0, to - from - Math.max(0, Math.min(to, LUNCH_END_MIN) - Math.max(from, LUNCH_START_MIN)));
   };
-  const leaves = (dayLeaves || []).filter(l => ['annual', 'sick', 'business'].includes(l.type));
+  // 2026-12-25 (เจ้าของตัดสิน): โควตาไม่พอต่อใบถึงเลิกงาน (quotaShort) ส่วนที่เกินนับขาด -- ใบนั้นจึงไม่ครอบช่วงหลังให้อีก
+  const own = (dayLeaves || []).filter(l => ['annual', 'sick', 'business'].includes(l.type));
+  const short = own.find(l => l.quotaShort);
+  const floor = short && !(lastScanMin >= toMin(short.hourlyEnd)) ? workMin(toMin(short.hourlyEnd), STD_END_MIN) : 0;
+  const leaves = own.map(l => (l.quotaShort ? { ...l, type: 'annual' } : l));
   const cover = leaves.map(l => leaveDayCoverage(l, l.dateFrom, stdStartMin));
   if (cover.includes('full')) return { absentMinutes: 0, coveredAsFull: false };
   // 2026-12-25 (รีวิว Opus): ใบกลุ่มเดียวกัน (พักร้อน กับ ป่วย/กิจ) ที่ต่อกันคิดเป็นใบเดียว ไม่งั้นลาเช้าสองใบต่อกันถูกหักว่าขาด
@@ -8333,8 +8340,7 @@ function absenceForDay(dayLeaves, stdStartMin, hadScan, lastScanMin, firstScanMi
   const chains = hourlyChains(hourly);
   // มาถึงก่อนเที่ยงในช่วงที่ใบลา (ที่ต่อกัน) ครอบใบนี้อยู่
   const cameDuring = l => firstScanMin < LUNCH_START_MIN && chains.some(c => toMin(l.hourlyStart) >= c.s && toMin(l.hourlyStart) < c.e &&
-    // ช่วงที่เริ่มตอนเข้างาน: สแกนก่อนเวลาเริ่มก็นับ ไม่งั้นมา 08:20 ถูกหักแต่มา 08:31 ไม่ถูกหัก (เจ้าของ: ใบเช้า+มาก่อนเวลา ไม่ขาด)
-    (firstScanMin >= c.s || c.s <= stdStartMin + HALFDAY_TOL_MIN) && firstScanMin <= c.e);
+    firstScanMin >= c.s && firstScanMin <= c.e);
   if (!hourly.length) return { absentMinutes: hadScan ? 0 : workDayMin, coveredAsFull: false };
   const startMin = toMin(hourly[0].hourlyStart);
   const endMin = Math.max(...hourly.map(l => toMin(l.hourlyEnd)));
@@ -8359,17 +8365,23 @@ function absenceForDay(dayLeaves, stdStartMin, hadScan, lastScanMin, firstScanMi
   // ใบบ่าย (เริ่มหลังเวลาเข้างาน) ยังต้องมีสแกนหลังเวลาลาจบ ตามกติกาเจ้าของ
   const morning = startMin <= stdStartMin + HALFDAY_TOL_MIN;
   // ใบช่วงเช้าใบถัดไปที่สแกนล่าสุดอยู่ในหรือหลังใบ = มาถึงระหว่างใบนั้น ไม่ใช่ขาด (มาเร็วต้องไม่ถูกหักมากกว่ามาสาย)
-  const i = hourly.findIndex((l, n) => !((n === 0 && morning) || (lastScanMin != null && (lastScanMin >= toMin(l.hourlyEnd) ||
+  // 2026-12-25 (เจ้าของตัดสิน): ลาพักร้อนช่วงสาย/บ่าย แล้วมาครั้งแรกตอนบ่าย = ช่วงก่อนใบลานับขาด (แก้เวลาเข้าแล้วไม่นับ)
+  const earliest = earliestMin != null ? earliestMin : firstScanMin;
+  if (!morning && hourly[0].type === 'annual' && earliest >= Math.max(startMin, LUNCH_END_MIN)) {
+    return { absentMinutes: Math.max(floor, workMin(stdStartMin, startMin)), coveredAsFull: false };
+  }
+  // ใบพักร้อนเช้า: ต้องมีสแกนตั้งแต่เวลาเริ่มลาเป็นต้นไป -- เจ้าของตัดสินว่าคนที่ลาตั้งแต่ 08:30 ไม่ได้มาก่อนหน้านั้น
+  const i = hourly.findIndex((l, n) => !((n === 0 && morning && isAuto(l)) || (lastScanMin != null && (lastScanMin >= toMin(l.hourlyEnd) ||
     (l.type === 'annual' && morning && toMin(l.hourlyStart) < LUNCH_START_MIN && lastScanMin >= toMin(l.hourlyStart)) ||
     // 2026-12-25 (เจ้าของตัดสิน): สแกนครั้งแรกอยู่ในช่วงที่ใบลาครอบ = มาทำงานแล้ว ลืมสแกนออกไม่ใช่ขาด
     (l.type === 'annual' && cameDuring(l))))));
-  if (i < 0 || ['sick', 'business'].includes(hourly[i].type)) return { absentMinutes: 0, coveredAsFull: false };
+  if (i < 0 || ['sick', 'business'].includes(hourly[i].type)) return { absentMinutes: floor, coveredAsFull: false };
   // ลาป่วย/ลากิจใบหลังครอบช่วงหลังใบของมันอัตโนมัติ จึงนับขาดถึงแค่เวลาที่ใบนั้นเริ่ม
   const autoAt = hourly.findIndex((l, n) => n > i && ['sick', 'business'].includes(l.type));
   const stopMin = autoAt < 0 ? STD_END_MIN : toMin(hourly[autoAt].hourlyStart);
   const laterLeaveMin = hourly.slice(i + 1, autoAt < 0 ? hourly.length : autoAt)
     .reduce((s, l) => s + workMin(toMin(l.hourlyStart), toMin(l.hourlyEnd)), 0);
-  return { absentMinutes: Math.max(0, workMin(toMin(hourly[i].hourlyEnd), stopMin) - laterLeaveMin), coveredAsFull: false };
+  return { absentMinutes: Math.max(floor, workMin(toMin(hourly[i].hourlyEnd), stopMin) - laterLeaveMin), coveredAsFull: false };
 }
 
 // 2026-12-23 (เจ้าของสั่ง): กติกาขาดงานรายชั่วโมงมีผลตั้งแต่งวด 21 ธ.ค. 2026 -- ก่อนวันนั้น หรือเมื่อปิดค่าตั้ง
@@ -8603,7 +8615,8 @@ function generatePeriodDays(start, end, isCurrent, userId) {
       // ส่งใบดิบ (ไม่ต่อใบ) เพราะต้องรู้ประเภทของแต่ละใบ
       ? absenceForDay(_dayHourly, _absStd, !!(checkIn || checkOut || _absLastScan || _absCorrections.length),
         _absScanMins.length ? Math.max(..._absScanMins) : null,
-        _absReal.length ? Math.min(..._absReal) : (_absScanMins.length ? Math.min(..._absScanMins) : null))
+        _absReal.length ? Math.min(..._absReal) : (_absScanMins.length ? Math.min(..._absScanMins) : null),
+        _absScanMins.length ? Math.min(..._absScanMins) : null)
       : { absentMinutes: 0, coveredAsFull: false };
 
     // Overlay approved DATA_LEAVES so approvals always appear regardless of attendanceLog state.
@@ -15926,7 +15939,7 @@ function leaveSummaryDateLabel(l) {
 // 2026-12-25 (เจ้าของสั่ง): บอกไว้บนใบว่าระบบต่อเวลาให้เอง (ไม่มีสแกนกลับหลังลา) และเดิมจบกี่โมง
 function autoExtendNote(l) {
   // ดูเวลาจบด้วย: ข้อความสดฝั่งเพื่อนร่วมงานไม่ส่งฟิลด์นี้ ค่าเก่าในหน้าที่เปิดค้างจึงอาจยังอยู่หลังคืนค่า
-  if (!l.autoExtended || !l.autoExtended.fromEnd || l.hourlyEnd !== '17:30') return '';
+  if (!l.autoExtended || !l.autoExtended.fromEnd || l.hourlyEnd === l.autoExtended.fromEnd) return '';
   const from = escapeHtml(l.autoExtended.fromEnd);
   return ` · ${currentLang === 'ja' ? `打刻がないため${from}から自動延長` : L(`auto-extended from ${from}, no scan`, `ระบบต่อจาก ${from} เพราะไม่มีสแกน`)}`;
 }
@@ -19593,6 +19606,10 @@ const NOTIFICATION_RENDERERS = {
       ? `${notifDateRange(p.date)}はその後の打刻がないため、${notifTypeLabel(p.type)}を${p.end}まで延長し、残数から差し引きました。出勤していた場合は打刻修正を申請してください`
       : L(`No scan after your leave on ${notifDateRange(p.date)}: ${notifTypeLabel(p.type)} was extended to ${p.end} and deducted from your balance. If you were at work, request a time correction`,
           `ไม่มีสแกนหลังใบลาวันที่ ${notifDateRange(p.date)}: ระบบต่อ${notifTypeLabel(p.type)}ถึง ${p.end} และหักโควตาแล้ว ถ้าคุณมาทำงาน ให้ยื่นขอแก้เวลา`)) }),
+  'absence-reminder': p => ({ icon: '⏱️', text: currentLang === 'ja'
+    ? `休暇でカバーされていない欠勤が${p.hours}時間あります（${p.days}日分、${notifDateRange(p.from, p.to)}）。休暇か打刻修正を申請してください。申請しないと給与から控除されます`
+    : L(`You have ${p.hours} absent hours with no leave (${p.days} day(s), ${notifDateRange(p.from, p.to)}). File leave or a time correction, or it will be deducted from your salary`,
+        `คุณมีชั่วโมงขาดงาน ${p.hours} ชม. ที่ไม่มีใบลาครอบ (${p.days} วัน ช่วง ${notifDateRange(p.from, p.to)}) กรุณายื่นลาเพิ่มหรือขอแก้เวลา ไม่งั้นจะถูกหักเงินเดือน`) }),
   'cf-expiry-reminder': p => {
     const min = Math.max(0, Number(p.minutes) || 0);
     const days = Math.round(min / 480 * 100) / 100;
