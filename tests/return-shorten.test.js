@@ -56,8 +56,11 @@ test('สองใบในวันเดียว เวลากลับเ�
 test('ใบป่วยที่ระบบต่อไว้ ให้ขั้นคืนค่าการต่อทำก่อน', () => {
   assert.deepStrictEqual(plan([lv('sick', '13:00', '17:30', { autoExtended: { fromEnd: '14:00' } }), ret('14:00')]), []);
 });
-test('มีใบต่อท้ายติดกัน => ไม่ย่อ (ย่อแล้วช่องว่างกลายเป็นสาย)', () =>
-  assert.deepStrictEqual(plan([lv('annual', '13:00', '15:00'), lv('sick', '15:00', '16:00'), ret('14:00')]), []));
+// เจ้าของตัดสิน 2026-12-25: คืนเฉพาะใบที่ครอบเวลากลับ ใบที่ต่อท้ายคงเดิม
+test('มีใบต่อท้ายติดกัน => ย่อเฉพาะใบที่ครอบเวลากลับ', () => {
+  const a = lv('annual', '13:00', '15:00');
+  assert.deepStrictEqual(plan([a, lv('sick', '15:00', '16:00'), ret('14:00')]), [{ id: a.id, end: '14:00', fromEnd: '15:00' }]);
+});
 test('ใบที่เริ่มในพักเที่ยง นับชั่วโมงจาก 13:00', () => {
   const l = lv('annual', '12:00', '15:00');
   assert.deepStrictEqual(plan([l, ret('13:50')]), [{ id: l.id, end: '14:00', fromEnd: '15:00' }]);
@@ -69,5 +72,8 @@ test('อนุมัติสองใบ ใช้ใบที่ยื่น�
 test('คืนเวลาเดิมต้องไม่ทับใบที่ยื่นมาทีหลัง', () => {
   const l = lv('annual', '13:00', '14:00', { returnShortened: { fromEnd: '17:00' } });
   assert.deepStrictEqual(plan([l, lv('annual', '15:00', '17:00', { status: 'pending-md' })]), [{ id: l.id, end: '15:00', fromEnd: '17:00' }]);
+});
+test('ใบล่าสุดบอกว่าอยู่จนลาจบ => ไม่ย่อ', () => {
+  assert.deepStrictEqual(plan([lv('annual', '13:00', '17:00'), ret('14:00'), ret('17:00')]), []);
 });
 console.log(`return-shorten: ${n} passed`);

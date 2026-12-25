@@ -8915,12 +8915,10 @@ function planReturnShorten(leaves, isLocked) {
     const sameDay = x => x.userId == l.userId && x.dateFrom === l.dateFrom;
     const backs = leaves.filter(x => sameDay(x) && x.type === 'time-correction' && x.correctionField === 'returnTime' && x.status === 'approved')
       .sort((a, b) => a.id - b.id).map(x => toMin(x.correctedTime))     // ยื่นหลายใบ ใช้ใบล่าสุด
-      .filter(t => t > start && t < orig && !hourly.some(o => sameDay(o) && toMin(o.hourlyStart) > start && toMin(o.hourlyStart) <= t));
-    // มีใบต่อท้ายติดกัน (หรือคั่นแค่พักเที่ยง) = ไม่ย่อ ไม่งั้นเกิดช่องว่างที่ถูกนับสาย (รีวิว Opus · รอเจ้าของตัดสิน)
-    const chained = hourly.some(o => o !== l && sameDay(o) && toMin(o.hourlyStart) >= orig &&
-      (toMin(o.hourlyStart) === orig || (orig >= 12 * 60 && orig <= 13 * 60 && toMin(o.hourlyStart) <= 13 * 60)));
+      .filter(t => t > start && !hourly.some(o => sameDay(o) && toMin(o.hourlyStart) > start && toMin(o.hourlyStart) <= t));
+    // เจ้าของตัดสิน 2026-12-25: มีใบต่อท้ายก็ยังย่อ -- คืนเฉพาะสิทธิ์ของใบที่ครอบเวลากลับ (พนักงานยื่นขอเอง) ใบต่อท้ายคงเดิม
     let end = orig;
-    if (backs.length && !chained) {
+    if (backs.length && backs[backs.length - 1] < orig) {
       const hours = Math.max(1, Math.ceil(hourlyLeaveChargedMinutes(l.hourlyStart, fmt(backs[backs.length - 1])) / 60));
       const from = start >= 12 * 60 && start < 13 * 60 ? 13 * 60 : start;      // เริ่มในพักเที่ยง นับจาก 13:00
       let e = from + hours * 60;
