@@ -70,7 +70,7 @@
 // is already bumped on every deploy that touches the front-end -- so this is the deploy round,
 // not a semantic version. The old code set a hardcoded 'v1.0.0' into `.sidebar-footer > div`,
 // an element that does not exist in index.html, so no version was ever actually displayed.
-const APP_BUILD = 260;
+const APP_BUILD = 261;
 function renderBuildLabel() {
   const el = document.getElementById('sidebar-build');
   if (el) el.textContent = 'Build ' + APP_BUILD;
@@ -8654,11 +8654,20 @@ function generatePeriodDays(start, end, isCurrent, userId) {
     // ลืมสแกนแล้วขอแก้เวลาจะถูกหักทั้งวัน) · ไม่นับ: MD, วันก่อนเริ่มงาน, abroad, ทริปบริษัท, หยุด, อนาคต, "วันนี้"
     // (ตัดสินหลังสิ้นวันทำงาน 05:30 ตามที่ระบบใช้ทั้งหมด) · ต้องประกาศตรงนี้ก่อนบล็อก overlay: closure ของ forEach
     // อ่าน _abs (TDZ ที่ lint จับไม่ได้) · DUAL-SYNC: บล็อกคู่ใน server.js generatePeriodDays()
-    const _approvedDay = (!isCompanyTrip && !isFuture && uid)
+    const _approvedRaw = (!isCompanyTrip && !isFuture && uid)
       ? mergeAdjacentHourlyLeaves(DATA_LEAVES.filter(l => l.userId == uid && l.status === 'approved'), dateStr) : [];
     const _absUser = uid ? DATA_USERS.find(u => Number(u.id) === Number(uid)) : null;
     const _absWs = APP_SETTINGS.workSchedule;
     const _absStd = (_absWs?.standardStartHour ?? 8) * 60 + (_absWs?.standardStartMinute ?? 30);
+    // 2026-12-25 (รีวิว Opus): "เวลากลับจากลา" ของใบช่วงเช้า เมื่อไม่มีเวลาเข้าที่เร็วกว่า คือเวลามาถึง -- ใบถูกย่อลงมาถึงเวลานั้น
+    // แล้ว ถ้าไม่นับ คนที่ลืมสแกนจะกลายเป็นสาย/ขาดเพิ่มเพราะยื่นใบ · DUAL-SYNC
+    const _approvedDay = _approvedRaw.map(l => {
+      if (l.type !== 'time-correction' || l.correctionField !== 'returnTime' || l.dateFrom !== dateStr) return l;
+      const back = lateNightCheckoutMins(l.correctedTime);
+      const c = hourlyChains(_approvedRaw.filter(x => x.dateFrom === dateStr)).filter(x => x.s < back).pop();
+      return c && c.s <= _absStd + HALFDAY_TOL_MIN && !(checkIn && lateNightCheckoutMins(checkIn) <= back)
+        ? { ...l, correctionField: 'checkIn' } : l;
+    });
     const _absAbroad = _approvedDay.some(l => l.type === 'abroad' && l.dateFrom <= dateStr && (l.dateTo || l.dateFrom) >= dateStr);
     const _absOn = absenceRulesOn(APP_SETTINGS.absenceDeductPolicy, dateStr);
     const _absEligible = _absOn && !isCompanyTrip && !isFuture && !isWeekend && !isPubHoliday && !!uid && dateStr < bizTodayStr &&
@@ -23707,14 +23716,6 @@ function openTimeCorrectionModal(date, checkIn, checkOut) {
   document.getElementById('tc-submit-btn').textContent = L('📤 Submit Request', '📤 ยื่นคำร้อง');
   document.getElementById('time-correction-modal').classList.add('show');
 }
-// ใบลาที่เริ่มเช้าใช้ "แก้เวลาเข้างาน" แทน (ยังไม่เคยมาก่อนใบ จึงไม่มี "การกลับ")
-function isMidDayLeaveStart(hhmm) {
-  const ws = APP_SETTINGS.workSchedule;
-  const std = (ws?.standardStartHour ?? 8) * 60 + (ws?.standardStartMinute ?? 30);
-  const [h, m] = String(hhmm).split(':').map(Number);
-  return h * 60 + m > std + HALFDAY_TOL_MIN;
-}
-
 // ปุ่ม "เวลากลับจากลา" มีเฉพาะวันที่เจ้าของข้อมูลมีใบลารายชั่วโมง (อนุมัติหรือรออนุมัติ)
 function refreshReturnButton(date, uid) {
   const spans = DATA_LEAVES.filter(l => l.userId === uid && l.hourlyStart && l.hourlyEnd && l.dateFrom === date
@@ -24880,7 +24881,7 @@ function showAttendanceDetail(date) {
   const retFixBtn = document.getElementById('att-detail-return-fix-btn');
   if (retFixBtn) {
     const can = !isViewingSelf && isMdAccountingView() && DATA_LEAVES.some(l => l.userId === targetUserId && l.dateFrom === date
-      && l.hourlyStart && l.status === 'approved' && ['annual','sick','business'].includes(l.type) && isMidDayLeaveStart(l.hourlyStart));
+      && l.hourlyStart && l.status === 'approved' && ['annual','sick','business'].includes(l.type));
     retFixBtn.style.display = can ? '' : 'none';
     retFixBtn.onclick = can ? () => { closeAttDetail(); openQuickFixReturn(date, targetUserId, row.checkIn); } : null;
   }

@@ -121,7 +121,9 @@ test('generatePeriodDays ทั้งสองเอนจินส่งใบ�
     const body = src.slice(i, j);
     // 2026-12-23: ผลของการรวมถูกเก็บใน _approvedDay ครั้งเดียว (ใช้ทั้งคิดชั่วโมงขาดและวนทับซ้อนใบลา) แล้วลูป
     // forEach วนจากตัวแปรนั้น -- ต้องยังเป็น "ใบที่อนุมัติแล้วของคนนี้ ผ่านการรวมแล้ว" ไม่ใช่รายการดิบ
-    assert.ok(/const _approvedDay = [^;]*mergeAdjacentHourlyLeaves\(\s*(?:DATA_LEAVES|leaves)\.filter\(l => l\.userId == uid && l\.status === 'approved'\)\s*,\s*dateStr\s*\)/.test(body),
+    // 2026-12-25: _approvedRaw คือผลการรวม แล้ว _approvedDay แปลงเฉพาะ "เวลากลับ" ของใบเช้าเป็นเวลาเข้า
+    assert.ok(/const _approvedRaw = [^;]*mergeAdjacentHourlyLeaves\(\s*(?:DATA_LEAVES|leaves)\.filter\(l => l\.userId == uid && l\.status === 'approved'\)\s*,\s*dateStr\s*\)/.test(body) &&
+      /const _approvedDay = _approvedRaw\.map\(/.test(body),
       `${side}: _approvedDay ไม่ได้มาจาก mergeAdjacentHourlyLeaves ของใบที่อนุมัติแล้ว`);
     assert.ok(/_approvedDay\.forEach\(l => \{/.test(body), `${side}: ลูปของวันไม่ได้วนจาก _approvedDay`);
   }

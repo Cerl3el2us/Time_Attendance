@@ -7491,7 +7491,7 @@ app.post('/api/leaves', withLeavesLock((req, res) => {
     // check two lines up already carries a warning about, and which this code fell into once.
     // 2026-12-25: "เวลากลับจากลา" ต้องมีใบลารายชั่วโมงที่เริ่มหลังเช้าในวันนั้นจริง ไม่ใช่แค่ซ่อนปุ่มในหน้าเว็บ
     if (type === 'time-correction' && body.correctionField === 'returnTime' && !returnTimeHasLeave(leaves, userId, body.dateFrom, body.correctedTime)) {
-      return res.status(400).json({ success:false, message:'No mid-day hourly leave on that date for this return time' });
+      return res.status(400).json({ success:false, message:'No hourly leave on that date for this return time' });
     }
     const excusedReturns = [];
     if (type === 'excused') {
@@ -8009,7 +8009,7 @@ app.put('/api/leaves/:id', withLeavesLock((req, res) => {
       if ((updates.correctionField !== undefined ? updates.correctionField : leave.correctionField) === 'returnTime'
         && (updates.correctedTime !== undefined || updates.correctionField !== undefined || updates.dateFrom !== undefined)
         && !returnTimeHasLeave(leaves, leave.userId, updates.dateFrom || leave.dateFrom, updates.correctedTime || leave.correctedTime)) {
-        return res.status(400).json({ success:false, message:'No mid-day hourly leave on that date for this return time' });
+        return res.status(400).json({ success:false, message:'No hourly leave on that date for this return time' });
       }
       const resolvedCorrectedTime = updates.correctedTime !== undefined ? updates.correctedTime : leave.correctedTime;
       const resolvedCorrectionField = updates.correctionField !== undefined ? updates.correctionField : leave.correctionField;
@@ -8914,14 +8914,24 @@ function planReturnShorten(leaves, isLocked) {
     const start = toMin(l.hourlyStart), orig = toMin(fromEnd);
     const sameDay = x => x.userId == l.userId && x.dateFrom === l.dateFrom;
     const backs = leaves.filter(x => sameDay(x) && x.type === 'time-correction' && x.correctionField === 'returnTime' && x.status === 'approved')
-      .map(x => toMin(x.correctedTime))
+      .sort((a, b) => a.id - b.id).map(x => toMin(x.correctedTime))     // ยื่นหลายใบ ใช้ใบล่าสุด
       .filter(t => t > start && t < orig && !hourly.some(o => sameDay(o) && toMin(o.hourlyStart) > start && toMin(o.hourlyStart) <= t));
+    // มีใบต่อท้ายติดกัน (หรือคั่นแค่พักเที่ยง) = ไม่ย่อ ไม่งั้นเกิดช่องว่างที่ถูกนับสาย (รีวิว Opus · รอเจ้าของตัดสิน)
+    const chained = hourly.some(o => o !== l && sameDay(o) && toMin(o.hourlyStart) >= orig &&
+      (toMin(o.hourlyStart) === orig || (orig >= 12 * 60 && orig <= 13 * 60 && toMin(o.hourlyStart) <= 13 * 60)));
     let end = orig;
-    if (backs.length) {
-      const hours = Math.max(1, Math.ceil(hourlyLeaveChargedMinutes(l.hourlyStart, fmt(Math.min(...backs))) / 60));
-      let e = start + hours * 60;
-      if (start < 12 * 60 && e > 12 * 60) e += 60;
+    if (backs.length && !chained) {
+      const hours = Math.max(1, Math.ceil(hourlyLeaveChargedMinutes(l.hourlyStart, fmt(backs[backs.length - 1])) / 60));
+      const from = start >= 12 * 60 && start < 13 * 60 ? 13 * 60 : start;      // เริ่มในพักเที่ยง นับจาก 13:00
+      let e = from + hours * 60;
+      if (from < 12 * 60 && e > 12 * 60) e += 60;
       end = Math.min(e, orig);
+    }
+    // คืนเวลาเดิมต้องไม่ทับใบที่ยื่นมาทีหลัง (หักซ้ำ)
+    const cur = toMin(l.hourlyEnd);
+    if (end > cur) {
+      end = Math.min(end, ...leaves.filter(o => o !== l && sameDay(o) && ['annual', 'sick', 'business'].includes(o.type) &&
+        (o.status === 'approved' || String(o.status).startsWith('pending')) && toMin(o.hourlyStart) >= cur).map(o => toMin(o.hourlyStart)));
     }
     if (fmt(end) === l.hourlyEnd || isLocked(l.userId, l.dateFrom)) return;
     out.push({ id: l.id, end: fmt(end), fromEnd });
@@ -8953,8 +8963,11 @@ function applyReturnShorten() {
 }
 const runSickExtensions = () => withLeavesLock(() => {
   // lock ตัวนี้ไม่ log ให้เมื่อไม่มี response จึงต้องจับเอง
+  // ย่อ/คืนก่อน (ใบที่ถอนใบเวลากลับแล้วต้องคืนเวลาเดิมก่อนคิดต่อใบ) แล้วย่อซ้ำหลังคืนค่าการต่อ
+  const shorten = () => { try { applyReturnShorten(); } catch (e) { console.error('[LEAVE] early-return shorten failed:', e && e.message); } };
+  shorten();
   try { applySickExtensions(); } catch (e) { console.error('[LEAVE] sick auto-extension failed:', e && e.message); }
-  try { applyReturnShorten(); } catch (e) { console.error('[LEAVE] early-return shorten failed:', e && e.message); }
+  shorten();
 })(null, { headersSent: true });
 function applySickExtensions() {
   // เช้าวันถัดไปเท่านั้น (วันธุรกิจตัด 05:30 · รอให้สแกนเช้าเข้าครบก่อน)
@@ -8969,7 +8982,8 @@ function applySickExtensions() {
   // ใบที่ต่อไปแล้ว (autoExtended) ดูตลอด ไม่จำกัดอายุ -- ไม่งั้นแก้เวลาที่อนุมัติช้าจะไม่คืนโควตา
   const recent = leaves.filter(l => ['sick', 'business'].includes(l.type) && l.status === 'approved' && !((Number(l.days) || 0) > 0) &&
     (l.autoExtended || l.quotaShort || (l.dateFrom >= since && l.dateFrom >= SICK_EXTEND_FROM && l.dateFrom < today)));
-  if (!recent.length) return;
+  // อ่าน events.json ต่อคนแพง -- ทำเฉพาะเมื่อมีใบที่ยังต่อ/คืนได้จริง
+  if (!recent.some(l => l.autoExtended || l.quotaShort || String(l.hourlyEnd) < '17:30')) return;
   const logs = new Map(users.map(u => [u.id, buildAttendanceLogForUser(u)]));
   const plan = planSickExtensions(leaves, users, logs, today,
     d => isPublicHoliday(d) || isCompanyTripDay(d) || !absOn(d),
@@ -12108,10 +12122,19 @@ function generatePeriodDays(start, end, isCurrent, user, attLog, leaves, appSett
     // app.js generatePeriodDays() ต้องให้ผลเหมือนกัน · คำนวณจาก "สแกนจริงก่อน overlay" · ใบแก้เวลาที่อนุมัติแล้วนับ
     // เป็นสแกน · ไม่นับ: MD, วันก่อนเริ่มงาน, abroad, ทริปบริษัท, หยุด, อนาคต, "วันนี้" (วันธุรกิจตัดที่ 05:30)
     // ต้องประกาศก่อน closure ของ forEach ด้านล่างที่อ่าน _abs (TDZ ที่ lint จับไม่ได้)
-    const _approvedDay = (!isCompanyTrip && !isFuture)
+    const _approvedRaw = (!isCompanyTrip && !isFuture)
       ? mergeAdjacentHourlyLeaves(leaves.filter(l => l.userId == uid && l.status === 'approved'), dateStr) : [];
     const _absWs = appSettings.workSchedule;
     const _absStd = (_absWs?.standardStartHour ?? 8) * 60 + (_absWs?.standardStartMinute ?? 30);
+    // 2026-12-25 (รีวิว Opus): "เวลากลับจากลา" ของใบช่วงเช้า เมื่อไม่มีเวลาเข้าที่เร็วกว่า คือเวลามาถึง -- ใบถูกย่อลงมาถึงเวลานั้น
+    // แล้ว ถ้าไม่นับ คนที่ลืมสแกนจะกลายเป็นสาย/ขาดเพิ่มเพราะยื่นใบ · DUAL-SYNC
+    const _approvedDay = _approvedRaw.map(l => {
+      if (l.type !== 'time-correction' || l.correctionField !== 'returnTime' || l.dateFrom !== dateStr) return l;
+      const back = lateNightCheckoutMins(l.correctedTime);
+      const c = hourlyChains(_approvedRaw.filter(x => x.dateFrom === dateStr)).filter(x => x.s < back).pop();
+      return c && c.s <= _absStd + HALFDAY_TOL_MIN && !(checkIn && lateNightCheckoutMins(checkIn) <= back)
+        ? { ...l, correctionField: 'checkIn' } : l;
+    });
     const _absAbroad = _approvedDay.some(l => l.type === 'abroad' && l.dateFrom <= dateStr && (l.dateTo || l.dateFrom) >= dateStr);
     const _absOn = absenceRulesOn(appSettings.absenceDeductPolicy, dateStr);
     const _absEligible = _absOn && !isCompanyTrip && !isFuture && !isWeekend && !isPubHoliday && dateStr < bizTodayStr &&

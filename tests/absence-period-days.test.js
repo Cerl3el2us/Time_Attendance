@@ -535,4 +535,18 @@ for (const side of ['server', 'client']) {
   });
 }
 
+// ===== รีวิว Opus 2026-12-25: ใบเช้าที่ถูกย่อแล้ว เวลากลับที่อนุมัติคือหลักฐานว่ามาถึง =====
+for (const side of ['server', 'client']) {
+  const l = () => [
+    { id: nextId++, userId: 7, type: 'annual', status: 'approved', dateFrom: MON, dateTo: MON, days: 0, hourlyStart: '08:30', hourlyEnd: '10:30' },
+    { id: nextId++, userId: 7, type: 'time-correction', status: 'approved', dateFrom: MON, dateTo: MON, correctionField: 'returnTime', correctedTime: '10:15' }];
+  const day = rec => run(side, { user: U(), leaves: l(), att: rec ? { [MON]: rec } : {} }, MON);
+  const fine = r => { assert.notStrictEqual(r.status, 'late'); assert.strictEqual(r.absentMinutes, 0); };
+  test(`${side} เวลากลับใบเช้า: ลืมสแกน มีสแกนแค่ 11:50, 17:35 => ไม่สาย ไม่ขาด`, () =>
+    fine(day({ checkIn: '11:50', checkOut: '17:35', doorScans: ['11:50', '17:35'], status: 'late' })));
+  test(`${side} เวลากลับใบเช้า: สแกนแรกหลังบ่าย => ไม่สาย ไม่ขาด`, () =>
+    fine(day({ firstScanAfterCutoff: '13:05', checkOut: '17:35', doorScans: ['13:05', '17:35'], status: 'not-clocked-in' })));
+  test(`${side} เวลากลับใบเช้า: ไม่มีสแกนเลย => ไม่ขาดเพิ่ม`, () => assert.strictEqual(day(null).absentMinutes, 0));
+}
+
 console.log(`\n${passed} passed`);
