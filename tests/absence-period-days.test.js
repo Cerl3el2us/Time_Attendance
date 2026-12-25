@@ -561,4 +561,15 @@ for (const side of ['server', 'client']) {
     assert.strictEqual(day('10:00', '11:00', '10:15').absentMinutes, 90));
 }
 
+// ===== รีวิว Opus 2026-12-25: การยื่นเวลากลับต้องไม่ทำให้ขาดมากกว่าไม่ยื่น · ช่วงโควตาไม่พอบวกรวม ไม่ใช่เลือกมากสุด =====
+for (const side of ['server', 'client']) {
+  const lv = (type, a, b, over = {}) => ({ id: nextId++, userId: 7, type, status: 'approved', dateFrom: MON, dateTo: MON, days: 0, hourlyStart: a, hourlyEnd: b, ...over });
+  const back = t => ({ id: nextId++, userId: 7, type: 'time-correction', status: 'approved', dateFrom: MON, dateTo: MON, correctionField: 'returnTime', correctedTime: t });
+  const absent = leaves => run(side, { user: U(), leaves, att: {} }, MON).absentMinutes;
+  test(`${side} ป่วยเช้าครอบทั้งวันอยู่แล้ว ยื่นเวลากลับ => ไม่ขาดเพิ่ม`, () =>
+    assert.strictEqual(absent([lv('sick', '08:30', '10:30'), lv('sick', '15:00', '16:00'), back('15:10')]), 0));
+  test(`${side} กลับจากใบเช้าบ่าย + ใบป่วยโควตาไม่พอ => บวกสองช่วง`, () =>
+    assert.strictEqual(absent([lv('annual', '10:00', '11:00'), lv('sick', '14:00', '15:00', { quotaShort: true }), back('10:55')]), 240));
+}
+
 console.log(`\n${passed} passed`);

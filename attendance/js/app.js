@@ -70,7 +70,7 @@
 // is already bumped on every deploy that touches the front-end -- so this is the deploy round,
 // not a semantic version. The old code set a hardcoded 'v1.0.0' into `.sidebar-footer > div`,
 // an element that does not exist in index.html, so no version was ever actually displayed.
-const APP_BUILD = 263;
+const APP_BUILD = 264;
 function renderBuildLabel() {
   const el = document.getElementById('sidebar-build');
   if (el) el.textContent = 'Build ' + APP_BUILD;
@@ -8385,7 +8385,12 @@ function absenceForDay(dayLeaves, stdStartMin, hadScan, lastScanMin, firstScanMi
   // 2026-12-25 (เจ้าของตัดสิน): ทั้งวันไม่มีสแกนแต่ใบ "เวลากลับจากลา" อนุมัติแล้ว = อยู่ทำงานตั้งแต่เวลานั้น ขาดเฉพาะช่วงก่อนใบลา
   if (!hadScan && backMin != null) {
     const at = hourlyChains(own).filter(c => c.s < backMin).pop();
-    if (at) return { absentMinutes: Math.max(floor, openMin(stdStartMin, at.s)), coveredAsFull: false };
+    if (at) {
+      // ช่วงโควตาไม่พอ (หลังใบ) บวกเฉพาะเมื่อกลับมาก่อนใบนั้น · การยื่นเวลากลับต้องไม่ทำให้ขาดมากกว่าไม่ยื่น (รีวิว Opus)
+      const gone = openMin(stdStartMin, at.s) + (short && backMin <= toMin(short.hourlyStart) ? floor : 0);
+      const none = absenceForDay(dayLeaves, stdStartMin, false, null, null, null);
+      return none.absentMinutes < gone ? none : { absentMinutes: gone, coveredAsFull: false };
+    }
   }
   const leaves = own.map(l => (l.quotaShort ? { ...l, type: 'annual' } : l));
   const cover = leaves.map(l => leaveDayCoverage(l, l.dateFrom, stdStartMin));
@@ -19485,8 +19490,7 @@ function applyApprovalToLog(l) {
 function approvalQueueCount() {
   if (!currentUser) return 0;
   return DATA_LEAVES.filter(l => {
-    const _t = l.type === 'ot' && (l.isDriverOT || DATA_USERS.find(u => u.id === l.userId)?.role === 'driver') ? 'driver-ot' : l.type;
-    return isMyTurnNow(l, _t);
+    return isMyTurnNow(l, effectiveRouteType(l));
   }).length;
 }
 
@@ -20345,7 +20349,7 @@ function showApprovalDetail(id) {
   // Only show Approve/Reject here if it's actually this viewer's turn (same check the Quick
   // Mode table/badges use) — an MD looking at an Accounting-pending item, for example, should
   // still see the status banner above but never get action buttons for a step that isn't theirs.
-  const _effectiveType = l.type === 'ot' && (l.isDriverOT || DATA_USERS.find(u => u.id === l.userId)?.role === 'driver') ? 'driver-ot' : l.type;
+  const _effectiveType = effectiveRouteType(l);
   const canAct = ['pending', 'pending-md', 'pending-accounting'].includes(l.status) && isMyTurnNow(l, _effectiveType);
   const actionButtons = canAct
     ? `<div style="display:flex;gap:10px">
@@ -23728,7 +23732,9 @@ function openTimeCorrectionModal(date, checkIn, checkOut) {
 }
 function showTcApproverBanner(routeType) {
   const roleLabel = { manager: L('Manager','Manager'), accounting: L('Accounting','Accounting'), md: L('Managing Director','Managing Director') };
-  const approver = roleLabel[getApprovalRoute(routeType)[0]] || getApprovalRoute(routeType)[0];
+  // ผู้ยื่นที่เป็น Manager ข้ามขั้น Manager ของตัวเอง
+  const first = getApprovalRouteForRequester(routeType)[0];
+  const approver = roleLabel[first] || first;
   const banner = document.getElementById('tc-warning-banner');
   banner.className = 'alert alert-warning';
   banner.innerHTML = currentLang === 'ja'
@@ -23798,7 +23804,7 @@ function selectCorrectionField(field) {
 function updateTcApproverBanner(field) {
   if (_tcQuickFixTarget || !currentUser) return;
   showTcApproverBanner((field === 'returnTime' && returnLeaveTypeOf(DATA_LEAVES, currentUser.id,
-    document.getElementById('tc-date').value, '23:59')) || 'time-correction');
+    document.getElementById('tc-date').value, document.getElementById('tc-corrected-time').value || '23:59')) || 'time-correction');
 }
 
 async function submitTimeCorrection() {

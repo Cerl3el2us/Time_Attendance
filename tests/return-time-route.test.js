@@ -37,4 +37,10 @@ for (const [side, file, routeFn] of [['server', 'attendance-server/backend/serve
   test(`${side} ใบแก้เวลาเข้าออกคงสายเดิม`, () =>
     assert.strictEqual(load(file, [routeFn])[routeFn]({ type: 'time-correction', correctionField: 'checkIn', returnLeaveType: 'sick' }), 'time-correction'));
 }
+// 2026-12-25 (รีวิว Opus): POST ใช้ leaves ก่อนประกาศ = 500 ทุกใบเวลากลับ
+test('POST /api/leaves อ่าน leaves ก่อนใช้', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'attendance-server/backend/server.js'), 'utf8');
+  const body = src.slice(src.indexOf("app.post('/api/leaves'"));
+  assert.ok(body.indexOf('const leaves = readLeaves()') < body.indexOf('returnLeaveTypeOf(leaves'));
+});
 console.log(`return-time-route: ${n} passed`);
