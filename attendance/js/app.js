@@ -70,7 +70,7 @@
 // is already bumped on every deploy that touches the front-end -- so this is the deploy round,
 // not a semantic version. The old code set a hardcoded 'v1.0.0' into `.sidebar-footer > div`,
 // an element that does not exist in index.html, so no version was ever actually displayed.
-const APP_BUILD = 250;
+const APP_BUILD = 251;
 function renderBuildLabel() {
   const el = document.getElementById('sidebar-build');
   if (el) el.textContent = 'Build ' + APP_BUILD;
@@ -8378,11 +8378,14 @@ function absenceForDay(dayLeaves, stdStartMin, hadScan, lastScanMin, firstScanMi
   // 2026-12-25 (เจ้าของตัดสิน): มีลาพักร้อนช่วงสาย/บ่าย แล้วมาครั้งแรกตอนบ่าย = ช่วงก่อนมาถึงที่ไม่มีใบครอบนับขาด
   // (มาระหว่างใบ นับถึงเวลาที่ใบนั้นเริ่ม · แก้เวลาเข้าแล้วไม่นับ)
   const earliest = earliestMin != null ? earliestMin : firstScanMin;
-  if (!morning && hourly.some(l => l.type === 'annual') && earliest >= Math.max(startMin, LUNCH_END_MIN)) {
+  if (!morning && hourly.some(l => l.type === 'annual') && earliest >= LUNCH_END_MIN) {
     const inside = hourlyChains(own).find(c => earliest >= c.s && earliest <= c.e);
-    const cut = inside ? inside.s : earliest;
+    // สแกนครั้งเดียวหลังใบจบ บอกไม่ได้ว่ามาหรือกลับ (เช่น ลืมสแกนเช้า สแกนตอนเลิกงาน) => นับเฉพาะก่อนใบลา
+    const cut = inside ? inside.s : lastScanMin > earliest || earliest < startMin ? earliest : startMin;
     const gone = Math.max(0, workMin(stdStartMin, cut) - hourlyChains(own).reduce((s, c) => s + workMin(c.s, Math.min(cut, c.e)), 0));
-    return { absentMinutes: Math.max(floor, gone), coveredAsFull: false };
+    // มาถึงก่อนใบลาเริ่มแล้วไม่มีสแกนหลังลาจบ ช่วงหลังลาก็ยังขาดตามกติกาเดิม
+    const tail = earliest < startMin && lastScanMin < endMin ? workMin(endMin, STD_END_MIN) : 0;
+    return { absentMinutes: Math.max(floor, gone + tail), coveredAsFull: false };
   }
   // ใบพักร้อนเช้า: ต้องมีสแกนตั้งแต่เวลาเริ่มลาเป็นต้นไป -- เจ้าของตัดสินว่าคนที่ลาตั้งแต่ 08:30 ไม่ได้มาก่อนหน้านั้น
   const i = hourly.findIndex((l, n) => !((n === 0 && morning && isAuto(l)) || (lastScanMin != null && (lastScanMin >= toMin(l.hourlyEnd) ||
@@ -8619,12 +8622,12 @@ function generatePeriodDays(start, end, isCurrent, userId) {
     const _absCorrections = _approvedDay.filter(l => l.type === 'time-correction' && l.dateFrom === dateStr);
     // 2026-12-25 (รีวิว Opus): สแกนกลับก่อนเที่ยงไม่ถูกเก็บเป็น checkOut อยู่แค่ใน lastScan -- ไม่นับแล้วคนที่กลับมาจริงถูกหักว่าขาด
     const _absLastScan = (_ceRec && _ceRec.lastScan) || null;
-    const _absScanMins = [checkIn, checkOut, _absLastScan, ..._absCorrections.map(l => l.correctedTime)]
+    const _absScanMins = [checkIn, firstScanAfterCutoff, checkOut, _absLastScan, ..._absCorrections.map(l => l.correctedTime)]
       .filter(Boolean).map(lateNightCheckoutMins).filter(Number.isFinite);
     const _dayHourly = (!isCompanyTrip && !isFuture && uid) ? DATA_LEAVES.filter(l => l.userId == uid && l.status === 'approved' &&
       ['annual', 'sick', 'business'].includes(l.type) && l.dateFrom <= dateStr && (l.dateTo || l.dateFrom) >= dateStr) : [];
     // สแกนแรก = สแกนจริงก่อนการแก้เวลา (แก้เวลาเข้าเป็น 08:30 ต้องไม่ทำให้คนที่มาระหว่างลากลายเป็นขาด)
-    const _absReal = [rawCheckIn || checkIn, checkOut, _absLastScan].filter(Boolean).map(lateNightCheckoutMins).filter(Number.isFinite);
+    const _absReal = [rawCheckIn || checkIn, firstScanAfterCutoff, checkOut, _absLastScan].filter(Boolean).map(lateNightCheckoutMins).filter(Number.isFinite);
     const _abs = _absEligible
       // ส่งใบดิบ (ไม่ต่อใบ) เพราะต้องรู้ประเภทของแต่ละใบ
       ? absenceForDay(_dayHourly, _absStd, !!(checkIn || checkOut || _absLastScan || _absCorrections.length),
@@ -26925,6 +26928,9 @@ function initHikvisionLive() {
           renderDashboard();
           if (currentPage === 'leave') renderLeaveHistory();
           if (currentPage === 'my-requests') renderMyRequests();
+          if (currentPage === 'attendance') renderAttendanceTable();
+          if (currentPage === 'payslip') renderPayslip();
+          if (currentPage === 'finalize') renderFinalize();
         }).catch(e => console.warn('[WS] leave refresh failed', e && e.message));
       }
       if (data.type === 'LEAVE_CREATED') {

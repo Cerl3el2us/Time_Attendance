@@ -8860,6 +8860,8 @@ function planSickExtensions(leaves, users, logs, today, isHoliday, isLocked, isM
     if (l.autoExtended || l.quotaShort) {
       if ((came || mine(l.userId, d, 'time-correction', approved) || mine(l.userId, d, 'excused', approved)) &&
           !isMdApproved(l.userId, d)) out.push({ id: l.id, action: 'revert' });
+      // โควตากลับมา (ใบอื่นถูกยกเลิก/ปฏิเสธ) ต่อเพิ่มได้อีก
+      else if (l.quotaShort && !isLocked(l.userId, d)) out.push({ id: l.id, action: 'topup' });
       return;
     }
     const user = users.find(u => u.id == l.userId);
@@ -8878,7 +8880,7 @@ function planSickExtensions(leaves, users, logs, today, isHoliday, isLocked, isM
     const before = day.filter(x => x.type === 'annual' && toMin(x.hourlyEnd) <= start);
     const chain = hourlyChains([...day, l]).find(c => start >= c.s && start < c.e);
     if (!before.some(x => toMin(x.hourlyStart) >= chain.s) &&
-        before.some(x => scans.some(m => m >= toMin(x.hourlyEnd) - 10 && m <= start + 10))) return;
+        before.some(x => scans.some(m => m >= toMin(x.hourlyStart) && m <= start + 10))) return;
     if (['abroad', 'excused'].some(t => mine(l.userId, d, t, approved))) return;
     if (mine(l.userId, d, 'time-correction', x => approved(x) || isPending(x))) return;
     // เครื่องสแกนล่มต้องไม่กลายเป็นการตัดโควตา: ต้องมีสแกนจาก "เครื่อง" ของใครสักคนช่วงเลิกงาน (16:00 ขึ้นไป)
@@ -8920,30 +8922,32 @@ function applySickExtensions() {
     .filter(p => p.action === 'revert' || leaves.find(l => l.id === p.id).dateFrom >= since);
   if (!plan.length) return;
   const changed = new Set();
+  let dirty = false;
   plan.forEach(({ id, action }) => {
     const l = leaves.find(x => x.id === id);
-    if (action === 'extend') {
-      // โควตาคิดหลังใบที่เพิ่งต่อไปในรอบเดียวกัน (แก้ leaves ทีละใบ)
-      const user = users.find(u => u.id == l.userId);
-      const end = quotaExtendEnd(l.hourlyStart, l.hourlyEnd, leaveBalanceRemainingMinutes(leaves, user, l.type, undefined, l.dateFrom));
-      // โควตาไม่พอเพราะมีคำขอรออนุมัติค้าง: รอก่อน (ถูกปฏิเสธแล้วรอบถัดไปต่อได้เต็ม)
-      if (end !== '17:30' && leaves.some(x => x.userId == l.userId && x.type === l.type && String(x.status).startsWith('pending'))) return;
-      l.quotaShort = end !== '17:30';
-      if (end !== l.hourlyEnd) {
-        l.autoExtended = { fromEnd: l.hourlyEnd, at: new Date().toISOString() };
-        l.hourlyEnd = end;
-        changed.add(id);
-      }
-    } else {
+    if (action === 'revert') {
       if (l.autoExtended) { l.hourlyEnd = l.autoExtended.fromEnd; changed.add(id); }
       l.autoExtended = null;
       l.quotaShort = false;
+      dirty = true;
+      return;
+    }
+    // โควตาคิดหลังใบที่เพิ่งต่อไปในรอบเดียวกัน (แก้ leaves ทีละใบ) · คำขอที่รออนุมัตินับเป็นใช้แล้ว ถ้าถูกปฏิเสธรอบถัดไปต่อเพิ่มเอง
+    const user = users.find(u => u.id == l.userId);
+    const end = quotaExtendEnd(l.hourlyStart, l.hourlyEnd, leaveBalanceRemainingMinutes(leaves, user, l.type, undefined, l.dateFrom));
+    if (!!l.quotaShort !== (end !== '17:30')) { l.quotaShort = end !== '17:30'; dirty = true; }
+    if (end !== l.hourlyEnd) {
+      l.autoExtended = l.autoExtended || { fromEnd: l.hourlyEnd, at: new Date().toISOString() };
+      l.hourlyEnd = end;
+      changed.add(id);
     }
   });
+  if (!changed.size && !dirty) return;
   saveLeaves(leaves);
   broadcast({ type: 'LEAVE_REFRESH' });
   plan.forEach(({ id, action }) => {
     const l = leaves.find(x => x.id === id);
+    if (action === 'topup' && !changed.has(id)) return;
     console.log('[LEAVE] sick auto-extension', action, JSON.stringify({ id, userId: l.userId, date: l.dateFrom, end: l.hourlyEnd }));
     broadcastLeaveUpdated(l);
     if (!changed.has(id)) return;                    // โควตาหมด ไม่ได้ต่อ -- การเตือนขาดงานแจ้งแทน
@@ -11830,11 +11834,14 @@ function absenceForDay(dayLeaves, stdStartMin, hadScan, lastScanMin, firstScanMi
   // 2026-12-25 (เจ้าของตัดสิน): มีลาพักร้อนช่วงสาย/บ่าย แล้วมาครั้งแรกตอนบ่าย = ช่วงก่อนมาถึงที่ไม่มีใบครอบนับขาด
   // (มาระหว่างใบ นับถึงเวลาที่ใบนั้นเริ่ม · แก้เวลาเข้าแล้วไม่นับ)
   const earliest = earliestMin != null ? earliestMin : firstScanMin;
-  if (!morning && hourly.some(l => l.type === 'annual') && earliest >= Math.max(startMin, LUNCH_END_MIN)) {
+  if (!morning && hourly.some(l => l.type === 'annual') && earliest >= LUNCH_END_MIN) {
     const inside = hourlyChains(own).find(c => earliest >= c.s && earliest <= c.e);
-    const cut = inside ? inside.s : earliest;
+    // สแกนครั้งเดียวหลังใบจบ บอกไม่ได้ว่ามาหรือกลับ (เช่น ลืมสแกนเช้า สแกนตอนเลิกงาน) => นับเฉพาะก่อนใบลา
+    const cut = inside ? inside.s : lastScanMin > earliest || earliest < startMin ? earliest : startMin;
     const gone = Math.max(0, workMin(stdStartMin, cut) - hourlyChains(own).reduce((s, c) => s + workMin(c.s, Math.min(cut, c.e)), 0));
-    return { absentMinutes: Math.max(floor, gone), coveredAsFull: false };
+    // มาถึงก่อนใบลาเริ่มแล้วไม่มีสแกนหลังลาจบ ช่วงหลังลาก็ยังขาดตามกติกาเดิม
+    const tail = earliest < startMin && lastScanMin < endMin ? workMin(endMin, STD_END_MIN) : 0;
+    return { absentMinutes: Math.max(floor, gone + tail), coveredAsFull: false };
   }
   // ใบพักร้อนเช้า: ต้องมีสแกนตั้งแต่เวลาเริ่มลาเป็นต้นไป -- เจ้าของตัดสินว่าคนที่ลาตั้งแต่ 08:30 ไม่ได้มาก่อนหน้านั้น
   const i = hourly.findIndex((l, n) => !((n === 0 && morning && isAuto(l)) || (lastScanMin != null && (lastScanMin >= toMin(l.hourlyEnd) ||
@@ -12005,12 +12012,12 @@ function generatePeriodDays(start, end, isCurrent, user, attLog, leaves, appSett
     const _absCorrections = _approvedDay.filter(l => l.type === 'time-correction' && l.dateFrom === dateStr);
     // 2026-12-25 (รีวิว Opus): สแกนกลับก่อนเที่ยงไม่ถูกเก็บเป็น checkOut อยู่แค่ใน lastScan -- ไม่นับแล้วคนที่กลับมาจริงถูกหักว่าขาด
     const _absLastScan = (_ceRec && _ceRec.lastScan) || null;
-    const _absScanMins = [checkIn, checkOut, _absLastScan, ..._absCorrections.map(l => l.correctedTime)]
+    const _absScanMins = [checkIn, firstScanAfterCutoff, checkOut, _absLastScan, ..._absCorrections.map(l => l.correctedTime)]
       .filter(Boolean).map(lateNightCheckoutMins).filter(Number.isFinite);
     const _dayHourly = (!isCompanyTrip && !isFuture && uid) ? leaves.filter(l => l.userId == uid && l.status === 'approved' &&
       ['annual', 'sick', 'business'].includes(l.type) && l.dateFrom <= dateStr && (l.dateTo || l.dateFrom) >= dateStr) : [];
     // สแกนแรก = สแกนจริงก่อนการแก้เวลา (แก้เวลาเข้าเป็น 08:30 ต้องไม่ทำให้คนที่มาระหว่างลากลายเป็นขาด)
-    const _absReal = [rawCheckIn || checkIn, checkOut, _absLastScan].filter(Boolean).map(lateNightCheckoutMins).filter(Number.isFinite);
+    const _absReal = [rawCheckIn || checkIn, firstScanAfterCutoff, checkOut, _absLastScan].filter(Boolean).map(lateNightCheckoutMins).filter(Number.isFinite);
     const _abs = _absEligible
       // ส่งใบดิบ (ไม่ต่อใบ) เพราะต้องรู้ประเภทของแต่ละใบ
       ? absenceForDay(_dayHourly, _absStd, !!(checkIn || checkOut || _absLastScan || _absCorrections.length),
