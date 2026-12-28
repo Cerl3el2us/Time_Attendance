@@ -33,12 +33,12 @@ function constLine(src, name) {
   if (!m) throw new Error(`const ${name} not found`);
   return m[0];
 }
-const CONSTS = ['LUNCH_START_MIN', 'LUNCH_END_MIN', 'STD_END_MIN', 'HALFDAY_TOL_MIN', 'PM_HALFDAY_LATEST_START_MIN'];
+const CONSTS = ['LUNCH_START_MIN', 'LUNCH_END_MIN', 'STD_END_MIN', 'HALFDAY_TOL_MIN', 'PM_HALFDAY_LATEST_START_MIN', 'SCAN_STRICT_FROM'];
 function load(src) {
   const ctx = {};
   vm.createContext(ctx);
   vm.runInContext([...CONSTS.map(n => constLine(src, n)), extractFunction(src, 'leaveDayCoverage'),
-    extractFunction(src, 'hourlyChains'),
+    extractFunction(src, 'hourlyChains'), extractFunction(src, 'returnFromMin'),
     extractFunction(src, 'absenceForDay'), 'this.absenceForDay = absenceForDay;'].join('\n'), ctx);
   return ctx;
 }

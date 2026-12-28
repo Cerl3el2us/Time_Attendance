@@ -11983,6 +11983,8 @@ const HALFDAY_TOL_MIN = 15;
 // 'partial'. Bounded by "4h before the end of the work day" so it tracks the same 4h half-day rule.
 // See app.js's copy for what broke. Must stay identical to it -- ยาม: tests/whole-hour-leave.test.js
 const PM_HALFDAY_LATEST_START_MIN = STD_END_MIN - 4 * 60; // 13:30
+// 2026-12-28 (เจ้าของยืนยัน): สแกนครั้งแรกคือเข้างาน และลาเช้าต้องมีสแกนกลับ -- เริ่มวันถัดจากขึ้นเว็บ ไม่ย้อนหลัง
+const SCAN_STRICT_FROM = '2026-12-29';
 function leaveDayCoverage(l, dateStr, stdStartMin) {
   if (!['annual', 'sick', 'business'].includes(l.type)) return 'none';
   if (!(dateStr >= l.dateFrom && dateStr <= (l.dateTo || l.dateFrom))) return 'none';
@@ -12215,7 +12217,12 @@ function absenceForDay(dayLeaves, stdStartMin, hadScan, lastScanMin, firstScanMi
     return { absentMinutes: Math.max(floor, openMin(stdStartMin, chains[chains.length - 1].s)), coveredAsFull: false };
   }
   // ใบพักร้อนเช้า: ต้องมีสแกนตั้งแต่เวลาเริ่มลาเป็นต้นไป -- เจ้าของตัดสินว่าคนที่ลาตั้งแต่ 08:30 ไม่ได้มาก่อนหน้านั้น
-  const i = hourly.findIndex((l, n) => !((n === 0 && morning && isAuto(l)) || (lastScanMin != null && (lastScanMin >= toMin(l.hourlyEnd) ||
+  // 2026-12-28 (เจ้าของยืนยัน): ลาพักร้อนเช้าต้องมีสแกนตั้งแต่ 30 นาทีก่อนลาจบ (ลา 08:30-09:30 = ตั้งแต่ 09:00) --
+  // ของเดิมสแกน 08:40 ครั้งเดียวก็ถือว่ากลับ ทั้งวันจึงไม่ขาด · มาเกินเวลาลาจบยังเป็นสาย ไม่ใช่ขาด
+  const strict = morning && hourly[0].dateFrom >= SCAN_STRICT_FROM;
+  const i = hourly.findIndex((l, n) => (strict && n === 0 && l.type === 'annual' && toMin(l.hourlyStart) < LUNCH_START_MIN)
+    ? !(lastScanMin != null && lastScanMin >= returnFromMin(toMin(l.hourlyStart), toMin(l.hourlyEnd)))
+    : !((n === 0 && morning && isAuto(l)) || (lastScanMin != null && (lastScanMin >= toMin(l.hourlyEnd) ||
     (l.type === 'annual' && morning && toMin(l.hourlyStart) < LUNCH_START_MIN && lastScanMin >= toMin(l.hourlyStart)) ||
     // 2026-12-25 (เจ้าของตัดสิน): สแกนครั้งแรกอยู่ในช่วงที่ใบลาครอบ = มาทำงานแล้ว ลืมสแกนออกไม่ใช่ขาด
     (l.type === 'annual' && cameDuring(l))))));
@@ -12264,11 +12271,12 @@ function lateAfterLeaveMin(leaveEndMin, arrivalMin) {
   return Math.max(0, arrivalMin - leaveEndMin - lunchOverlap);
 }
 // ใบลาครึ่งเช้าที่กลับมาหลังพักเที่ยง: สแกนหลัง 13:00 ไม่ถูกนับเป็น "เวลาเข้า" (CHECKIN_CUTOFF) แต่เก็บเป็นสแกนแรกหลังตัด
-// ซึ่งคือเวลากลับมา · ถ้ามีสแกนหลังตัดแค่ครั้งเดียว (เท่ากับเช็กเอาต์) แยกไม่ออกว่ามาหรือกลับ => ไม่ตัดสินว่าสาย
+// ซึ่งคือเวลากลับมา · 2026-12-28 (เจ้าของ): สแกนครั้งแรกคือเข้างาน แม้มีครั้งเดียว (ตั้งแต่ SCAN_STRICT_FROM)
+// ก่อนวันนั้นคงผลเดิม: สแกนครั้งเดียว (เท่ากับเช็กเอาต์) ไม่ตัดสินว่าสาย
 // DUAL-SYNC: server.js
-function returnLateMinutes(pl, firstScanAfterCutoff, rawCheckOut) {
+function returnLateMinutes(pl, firstScanAfterCutoff, rawCheckOut, dateStr) {
   if (!pl || !pl.hourlyEnd || !firstScanAfterCutoff) return 0;
-  if (!rawCheckOut || firstScanAfterCutoff === rawCheckOut) return 0;
+  if (!(dateStr >= SCAN_STRICT_FROM) && (!rawCheckOut || firstScanAfterCutoff === rawCheckOut)) return 0;
   const toMin = s => { const [h, m] = String(s).split(':').map(Number); return h * 60 + m; };
   const e = toMin(pl.hourlyEnd), a = toMin(firstScanAfterCutoff);
   return (Number.isFinite(e) && Number.isFinite(a)) ? lateAfterLeaveMin(e, a) : 0;
@@ -12495,9 +12503,9 @@ function generatePeriodDays(start, end, isCurrent, user, attLog, leaves, appSett
       const _plStart = String(partialLeave?.hourlyStart || '').split(':').map(Number);
       const _morningPartial = partialLeave?.coverage === 'partial' && _plStart[0] * 60 + _plStart[1] <= stdStartMin2 + HALFDAY_TOL_MIN;
       if (partialLeave && partialLeave.coverage === 'am' && status === 'not-clocked-in') {
-        status = (user.role !== 'driver' && returnLateMinutes(partialLeave, firstScanAfterCutoff, rawCheckOut) > 0) ? 'late' : 'present';
+        status = (user.role !== 'driver' && returnLateMinutes(partialLeave, firstScanAfterCutoff, rawCheckOut, dateStr) > 0) ? 'late' : 'present';
       } else if (_morningPartial && _absOn && status === 'not-clocked-in') {
-        if (user.role !== 'driver' && returnLateMinutes(partialLeave, firstScanAfterCutoff, rawCheckOut) > 0) status = 'late';
+        if (user.role !== 'driver' && returnLateMinutes(partialLeave, firstScanAfterCutoff, rawCheckOut, dateStr) > 0) status = 'late';
       } else if (partialLeave && (partialLeave.coverage === 'partial' || partialLeave.coverage === 'am') && status === 'late' && checkIn) {
         // 2026-08-07: 'partial' coverage never got the automatic clearing 'am' has -- a check-in
         // at/before the leave's own end time (not the standard start) should not read as late.

@@ -70,7 +70,7 @@
 // is already bumped on every deploy that touches the front-end -- so this is the deploy round,
 // not a semantic version. The old code set a hardcoded 'v1.0.0' into `.sidebar-footer > div`,
 // an element that does not exist in index.html, so no version was ever actually displayed.
-const APP_BUILD = 277;
+const APP_BUILD = 278;
 function renderBuildLabel() {
   const el = document.getElementById('sidebar-build');
   if (el) el.textContent = 'Build ' + APP_BUILD;
@@ -8230,6 +8230,8 @@ const HALFDAY_TOL_MIN = 15;
 // rather than a new hardcoded time, so it tracks the same 4h half-day rule; the lower bound is
 // unchanged, which is what still keeps a near-full-day leave out of 'pm'.
 const PM_HALFDAY_LATEST_START_MIN = STD_END_MIN - 4 * 60; // 13:30
+// 2026-12-28 (เจ้าของยืนยัน): สแกนครั้งแรกคือเข้างาน และลาเช้าต้องมีสแกนกลับ -- เริ่มวันถัดจากขึ้นเว็บ ไม่ย้อนหลัง
+const SCAN_STRICT_FROM = '2026-12-29';
 function leaveDayCoverage(l, dateStr, stdStartMin) {
   if (!['annual', 'sick', 'business'].includes(l.type)) return 'none';
   if (!(dateStr >= l.dateFrom && dateStr <= (l.dateTo || l.dateFrom))) return 'none';
@@ -8454,7 +8456,12 @@ function absenceForDay(dayLeaves, stdStartMin, hadScan, lastScanMin, firstScanMi
     return { absentMinutes: Math.max(floor, openMin(stdStartMin, chains[chains.length - 1].s)), coveredAsFull: false };
   }
   // ใบพักร้อนเช้า: ต้องมีสแกนตั้งแต่เวลาเริ่มลาเป็นต้นไป -- เจ้าของตัดสินว่าคนที่ลาตั้งแต่ 08:30 ไม่ได้มาก่อนหน้านั้น
-  const i = hourly.findIndex((l, n) => !((n === 0 && morning && isAuto(l)) || (lastScanMin != null && (lastScanMin >= toMin(l.hourlyEnd) ||
+  // 2026-12-28 (เจ้าของยืนยัน): ลาพักร้อนเช้าต้องมีสแกนตั้งแต่ 30 นาทีก่อนลาจบ (ลา 08:30-09:30 = ตั้งแต่ 09:00) --
+  // ของเดิมสแกน 08:40 ครั้งเดียวก็ถือว่ากลับ ทั้งวันจึงไม่ขาด · มาเกินเวลาลาจบยังเป็นสาย ไม่ใช่ขาด
+  const strict = morning && hourly[0].dateFrom >= SCAN_STRICT_FROM;
+  const i = hourly.findIndex((l, n) => (strict && n === 0 && l.type === 'annual' && toMin(l.hourlyStart) < LUNCH_START_MIN)
+    ? !(lastScanMin != null && lastScanMin >= returnFromMin(toMin(l.hourlyStart), toMin(l.hourlyEnd)))
+    : !((n === 0 && morning && isAuto(l)) || (lastScanMin != null && (lastScanMin >= toMin(l.hourlyEnd) ||
     (l.type === 'annual' && morning && toMin(l.hourlyStart) < LUNCH_START_MIN && lastScanMin >= toMin(l.hourlyStart)) ||
     // 2026-12-25 (เจ้าของตัดสิน): สแกนครั้งแรกอยู่ในช่วงที่ใบลาครอบ = มาทำงานแล้ว ลืมสแกนออกไม่ใช่ขาด
     (l.type === 'annual' && cameDuring(l))))));
@@ -8520,11 +8527,12 @@ function lateAfterLeaveMin(leaveEndMin, arrivalMin) {
   return Math.max(0, arrivalMin - leaveEndMin - lunchOverlap);
 }
 // ใบลาครึ่งเช้าที่กลับมาหลังพักเที่ยง: สแกนหลัง 13:00 ไม่ถูกนับเป็น "เวลาเข้า" (CHECKIN_CUTOFF) แต่เก็บเป็นสแกนแรกหลังตัด
-// ซึ่งคือเวลากลับมา · ถ้ามีสแกนหลังตัดแค่ครั้งเดียว (เท่ากับเช็กเอาต์) แยกไม่ออกว่ามาหรือกลับ => ไม่ตัดสินว่าสาย
+// ซึ่งคือเวลากลับมา · 2026-12-28 (เจ้าของ): สแกนครั้งแรกคือเข้างาน แม้มีครั้งเดียว (ตั้งแต่ SCAN_STRICT_FROM)
+// ก่อนวันนั้นคงผลเดิม: สแกนครั้งเดียว (เท่ากับเช็กเอาต์) ไม่ตัดสินว่าสาย
 // DUAL-SYNC: server.js
-function returnLateMinutes(pl, firstScanAfterCutoff, rawCheckOut) {
+function returnLateMinutes(pl, firstScanAfterCutoff, rawCheckOut, dateStr) {
   if (!pl || !pl.hourlyEnd || !firstScanAfterCutoff) return 0;
-  if (!rawCheckOut || firstScanAfterCutoff === rawCheckOut) return 0;
+  if (!(dateStr >= SCAN_STRICT_FROM) && (!rawCheckOut || firstScanAfterCutoff === rawCheckOut)) return 0;
   const toMin = s => { const [h, m] = String(s).split(':').map(Number); return h * 60 + m; };
   const e = toMin(pl.hourlyEnd), a = toMin(firstScanAfterCutoff);
   return (Number.isFinite(e) && Number.isFinite(a)) ? lateAfterLeaveMin(e, a) : 0;
@@ -8834,9 +8842,9 @@ function generatePeriodDays(start, end, isCurrent, userId) {
       const _plStart = String(partialLeave?.hourlyStart || '').split(':').map(Number);
       const _morningPartial = partialLeave?.coverage === 'partial' && _plStart[0] * 60 + _plStart[1] <= _stdStartMin2 + HALFDAY_TOL_MIN;
       if (partialLeave && partialLeave.coverage === 'am' && status === 'not-clocked-in') {
-        status = (_absUser?.role !== 'driver' && returnLateMinutes(partialLeave, firstScanAfterCutoff, rawCheckOut) > 0) ? 'late' : 'present';
+        status = (_absUser?.role !== 'driver' && returnLateMinutes(partialLeave, firstScanAfterCutoff, rawCheckOut, dateStr) > 0) ? 'late' : 'present';
       } else if (_morningPartial && _absOn && status === 'not-clocked-in') {
-        if (_absUser?.role !== 'driver' && returnLateMinutes(partialLeave, firstScanAfterCutoff, rawCheckOut) > 0) status = 'late';
+        if (_absUser?.role !== 'driver' && returnLateMinutes(partialLeave, firstScanAfterCutoff, rawCheckOut, dateStr) > 0) status = 'late';
       } else if (partialLeave && (partialLeave.coverage === 'partial' || partialLeave.coverage === 'am') && status === 'late' && checkIn) {
         // 2026-08-07: 'partial' coverage never got the automatic clearing 'am' has -- a check-in
         // at/before the leave's own end time (not the standard start) should not read as late.
@@ -20769,7 +20777,14 @@ function updateLeaveReturnWarning() {
   const morningStart = s <= stdStart + HALFDAY_TOL_MIN;
   const auto = type !== 'annual';
   let msg;
-  if (morningStart) {
+  // 2026-12-28 (เจ้าของยืนยัน): ลาพักร้อนเช้าต้องมีสแกนตั้งแต่ 30 นาทีก่อนลาจบ -- ดู absenceForDay()
+  if (morningStart && !auto && dateVal >= SCAN_STRICT_FROM) {
+    const m = returnFromMin(s, e), from = `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+    msg = currentLang === 'ja'
+      ? `⚠️ ${end} までの休暇です。${from} 以降に打刻してください。${end} より後の出勤は遅刻です。${from} 以降の打刻がない場合、残りの時間は欠勤になり給与から控除されます（追加の休暇申請が必要）。`
+      : L(`⚠️ This leave ends at ${end}. You must scan at ${from} or later. Arriving after ${end} counts as late. With no scan from ${from} on, the remaining time is absent and deducted from salary unless you file extra leave.`,
+          `⚠️ ลานี้สิ้นสุด ${end} ต้องสแกนตั้งแต่ ${from} เป็นต้นไป มาหลัง ${end} นับเป็นมาสาย ถ้าไม่มีสแกนตั้งแต่ ${from} เวลาที่เหลือนับเป็นขาดงานและถูกหักเงินเดือน ต้องยื่นลาเพิ่มให้ครอบคลุม`);
+  } else if (morningStart) {
     msg = currentLang === 'ja'
       ? `⚠️ ${end} までの休暇です。その後は出勤して打刻してください（遅刻の計算に12:00〜13:00の昼休みは含みません）。${end} より後に出勤すると遅刻になります。${auto ? '打刻が全くない場合は全日休暇として扱われます。' : '一度も打刻がない場合、残りの時間は欠勤として給与から控除されます（追加の休暇申請が必要）。'}`
       : L(`⚠️ This leave ends at ${end}. Come back and scan after that (the 12:00-13:00 lunch break is not counted). Arriving after ${end} counts as late. ${auto ? 'If you do not scan at all, it is treated as a full leave day.' : 'If you do not scan at all, the remaining time is absent and deducted from salary unless you file extra leave.'}`,
@@ -24681,7 +24696,7 @@ function updateLeaveChangePreview() {
     `${L('Scan that day', 'สแกนวันนั้น')}: <strong>${escapeHtml(leaveChangeScanText(currentUser.id, d))}</strong><br>` +
     (code ? `<span style="color:#dc2626">${escapeHtml(leaveChangeErrorText(code))}</span>`
       : `${L('Leave charged', 'หักลา')}: <strong>${fmtHM(min)}</strong> · ${L('returned', 'คืน')}: <strong>${fmtHM(8 * 60 - min)}</strong><br>` +
-        `<span style="color:#b45309">${L('After approval the day follows hourly-leave rules: arriving after the leave ends can count as late.', 'หลังอนุมัติ วันนั้นใช้กติกาลารายชั่วโมง: ถ้าเข้างานหลังช่วงลาจบ อาจนับเป็นสาย')}</span>`) +
+        `<span style="color:#b45309">${L('After approval the day follows hourly-leave rules: arriving after the leave ends counts as late. For annual leave you need a scan from 30 minutes before it ends, or the rest of the day is absent.', 'หลังอนุมัติ วันนั้นใช้กติกาลารายชั่วโมง: เข้างานหลังช่วงลาจบนับเป็นสาย · ลาพักร้อนต้องมีสแกนตั้งแต่ 30 นาทีก่อนลาจบ ไม่งั้นเวลาที่เหลือนับเป็นขาดงาน')}</span>`) +
     leaveChangeArrivalChoicesHtml(seen.arrivalMin);
 }
 async function confirmLeaveChange() {
@@ -28543,6 +28558,7 @@ function _faqHowToItems() {
       a: _faq('Lunch 12:00–13:00 is never charged.', 'ช่วงพักเที่ยง 12:00–13:00 ไม่คิดเป็นเวลาลา', '昼休み12:00〜13:00は差し引かれません。') + ul(
         _faq(`Whole hours are required for leave dated ${wholeHourLeaveSettings().wholeHourLeaveFrom || '(not set)'} onward; changing a full-day leave always uses whole hours.`, `ใบลาของวันที่ ${wholeHourLeaveSettings().wholeHourLeaveFrom || '(ยังไม่กำหนด)'} เป็นต้นไป ต้องลาเป็นชั่วโมงเต็ม ส่วนการเปลี่ยนใบลาเต็มวันใช้ชั่วโมงเต็มเสมอ`, `${wholeHourLeaveSettings().wholeHourLeaveFrom || '（未設定）'}以降の休暇は1時間単位です。全日休暇からの変更は常に1時間単位です。`),
         _faq('Two hourly leaves on the same day are allowed if the times do not overlap.', 'ลารายชั่วโมงสองใบในวันเดียวกันได้ ถ้าเวลาไม่ทับกัน', '時間が重ならなければ同じ日に2件申請できます。'),
+        _faq('Morning annual leave: the first scan counts as your arrival, and you need a scan from 30 minutes before the leave ends (e.g. leave to 09:30, scan from 09:00); otherwise the rest of the day is absent. Arriving after the leave ends is late, not absent.', 'ลาพักร้อนช่วงเช้า: สแกนครั้งแรกคือเวลาเข้างาน และต้องมีสแกนตั้งแต่ 30 นาทีก่อนลาจบ (เช่นลาถึง 09:30 ต้องสแกนตั้งแต่ 09:00) ไม่งั้นเวลาที่เหลือนับเป็นขาดงาน ส่วนมาหลังลาจบนับเป็นสาย ไม่ใช่ขาด', '午前の年次休暇：最初の打刻が出勤時刻です。休暇終了の30分前以降の打刻が必要で（例：09:30までの休暇は09:00以降）、ない場合は残りの時間が欠勤になります。終了後の出勤は欠勤ではなく遅刻です。'),
         _faq('Scan when you return. If a sick or business hourly leave ends before 17:30 and there is no return scan, the system extends it the next day (as far as your balance allows) and deducts it; a time correction reverses this.', 'กลับมาแล้วต้องสแกน ถ้าลาป่วยหรือลากิจรายชั่วโมงจบก่อน 17:30 แล้วไม่มีสแกนกลับ วันถัดไประบบจะต่อใบให้ (เท่าที่โควตาพอ) และหักโควตา ถ้ามาทำงานจริงให้ยื่นแก้เวลา ระบบจะคืนให้', '戻ったら打刻してください。病気・私用の時間休が17:30前に終わり、戻りの打刻がない場合、翌日にシステムが残日数の範囲で延長して差し引きます。時刻修正で取り消せます。'),
         _faq('Came back earlier than the leave end? Tap ✏️ on that day and submit the return-from-leave time to get hours back.', 'กลับก่อนใบลาจบ กด ✏️ ของวันนั้น แล้วยื่น "เวลากลับจากลา" เพื่อขอคืนชั่วโมงลา', '休暇の終了前に戻った場合は、その日の✏️から戻り時刻を申請すると時間が戻ります。')) },
     { icon: '⏱️', q: _faq('How do I request OT? What do I fill in?', 'ขอ OT ยังไง? ต้องกรอกอะไรบ้าง?', 'OTはどう申請しますか？何を入力しますか？'),
