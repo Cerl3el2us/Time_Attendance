@@ -27,11 +27,13 @@ const LEAVE_CHANGE_FROM = '2026-12-28';
 const isPublicHoliday = () => false;
 const ta_localDateStr = d => d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0');
 const isVoidLeaveStatus = s => ['rejected','cancelled','revoked'].includes(s);
+const getAppSettings = () => ({ leave: {} });
 const nextId = a => a.reduce((m, x) => Math.max(m, x.id), 0) + 1;
 `;
 const ctx = {};
 vm.createContext(ctx);
 vm.runInContext(PRELUDE + ['deriveLeaveDaysCount', 'addDaysToDateStr', 'hourlyLeaveChargedMinutes', 'leaveMinutesOf',
+  'carryForwardExpiryEnabled', 'carryForwardExpiryDateStr', 'leaveChangeShiftsQuota',
   'leaveChangeError', 'applyLeaveChange'].map(server).join('\n') +
   '\nObject.assign(this, { leaveMinutesOf, leaveChangeError, applyLeaveChange });', ctx);
 
@@ -103,6 +105,22 @@ test('ด่านตรวจคำขอ', () => {
   assert.strictEqual(err([full()], change('2027-01-04', { hourlyStart: '', hourlyEnd: '' })), 'not-hourly');
   assert.strictEqual(err([full(), change('2027-01-04')], req), 'duplicate');
   assert.strictEqual(err([full(), change('2027-01-04', { status: 'rejected' })], req), null);
+});
+
+test('ห้ามเปลี่ยนถ้าทำให้วันลาย้ายไปหักโควตาอีกปี หรือพ้นวันหมดอายุยอดยกมา', () => {
+  const ny = full({ dateFrom: '2026-12-28', dateTo: '2027-01-08', days: 9 });
+  const cf = full({ dateFrom: '2027-03-30', dateTo: '2027-04-05', days: 5 });
+  assert.strictEqual(ctx.leaveChangeError([ny], change('2027-01-05'), '2027-01-09'), 'crosses-quota');
+  assert.strictEqual(ctx.leaveChangeError([ny], change('2026-12-29'), '2027-01-09'), null); // ท่อนหลังยังเริ่มปีเดิม
+  assert.strictEqual(ctx.leaveChangeError([cf], change('2027-03-31'), '2027-04-06'), 'crosses-quota');
+  assert.strictEqual(ctx.leaveChangeError([full({ type: 'sick', dateFrom: '2027-03-30', dateTo: '2027-04-05', days: 5 })], change('2027-03-31', { type: 'sick' }), '2027-04-06'), null);
+  const leaves = [{ ...ny }, change('2027-01-05')];
+  assert.strictEqual(apply(leaves), false);
+  assert.strictEqual(leaves[0].days, 9);
+});
+test('ช่วงใหม่ต้องสั้นกว่าทั้งวัน', () => {
+  assert.strictEqual(ctx.leaveChangeError([full()], change('2027-01-04', { hourlyStart: '00:00', hourlyEnd: '23:59' }), '2027-01-04'), 'not-hourly');
+  assert.strictEqual(ctx.leaveChangeError([full()], change('2027-01-04', { hourlyStart: '08:30', hourlyEnd: '17:30' }), '2027-01-04'), 'not-hourly');
 });
 
 // ── หน้าเว็บ: วันไหนขึ้นการ์ด ──

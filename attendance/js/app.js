@@ -70,7 +70,7 @@
 // is already bumped on every deploy that touches the front-end -- so this is the deploy round,
 // not a semantic version. The old code set a hardcoded 'v1.0.0' into `.sidebar-footer > div`,
 // an element that does not exist in index.html, so no version was ever actually displayed.
-const APP_BUILD = 271;
+const APP_BUILD = 272;
 function renderBuildLabel() {
   const el = document.getElementById('sidebar-build');
   if (el) el.textContent = 'Build ' + APP_BUILD;
@@ -18194,7 +18194,7 @@ function buildApprovalCard(l, role) {
   const dateLine = l.dateFrom === l.dateTo
     ? fmtDate(new Date(l.dateFrom + 'T12:00:00'))
     : `${fmtDate(new Date(l.dateFrom + 'T12:00:00'))} – ${fmtDate(new Date(l.dateTo + 'T12:00:00'))}`;
-  const daysPart = l.days ? (currentLang === 'ja' ? ` (${Number(l.days)}日)` : L(` (${Number(l.days)}d)`, ` (${Number(l.days)} วัน)`)) : l.timePart ? ` — ${formatTimePart(l)}` : '';
+  const daysPart = l.days ? (currentLang === 'ja' ? ` (${Number(l.days)}日)` : L(` (${Number(l.days)}d)`, ` (${Number(l.days)} วัน)`)) : (l.hourlyStart || l.timePart) ? ` — ${formatTimePart(l)}` : '';
   const typeLabel = leaveTypeLabel(l);
   const icon = LEAVE_TYPE_ICON[l.type] || '📋';
   let detail = '';
@@ -20261,7 +20261,7 @@ function showApprovalDetail(id) {
   const dateLine = l.dateFrom === l.dateTo
     ? fmtDate(new Date(l.dateFrom + 'T12:00:00'))
     : `${fmtDate(new Date(l.dateFrom + 'T12:00:00'))} – ${fmtDate(new Date(l.dateTo + 'T12:00:00'))}`;
-  const daysPart = l.days ? (currentLang === 'ja' ? ` (${Number(l.days)}日)` : L(` (${Number(l.days)}d)`, ` (${Number(l.days)} วัน)`)) : l.timePart ? ` — ${formatTimePart(l)}` : '';
+  const daysPart = l.days ? (currentLang === 'ja' ? ` (${Number(l.days)}日)` : L(` (${Number(l.days)}d)`, ` (${Number(l.days)} วัน)`)) : (l.hourlyStart || l.timePart) ? ` — ${formatTimePart(l)}` : '';
 
   // Type-specific detail block
   let detailHtml = '';
@@ -20277,7 +20277,7 @@ function showApprovalDetail(id) {
   } else if (l.type === 'late-out') {
     detailHtml = row(L('Return Time', 'เวลากลับ'), `🌙 ${formatTimePart(l)}`);
   } else if (['annual','sick','business'].includes(l.type)) {
-    const durText = l.days ? (currentLang === 'ja' ? `${Number(l.days)}日` : L(`${Number(l.days)} day(s)`, `${Number(l.days)} วัน`)) : (l.timePart ? formatTimePart(l) : '—');
+    const durText = l.days ? (currentLang === 'ja' ? `${Number(l.days)}日` : L(`${Number(l.days)} day(s)`, `${Number(l.days)} วัน`)) : ((l.hourlyStart || l.timePart) ? formatTimePart(l) : '—');
     detailHtml = row(L('Duration', 'ระยะเวลา'), durText);
   } else if (l.type === 'ot') {
     detailHtml = (l.otEndTime ? row(L('End Work', 'เวลาเลิกงาน'), `⏱️ ${otEndTimeLabel(l.otEndTime)}`) : '')
@@ -24596,7 +24596,10 @@ function updateLeaveChangePreview() {
     `${L('Scan that day', 'สแกนวันนั้น')}: <strong>${escapeHtml(leaveChangeScanText(currentUser.id, d))}</strong><br>` +
     (bad ? `<span style="color:#dc2626">${L('Choose a time range shorter than a full day, in the allowed steps', 'เลือกช่วงเวลาที่สั้นกว่าทั้งวันและตรงตามกติกาชั่วโมงลา')}</span>`
       : `${L('Leave charged', 'หักลา')}: <strong>${fmtHM(min)}</strong> · ${L('returned', 'คืน')}: <strong>${fmtHM(8 * 60 - min)}</strong><br>` +
-        `<span style="color:#b45309">${L('After approval the day follows hourly-leave rules: arriving after the leave ends can count as late.', 'หลังอนุมัติ วันนั้นใช้กติกาลารายชั่วโมง: ถ้าเข้างานหลังช่วงลาจบ อาจนับเป็นสาย')}</span>`);
+        `<span style="color:#b45309">${L('After approval the day follows hourly-leave rules: arriving after the leave ends can count as late.', 'หลังอนุมัติ วันนั้นใช้กติกาลารายชั่วโมง: ถ้าเข้างานหลังช่วงลาจบ อาจนับเป็นสาย')}</span>`) +
+    // 2026-12-28 (รีวิว Opus): ไม่มีสแกน = ชั่วโมงที่คืนอาจกลายเป็นขาดงาน หรือถูกต่อใบลากลับ
+    (!bad && !((attendanceLog[attKey(currentUser.id, d)] || {}).doorScans || []).length
+      ? `<br><span style="color:#dc2626">${currentLang === 'ja' ? 'この日は打刻がありません。休暇外の時間は欠勤扱いになるか、休暇が自動で延長される場合があります。先に打刻修正を申請してください' : L('No scan that day: hours outside the leave may count as absence, or the leave may be extended again. File a time correction first.', 'วันนั้นไม่มีสแกน: ชั่วโมงนอกช่วงลาอาจนับเป็นขาดงาน หรือใบลาถูกต่อกลับ ควรยื่นแก้เวลาก่อน')}</span>` : '');
   document.getElementById('leave-change-confirm').disabled = bad;
 }
 async function confirmLeaveChange() {
@@ -24611,7 +24614,9 @@ async function confirmLeaveChange() {
         hourlyStart: document.getElementById('leave-change-start').value, hourlyEnd: document.getElementById('leave-change-end').value,
         replacesLeaveId: l.id }) });
     const data = await r.json();
-    if (!data.success) throw new Error(data.message || 'failed');
+    if (!data.success) throw new Error(data.code !== 'leave-change-crosses-quota' ? (data.message || 'failed')
+      : currentLang === 'ja' ? 'この休暇は年度または繰越期限をまたぐため、ここでは変更できません。経理に連絡してください'
+      : L('This leave spans a new year or the carry-forward expiry, so it cannot be changed here. Please contact Accounting.', 'ใบลานี้คาบปีใหม่หรือคาบวันหมดอายุยอดยกมา เปลี่ยนในระบบไม่ได้ กรุณาติดต่อบัญชี'));
   } catch (e) {
     btn.disabled = false;
     showToast(L('❌ Could not send the request: ', '❌ ส่งคำขอไม่สำเร็จ: ') + e.message, 'danger');

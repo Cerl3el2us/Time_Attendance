@@ -6581,6 +6581,19 @@ function findOverlappingLeave(leaves, userId, type, dateFrom, dateTo, exceptId, 
 // เดิมถึงวันลาแล้วยกเลิกหรือย่อไม่ได้เลย ใบวันเดียวจึงเสียโควตาทั้งวันแม้มาทำงาน
 // คำขอ = ใบรายชั่วโมงประเภทเดิมที่มี replacesLeaveId · สเปก docs/superpowers/specs/2026-12-28-leave-change-after-work-design.md
 const LEAVE_CHANGE_FROM = '2026-12-28'; // ไม่ถามย้อนใบก่อนวันที่ฟีเจอร์ขึ้นเว็บ
+// ยอดลาคิดทั้งใบตามปี/ช่วงยอดยกมาของ dateFrom -- ถ้าการแยกใบทำให้ท่อนใดย้ายช่วง โควตาจะเพี้ยน จึงไม่รับ
+// (พบตอนรีวิว Opus 2026-12-28)
+function leaveChangeShiftsQuota(orig, d) {
+  const from = orig.dateFrom, to = orig.dateTo || orig.dateFrom;
+  const bucket = x => {
+    const y = x.slice(0, 4);
+    return y + (orig.type === 'annual' && carryForwardExpiryEnabled() && x > carryForwardExpiryDateStr(y) ? 'late' : '');
+  };
+  const starts = [d];
+  const next = addDaysToDateStr(d, 1);
+  if (next <= to && deriveLeaveDaysCount(next, to) > 0) starts.push(next);
+  return starts.some(x => bucket(x) !== bucket(from));
+}
 function leaveChangeError(leaves, req, today) {
   const orig = leaves.find(l => l.id === Number(req.replacesLeaveId));
   if (!orig || orig.userId !== req.userId || orig.type !== req.type || orig.status !== 'approved'
@@ -6590,6 +6603,9 @@ function leaveChangeError(leaves, req, today) {
   if ((req.dateTo && req.dateTo !== d) || d < LEAVE_CHANGE_FROM || d > today
     || d < orig.dateFrom || d > (orig.dateTo || orig.dateFrom) || deriveLeaveDaysCount(d, d) !== 1) return 'bad-date';
   if (!req.hourlyStart || !req.hourlyEnd) return 'not-hourly';
+  const mins = hourlyLeaveChargedMinutes(req.hourlyStart, req.hourlyEnd);
+  if (!(mins > 0 && mins < 480)) return 'not-hourly';
+  if (leaveChangeShiftsQuota(orig, d)) return 'crosses-quota';
   if (leaves.some(l => Number(l.replacesLeaveId) === orig.id && l.dateFrom === d && !isVoidLeaveStatus(l.status))) return 'duplicate';
   return null;
 }
@@ -6599,7 +6615,7 @@ function applyLeaveChange(leaves, changeId, byName, atIso) {
   const orig = req && leaves.find(l => l.id === Number(req.replacesLeaveId));
   if (!orig || orig.userId !== req.userId || orig.type !== req.type || orig.status !== 'approved' || !(Number(orig.days) > 0)) return false;
   const d = req.dateFrom, from = orig.dateFrom, to = orig.dateTo || orig.dateFrom;
-  if (d < from || d > to) return false;
+  if (d < from || d > to || leaveChangeShiftsQuota(orig, d)) return false;
   const before = { ...orig };
   // ช่วงที่ไม่มีวันทำงานต้องทิ้ง: ใบ days:0 จะถูกอ่านเป็นใบรายชั่วโมง
   const parts = [[from, addDaysToDateStr(d, -1)], [addDaysToDateStr(d, 1), to]]
