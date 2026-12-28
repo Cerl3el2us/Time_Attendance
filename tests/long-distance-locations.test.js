@@ -1,5 +1,5 @@
 // เจ้าของ 2026-12-23: ฟอร์ม "แจ้ง Long Distance" ให้กรอกสถานที่ได้หลายช่องเหมือน Upcountry (เวลา + ชื่อ)
-// เริ่มที่ 5 แถว มีปุ่ม "+ เพิ่มแถว" ถ้าไม่พอ · และสถานที่ต้องไปโผล่ในหน้าสรุปเลขไมล์รถ
+// เริ่มที่ 4 แถว มีปุ่ม "+ เพิ่มแถว" ถ้าไม่พอ · และสถานที่ต้องไปโผล่ในหน้าสรุปเลขไมล์รถ
 // (ต่างจาก Upcountry: ไม่บังคับกรอก — ใบเลขไมล์ล้วนๆ ยังบันทึกได้เหมือนเดิม)
 'use strict';
 const assert = require('assert');
@@ -102,22 +102,22 @@ function formCtx() {
   // let ที่ระดับบนสุดไม่ติดไปกับ context ⇒ ดึงตัวนับแถวผ่านฟังก์ชันที่มีอยู่จริง
   return { ctx, dom };
 }
-test('เปิดฟอร์ม: มี 5 แถวว่าง (ช่องชื่อสถานที่อย่างเดียว ไม่มีช่องเวลา — เจ้าของสั่ง 2026-12-23)', () => {
+test('เปิดฟอร์ม: มี 4 แถวว่าง (ช่องชื่อสถานที่อย่างเดียว ไม่มีช่องเวลา — เจ้าของสั่ง 2026-12-23)', () => {
   const { ctx, dom } = formCtx();
   ctx.resetLongDistanceLocations([]);
-  assert.strictEqual((dom.container.innerHTML.match(/class="upc-loc-row"/g) || []).length, 5);
-  for (let i = 1; i <= 5; i++) {
+  assert.strictEqual((dom.container.innerHTML.match(/class="upc-loc-row"/g) || []).length, 4);
+  for (let i = 1; i <= 4; i++) {
     assert.ok(dom.container.innerHTML.includes(`id="longdistance-loc-name-${i}"`), 'แถว ' + i);
   }
   assert.ok(!/loc-time|type="time"/.test(dom.container.innerHTML), 'ฟอร์มต้องไม่มีช่องเวลา');
-  assert.ok(!dom.container.innerHTML.includes('longdistance-loc-name-6'));
+  assert.ok(!dom.container.innerHTML.includes('longdistance-loc-name-5'));
 });
 test('ปุ่มเพิ่มแถว: ต่อท้ายทีละแถว ไม่ล้างที่กรอกไว้ และหยุดที่เพดาน', () => {
   const { ctx, dom } = formCtx();
   ctx.resetLongDistanceLocations([]);
   dom.inputs['longdistance-loc-name-1'] = { value: 'โคราช' };
   ctx.addLongDistanceLocRow();
-  assert.ok(dom.container.innerHTML.includes('longdistance-loc-name-6'));
+  assert.ok(dom.container.innerHTML.includes('longdistance-loc-name-5'));
   assert.strictEqual(dom.inputs['longdistance-loc-name-1'].value, 'โคราช');
   for (let i = 0; i < 40; i++) ctx.addLongDistanceLocRow();
   const max = val(ctx, 'LONG_DISTANCE_LOC_MAX');

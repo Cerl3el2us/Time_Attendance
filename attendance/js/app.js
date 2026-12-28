@@ -70,7 +70,7 @@
 // is already bumped on every deploy that touches the front-end -- so this is the deploy round,
 // not a semantic version. The old code set a hardcoded 'v1.0.0' into `.sidebar-footer > div`,
 // an element that does not exist in index.html, so no version was ever actually displayed.
-const APP_BUILD = 268;
+const APP_BUILD = 269;
 function renderBuildLabel() {
   const el = document.getElementById('sidebar-build');
   if (el) el.textContent = 'Build ' + APP_BUILD;
@@ -21397,10 +21397,10 @@ async function clearLongDistanceSavedStart(date) {
   }
 }
 // 2026-12-23 (owner): where the drive went -- rows of time + customer/place, like Upcountry's, but
-// optional. Starts at 5 rows; "+ Add row" appends one more up to the ceiling. Rows are built here
+// optional. Starts at 4 rows (5 until 2026-12-28, when the owner said four is enough); "+ Add row" appends one more up to the ceiling. Rows are built here
 // (not written out in index.html) so a request edited with more than 5 stops gets as many rows as it
 // needs. DUAL-SYNC (value): server.js LONG_DISTANCE_LOCATIONS_MAX. Guard: tests/long-distance-locations.test.js
-const LONG_DISTANCE_LOC_DEFAULT_ROWS = 5;
+const LONG_DISTANCE_LOC_DEFAULT_ROWS = 4;
 const LONG_DISTANCE_LOC_MAX = 20;
 let longDistanceLocRowCount = 0;
 function longDistanceLocRowHtml(i) {
