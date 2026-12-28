@@ -1,6 +1,6 @@
 // กติกาลาเช้า (เจ้าของยืนยัน 2026-12-28 · มีผล 2026-12-29):
 //  ก. สแกนครั้งแรกคือเข้างาน -- มีสแกนครั้งเดียวหลังบ่ายโมงก็ต้องขึ้นสาย
-//  ข. ต้องมีสแกนตั้งแต่ 30 นาทีก่อนลาจบ (ลา 08:30-09:30 = ตั้งแต่ 09:00) ไม่งั้นขาดหลังเวลาลา · มาเกินเวลาลาจบ = สาย ไม่ใช่ขาด
+//  ข. ลาพักร้อนเช้า มีสแกนกี่โมงก็ได้ = มาแล้ว (เจ้าของตัดสินรอบสุดท้าย) · ไม่มีสแกนเลย = ขาด · มาหลังลาจบ = สาย ไม่ใช่ขาด
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -37,11 +37,13 @@ for (const file of ['attendance/js/app.js', 'attendance-server/backend/server.js
     ctx.abs(leave(end, date, type), 510, true, at(scans[scans.length - 1]), at(scans[0]), at(scans[0])).absentMinutes;
   const side = file.includes('server') ? 'server' : 'web';
 
-  test(`${side}: สแกน 08:40 ครั้งเดียว = ขาด 7 ชม.`, () => assert.strictEqual(absent(['08:40']), 420));
-  test(`${side}: สแกนในช่วง 09:00-09:30 = กลับแล้ว`, () => { assert.strictEqual(absent(['09:00']), 0); assert.strictEqual(absent(['09:25']), 0); });
+  test(`${side}: สแกนครั้งเดียวกี่โมงก็ได้ ไม่ขาด`, () => { for (const t of ['08:20', '08:40', '09:05']) assert.strictEqual(absent([t]), 0, t); });
+  // build 278 นับจากเวลาจบ ทำให้คนมาก่อนเวลาแล้วไม่สแกนออกโดนขาด
+  test(`${side}: ลาครึ่งเช้า มา 08:20 11:40 12:45 สแกนเดียว ไม่ขาด`, () => { for (const t of ['08:20', '11:40', '12:45']) assert.strictEqual(absent([t], '13:30'), 0, t); });
+  test(`${side}: ไม่มีสแกนเลย = ขาด 7 ชม.`, () => assert.strictEqual(ctx.abs(leave('09:30', '2027-01-04'), 510, false, null, null, null).absentMinutes, 420));
   test(`${side}: มาเกินเวลาลา = สาย ไม่ใช่ขาด`, () => assert.strictEqual(absent(['10:30']), 0));
   test(`${side}: มาก่อนแล้วมีสแกนออกตอนเย็น ไม่ขาด`, () => assert.strictEqual(absent(['08:40', '17:35']), 0));
-  test(`${side}: ก่อนวันมีผล ผลเดิม`, () => assert.strictEqual(absent(['08:40'], '09:30', '2026-12-28'), 0));
+  test(`${side}: ก่อนวันมีผล ผลเดิม`, () => assert.strictEqual(absent(['08:20'], '09:30', '2026-12-28'), 420));
   test(`${side}: ป่วย/กิจยังใช้การต่อใบแบบเดิม`, () => assert.strictEqual(absent(['08:40'], '09:30', '2027-01-04', 'sick'), 0));
   const pl = { hourlyStart: '08:30', hourlyEnd: '13:30', coverage: 'am' };
   test(`${side}: สแกนเดียว 14:00 หลังลาเช้า = สาย 30 นาที`, () => assert.strictEqual(ctx.late(pl, '14:00', '14:00', '2027-01-04'), 30));

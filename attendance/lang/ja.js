@@ -12,7 +12,7 @@ window.LANG_JA = {
   "Scan that day": "当日の打刻",
   "Leave charged": "差し引く休暇",
   "returned": "返却",
-  "After approval the day follows hourly-leave rules: arriving after the leave ends counts as late. For annual leave you need a scan from 30 minutes before it ends, or the rest of the day is absent.": "承認後、その日は時間休のルールになります。休暇終了後の出勤は遅刻です。年次休暇は終了30分前以降の打刻がないと残りが欠勤になります。",
+  "After approval the day follows hourly-leave rules: arriving after the leave ends counts as late. For annual leave, with no scan at all that day the remaining time is absent.": "承認後、その日は時間休のルールになります。休暇終了後の出勤は遅刻です。年次休暇はその日の打刻が全くない場合、残りが欠勤になります。",
   "You arrived at": "出社時刻",
   "late": "遅刻",
   "not late": "遅刻なし",

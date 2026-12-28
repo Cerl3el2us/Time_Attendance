@@ -57,7 +57,6 @@ test('ลาป่วยเช้า 08:30-09:30 => เตือนว่าต�
 test('ลาพักร้อนเช้า 08:30-09:30 => เตือนว่าไม่สแกนจะขาดและถูกหักเงิน ต้องยื่นลาเพิ่ม', () => {
   const r = run({ start: '08:30', end: '09:30', type: 'annual' });
   assert.ok(r.shown && r.text.includes('หักเงินเดือน') && r.text.includes('ยื่นลาเพิ่ม') && !r.text.includes('ลาเต็มวัน'), r.text);
-  assert.ok(r.text.includes('09:00'), r.text); // 2026-12-28: ต้องสแกนตั้งแต่ 30 นาทีก่อนลาจบ
 });
 test('ลากิจนับเหมือนลาป่วย (ครอบอัตโนมัติ)', () => {
   assert.ok(run({ start: '08:30', end: '13:30', type: 'business' }).text.includes('ลาเต็มวัน'));

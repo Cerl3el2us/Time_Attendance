@@ -12216,11 +12216,12 @@ function absenceForDay(dayLeaves, stdStartMin, hadScan, lastScanMin, firstScanMi
     return { absentMinutes: Math.max(floor, openMin(stdStartMin, chains[chains.length - 1].s)), coveredAsFull: false };
   }
   // ใบพักร้อนเช้า: ต้องมีสแกนตั้งแต่เวลาเริ่มลาเป็นต้นไป -- เจ้าของตัดสินว่าคนที่ลาตั้งแต่ 08:30 ไม่ได้มาก่อนหน้านั้น
-  // 2026-12-28 (เจ้าของยืนยัน): ลาพักร้อนเช้าต้องมีสแกนตั้งแต่ 30 นาทีก่อนลาจบ (ลา 08:30-09:30 = ตั้งแต่ 09:00) --
-  // ของเดิมสแกน 08:40 ครั้งเดียวก็ถือว่ากลับ ทั้งวันจึงไม่ขาด · มาเกินเวลาลาจบยังเป็นสาย ไม่ใช่ขาด
-  const strict = morning && hourly[0].dateFrom >= SCAN_STRICT_FROM;
-  const i = hourly.findIndex((l, n) => (strict && n === 0 && l.type === 'annual' && toMin(l.hourlyStart) < LUNCH_START_MIN)
-    ? !(lastScanMin != null && lastScanMin >= returnFromMin(toMin(l.hourlyStart), toMin(l.hourlyEnd)))
+  // 2026-12-28 (เจ้าของตัดสินรอบสุดท้าย · มีผลตั้งแต่ SCAN_STRICT_FROM): ลาพักร้อนเช้า มีสแกนในวันนั้นกี่โมงก็ได้ = มาแล้ว
+  // สแกนครั้งเดียวแยกไม่ได้ว่ามาทำงานหรือแวะมา และเจ้าของไม่ต้องการการอนุมัติเพิ่ม · แทนคำตัดสิน 2026-12-25 ที่ว่าสแกน
+  // ก่อนเวลาเริ่มลาไม่นับ · build 278 ("30 นาทีก่อนลาจบ") ทำให้คนมา 12:45 ไม่สแกนออกขาด 4 ชม.
+  const anyScanCounts = morning && hourly[0].dateFrom >= SCAN_STRICT_FROM;
+  const i = hourly.findIndex((l, n) => (anyScanCounts && n === 0 && l.type === 'annual' && toMin(l.hourlyStart) < LUNCH_START_MIN)
+    ? lastScanMin == null
     : !((n === 0 && morning && isAuto(l)) || (lastScanMin != null && (lastScanMin >= toMin(l.hourlyEnd) ||
     (l.type === 'annual' && morning && toMin(l.hourlyStart) < LUNCH_START_MIN && lastScanMin >= toMin(l.hourlyStart)) ||
     // 2026-12-25 (เจ้าของตัดสิน): สแกนครั้งแรกอยู่ในช่วงที่ใบลาครอบ = มาทำงานแล้ว ลืมสแกนออกไม่ใช่ขาด
