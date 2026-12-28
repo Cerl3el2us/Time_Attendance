@@ -40,7 +40,8 @@ function run({ start, end, date = '2027-01-12', type = 'sick', mode = 'hours', l
     APP_SETTINGS: { workSchedule: { standardStartHour: 8, standardStartMinute: 30 }, absenceDeductPolicy: policy },
   };
   vm.createContext(ctx);
-  vm.runInContext([constLine('STD_END_MIN'), constLine('HALFDAY_TOL_MIN'),
+  vm.runInContext([constLine('STD_END_MIN'), constLine('HALFDAY_TOL_MIN'), constLine('LUNCH_START_MIN'), constLine('LUNCH_END_MIN'), constLine('SCAN_STRICT_FROM'),
+    extractFunction(APP_SRC, 'returnFromMin'),
     extractFunction(APP_SRC, 'absenceRulesOn'), extractFunction(APP_SRC, 'updateLeaveReturnWarning'),
     'this.go = updateLeaveReturnWarning;'].join('\n'), ctx);
   ctx.go();
@@ -56,6 +57,7 @@ test('ลาป่วยเช้า 08:30-09:30 => เตือนว่าต�
 test('ลาพักร้อนเช้า 08:30-09:30 => เตือนว่าไม่สแกนจะขาดและถูกหักเงิน ต้องยื่นลาเพิ่ม', () => {
   const r = run({ start: '08:30', end: '09:30', type: 'annual' });
   assert.ok(r.shown && r.text.includes('หักเงินเดือน') && r.text.includes('ยื่นลาเพิ่ม') && !r.text.includes('ลาเต็มวัน'), r.text);
+  assert.ok(r.text.includes('09:00'), r.text); // 2026-12-28: ต้องสแกนตั้งแต่ 30 นาทีก่อนลาจบ
 });
 test('ลากิจนับเหมือนลาป่วย (ครอบอัตโนมัติ)', () => {
   assert.ok(run({ start: '08:30', end: '13:30', type: 'business' }).text.includes('ลาเต็มวัน'));
