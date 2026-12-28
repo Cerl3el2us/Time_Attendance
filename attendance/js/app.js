@@ -70,7 +70,7 @@
 // is already bumped on every deploy that touches the front-end -- so this is the deploy round,
 // not a semantic version. The old code set a hardcoded 'v1.0.0' into `.sidebar-footer > div`,
 // an element that does not exist in index.html, so no version was ever actually displayed.
-const APP_BUILD = 274;
+const APP_BUILD = 275;
 function renderBuildLabel() {
   const el = document.getElementById('sidebar-build');
   if (el) el.textContent = 'Build ' + APP_BUILD;
@@ -24124,7 +24124,7 @@ function renderLeaveHistory() {
     return `<tr style="${isWithdrawnLeaveStatus(l.status) ? 'opacity:.6' : ''}">
       <td><span class="badge ${cfg.badgeClass}">${cfg.icon} ${escapeHtml(cfg.label)}</span></td>
       <td><span style="${withdrawnRowStyle(l)}">${dateLabel}</span>${shortenedLeaveNetNoteHtml(l)}</td>
-      <td class="col-hide-mobile">${Number(l.days)} ${L('days', 'วัน')}</td>
+      <td class="col-hide-mobile">${leaveAmountCellHtml(l)}</td>
       <td class="col-hide-mobile">${escapeHtml(l.reason)}${l.attachment ? ` <a href="javascript:void(0)" class="att-open-link" data-attachment="${escapeHtml(l.attachment)}" data-attachment-name="${escapeHtml(l.attachmentName || l.attachment)}" title="${L('Open attachment', 'เปิดไฟล์แนบ')}">📎</a>` : ''}</td>
       <td>${statusBadge}</td>
       <td class="col-hide-mobile">${escapeHtml(l.approver || '—')}</td>
@@ -24837,6 +24837,13 @@ async function onRetroAttachFilePicked() {
 // "Original" is derived as taken + given back rather than read from originalDateTo, because a
 // request shortened twice overwrites originalDateTo with the second round's starting point while
 // both cancelled tails still point here through cancelledWith -- the sum stays right either way.
+// 2026-12-28 (เจ้าของสั่งแก้): ตารางประวัติวันลาเคยขึ้น "0 วัน" ในลารายชั่วโมง ต้องบอกชั่วโมงและช่วงเวลา
+// คำขอเปลี่ยนใบที่ยังไม่อนุมัติ leaveRecordMinutes() เป็น 0 จึงคิดจากช่วงเวลาตรงๆ
+function leaveAmountCellHtml(l) {
+  if (Number(l.days) > 0) return `${Number(l.days)} ${L('days', 'วัน')}`;
+  if (!l.hourlyStart || !l.hourlyEnd) return escapeHtml(minToStr(leaveRecordMinutes(l)));
+  return `${escapeHtml(minToStr(hourlyLeaveChargedMinutes(l.hourlyStart, l.hourlyEnd)))}<div style="font-size:11px;color:#64748b">${escapeHtml(l.hourlyStart)}–${escapeHtml(l.hourlyEnd)}</div>`;
+}
 function shortenedLeaveNetNoteHtml(l) {
   if (!l || !l.shortenedAt) return '';
   // The record must still stand. A shortened leave can be withdrawn afterwards -- an Excused
