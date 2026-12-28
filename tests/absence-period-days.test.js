@@ -615,4 +615,21 @@ for (const side of ['server', 'client']) {
   }
 }
 
+// ===== เจ้าของตัดสิน 2026-12-28: ใบพักร้อนเช้าสองใบเว้นช่วง ใช้กฎเดียวกับใบเดียว =====
+for (const side of ['server', 'client']) {
+  const mk = (a, b) => ({ id: nextId++, userId: 7, type: 'annual', status: 'approved', dateFrom: MON, dateTo: MON, days: 0, hourlyStart: a, hourlyEnd: b });
+  const day = (leaves, ...t) => run(side, { user: U(), leaves, att: t.length ? { [MON]: { checkIn: t[0], lastScan: t[t.length - 1], checkOut: t[t.length - 1], doorScans: t, status: 'present' } } : {} }, MON);
+  const split = () => [mk('08:30', '10:30'), mk('11:00', '12:00')];
+  test(`${side} ใบเช้าเว้นช่วง: สแกน 08:20 (ออกหรือไม่ออก) => ไม่ขาด ไม่สาย`, () => {
+    for (const scans of [['08:20'], ['08:20', '17:35']]) {
+      const r = day(split(), ...scans);
+      assert.strictEqual(r.absentMinutes, 0, scans.join());
+      assert.strictEqual(r.status, 'present', scans.join());
+    }
+  });
+  test(`${side} ใบเช้าเว้นช่วง: ไม่มีสแกน => ยังขาด`, () => assert.ok(day(split()).absentMinutes > 0));
+  test(`${side} ใบเช้า + ใบบ่ายเว้นช่วง: สแกนเช้าครั้งเดียว => ช่วงหลังใบบ่ายยังขาด`, () =>
+    assert.strictEqual(day([mk('08:30', '10:30'), mk('14:00', '16:00')], '08:20').absentMinutes, 120));
+}
+
 console.log(`\n${passed} passed`);

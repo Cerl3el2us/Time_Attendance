@@ -70,7 +70,7 @@
 // is already bumped on every deploy that touches the front-end -- so this is the deploy round,
 // not a semantic version. The old code set a hardcoded 'v1.0.0' into `.sidebar-footer > div`,
 // an element that does not exist in index.html, so no version was ever actually displayed.
-const APP_BUILD = 281;
+const APP_BUILD = 282;
 function renderBuildLabel() {
   const el = document.getElementById('sidebar-build');
   if (el) el.textContent = 'Build ' + APP_BUILD;
@@ -8327,7 +8327,7 @@ function midLeaveReturnLate(dayLeaves, stdStartMin, checkIn, doorScans, returnTi
     // สแกนประตูใช้กติกา 30 นาทีก่อนลาจบ · เวลากลับที่อนุมัติแล้วคือการกลับเสมอ
     // 2026-12-28 (เจ้าของสั่งแก้): คนที่มาก่อนใบลาเช้า สแกนตั้งแต่ 30 นาทีก่อนเลิกงานคือสแกนออก ไม่ใช่กลับจากลา
     // ของเดิมมา 08:20 ออก 17:35 ลา 08:30-10:30 ขึ้นสาย 360 นาที ส่วนคนไม่สแกนออกกลับไม่สาย
-    const scan = passes.find(p => p >= (!morning && prior ? returnFromMin(s, e) : s) && !(morning && p >= STD_END_MIN - 30));
+    const scan = passes.find(p => p >= (!morning && prior ? returnFromMin(s, e) : s) && !((morning || (s < LUNCH_START_MIN && chains.some(x => x.s <= stdStartMin + HALFDAY_TOL_MIN))) && p >= STD_END_MIN - 30));
     const fixed = (returnTimes || []).map(toMin).sort((a, b) => a - b).find(p => p >= s);
     const back = fixed !== undefined && !(scan < fixed) ? fixed : scan;
     if (back > due) away.push([e, Math.min(back, STD_END_MIN)]);
@@ -8462,7 +8462,8 @@ function absenceForDay(dayLeaves, stdStartMin, hadScan, lastScanMin, firstScanMi
   // สแกนครั้งเดียวแยกไม่ได้ว่ามาทำงานหรือแวะมา และเจ้าของไม่ต้องการการอนุมัติเพิ่ม · แทนคำตัดสิน 2026-12-25 ที่ว่าสแกน
   // ก่อนเวลาเริ่มลาไม่นับ · build 278 ("30 นาทีก่อนลาจบ") ทำให้คนมา 12:45 ไม่สแกนออกขาด 4 ชม.
   const anyScanCounts = morning && hourly[0].dateFrom >= SCAN_STRICT_FROM;
-  const i = hourly.findIndex((l, n) => (anyScanCounts && n === 0 && l.type === 'annual' && toMin(l.hourlyStart) < LUNCH_START_MIN)
+  // 2026-12-28 (เจ้าของตัดสิน): ใบพักร้อนเช้าหลายใบที่เว้นช่วง ใช้กฎเดียวกับใบเดียว
+  const i = hourly.findIndex((l, n) => (anyScanCounts && hourly[0].type === 'annual' && l.type === 'annual' && toMin(l.hourlyStart) < LUNCH_START_MIN)
     ? lastScanMin == null
     : !((n === 0 && morning && isAuto(l)) || (lastScanMin != null && (lastScanMin >= toMin(l.hourlyEnd) ||
     (l.type === 'annual' && morning && toMin(l.hourlyStart) < LUNCH_START_MIN && lastScanMin >= toMin(l.hourlyStart)) ||
