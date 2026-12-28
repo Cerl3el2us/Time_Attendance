@@ -70,7 +70,7 @@
 // is already bumped on every deploy that touches the front-end -- so this is the deploy round,
 // not a semantic version. The old code set a hardcoded 'v1.0.0' into `.sidebar-footer > div`,
 // an element that does not exist in index.html, so no version was ever actually displayed.
-const APP_BUILD = 270;
+const APP_BUILD = 271;
 function renderBuildLabel() {
   const el = document.getElementById('sidebar-build');
   if (el) el.textContent = 'Build ' + APP_BUILD;
@@ -24567,11 +24567,11 @@ function openLeaveChange(id, date) {
   sel.value = dates.includes(date) ? date : dates[dates.length - 1];
   document.getElementById('leave-change-confirm').disabled = false;
   setLeaveChangeHalf('am');
-  document.getElementById('leave-change-modal').classList.add('open');
+  document.getElementById('leave-change-modal').classList.add('show');
 }
 function closeLeaveChangeModal() {
   _leaveChangeId = null;
-  document.getElementById('leave-change-modal').classList.remove('open');
+  document.getElementById('leave-change-modal').classList.remove('show');
 }
 // ครึ่งวันใช้ค่าเดียวกับ setHalfDayLeave() ของฟอร์มลา
 function leaveChangeHalfTimes(half, date) {
