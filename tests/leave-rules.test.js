@@ -348,4 +348,40 @@ test('เทียบกัน: ลาพักร้อนยังยกยอ
   assert.strictEqual(makeServer(w).leaveBalanceRemainingMinutes(w.leaves, U, 'annual', undefined, '2027-01-01'), 15 * D);
 });
 
+// 2026-12-28 (เจ้าของสั่งทาง ข): เปลี่ยนใบลาที่คาบช่วง ทุกท่อนยังหักโควตาตามวันเริ่มของใบเดิม
+function changeOneDay(w, orig, date) {
+  const req = { id: 900, userId: 1, type: 'annual', status: 'pending-md', dateFrom: date, dateTo: date, days: 0,
+    hourlyStart: '08:30', hourlyEnd: '13:30', replacesLeaveId: orig.id };
+  w.leaves.push(req);
+  const ctx = { nextId: a => a.reduce((m, x) => Math.max(m, x.id), 0) + 1,
+    isPublicHoliday: () => false };
+  vm.createContext(ctx);
+  vm.runInContext(['addDaysToDateStr', 'deriveLeaveDaysCount', 'ta_localDateStr', 'applyLeaveChange']
+    .map(n => extractFunction(SERVER_SRC, n)).join('\n'), ctx);
+  assert.strictEqual(ctx.applyLeaveChange(w.leaves, 900, 'MD', '2027-01-09T00:00:00.000Z'), true);
+  req.status = 'approved'; // ของจริงเส้นอนุมัติตั้งสถานะให้
+}
+function both(w) {
+  const S = makeServer(w), C = makeClient(w);
+  return [2026, 2027].map(y => {
+    const c = C.computeLeaveBalance(U, 'annual', 10, y).remMin;
+    const s = S.leaveBalanceRemainingMinutes(w.leaves, U, 'annual', undefined, y === 2026 ? '2026-12-28' : '2027-01-09');
+    return { c, s };
+  });
+}
+[['ใบคาบปีใหม่', '2026-12-28', '2027-01-08', 10, '2027-01-05'],
+  ['ใบคาบวันหมดอายุยอดยกมา', '2026-11-27', '2026-12-04', 6, '2026-12-02']].forEach(([name, from, to, days, date]) => {
+  test(`เปลี่ยนหนึ่งวันใน${name}: ปีเดิมได้คืน 4 ชม. ปีใหม่ไม่ขยับ (ทั้งสองฝั่ง)`, () => {
+    const orig = annual(from, to, days);
+    const w = world({ today: '2027-01-09', leaves: [orig] });
+    const before = both(w);
+    changeOneDay(w, orig, date);
+    const after = both(w);
+    assert.strictEqual(after[0].s - before[0].s, 240);
+    assert.strictEqual(after[0].c - before[0].c, 240);
+    assert.strictEqual(after[1].s, before[1].s);
+    assert.strictEqual(after[1].c, before[1].c);
+  });
+});
+
 console.log(`\n${passed} passed${process.exitCode ? ', some FAILED' : ', 0 failed'}`);

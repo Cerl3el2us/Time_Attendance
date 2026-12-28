@@ -33,7 +33,6 @@ const nextId = a => a.reduce((m, x) => Math.max(m, x.id), 0) + 1;
 const ctx = {};
 vm.createContext(ctx);
 vm.runInContext(PRELUDE + ['deriveLeaveDaysCount', 'addDaysToDateStr', 'hourlyLeaveChargedMinutes', 'leaveMinutesOf',
-  'carryForwardExpiryEnabled', 'carryForwardExpiryDateStr', 'leaveChangeShiftsQuota',
   'leaveChangeError', 'applyLeaveChange'].map(server).join('\n') +
   '\nObject.assign(this, { leaveMinutesOf, leaveChangeError, applyLeaveChange });', ctx);
 
@@ -107,16 +106,39 @@ test('ด่านตรวจคำขอ', () => {
   assert.strictEqual(err([full(), change('2027-01-04', { status: 'rejected' })], req), null);
 });
 
-test('ห้ามเปลี่ยนถ้าทำให้วันลาย้ายไปหักโควตาอีกปี หรือพ้นวันหมดอายุยอดยกมา', () => {
-  const ny = full({ dateFrom: '2026-12-28', dateTo: '2027-01-08', days: 9 });
-  const cf = full({ dateFrom: '2027-03-30', dateTo: '2027-04-05', days: 5 });
-  assert.strictEqual(ctx.leaveChangeError([ny], change('2027-01-05'), '2027-01-09'), 'crosses-quota');
-  assert.strictEqual(ctx.leaveChangeError([ny], change('2026-12-29'), '2027-01-09'), null); // ท่อนหลังยังเริ่มปีเดิม
-  assert.strictEqual(ctx.leaveChangeError([cf], change('2027-03-31'), '2027-04-06'), 'crosses-quota');
-  assert.strictEqual(ctx.leaveChangeError([full({ type: 'sick', dateFrom: '2027-03-30', dateTo: '2027-04-05', days: 5 })], change('2027-03-31', { type: 'sick' }), '2027-04-06'), null);
+test('ใบคาบปีใหม่: เปลี่ยนได้ ทุกท่อนหักโควตาตามวันเริ่มของใบเดิม', () => {
+  const ny = full({ dateFrom: '2026-12-28', dateTo: '2027-01-08', days: 10 });
+  assert.strictEqual(ctx.leaveChangeError([ny], change('2027-01-05'), '2027-01-09'), null);
   const leaves = [{ ...ny }, change('2027-01-05')];
-  assert.strictEqual(apply(leaves), false);
-  assert.strictEqual(leaves[0].days, 9);
+  assert.strictEqual(apply(leaves), true);
+  assert.deepStrictEqual([...new Set(leaves.map(l => l.quotaDate))], ['2026-12-28']);
+  assert.strictEqual(leaves.length, 4);
+});
+test('เปลี่ยนวันแรก แล้วเปลี่ยนท่อนที่เหลืออีกครั้ง ยังหักตามใบแรกสุด', () => {
+  const leaves = [full({ dateFrom: '2026-12-31', dateTo: '2027-01-05', days: 4 }), change('2026-12-31')];
+  apply(leaves);
+  assert.strictEqual(leaves[0].dateFrom, '2027-01-01');
+  assert.strictEqual(leaves[0].quotaDate, '2026-12-31');
+  leaves.push(change('2027-01-04', { id: 9 }));
+  assert.strictEqual(ctx.applyLeaveChange(leaves, 9, 'MD', '2027-01-09T00:00:00.000Z'), true);
+  assert.deepStrictEqual([...new Set(leaves.map(l => l.quotaDate))], ['2026-12-31']);
+});
+test('ทุกจุดคิดยอดลาอ่าน quotaDate ก่อน dateFrom (หลังบ้านและหน้าเว็บ)', () => {
+  const sites = {
+    'attendance-server/backend/server.js': ['earnedDayBlockingLeaves', 'carryForwardForfeitMinutes', 'leaveMinutesOnOrBefore', 'leaveBalanceRemainingMinutes', 'annualLeaveRemainingMinutes'],
+    'attendance/js/app.js': ['earnedDayBlockingLeaves', 'carryForwardForfeitMinutes', 'leaveMinutesOnOrBefore'] };
+  for (const [file, names] of Object.entries(sites)) for (const name of names) {
+    assert.ok(loader(file)(name).includes('quotaDate'), `${file} ${name}`);
+  }
+});
+test('ใบที่ถูกแทนจดว่าใบไหนมาแทน ประวัติจะไม่บอกว่าพนักงานยกเลิกเอง', () => {
+  const one = [full(), change('2027-01-04')];
+  apply(one);
+  assert.strictEqual(one[0].replacedByLeaveId, 2);
+  const many = [full({ dateTo: '2027-01-08', days: 5 }), change('2027-01-06')];
+  apply(many);
+  assert.strictEqual(many.find(l => l.status === 'cancelled').replacedByLeaveId, 2);
+  assert.strictEqual(many[0].replacedByLeaveId, undefined);
 });
 test('ช่วงใหม่ต้องสั้นกว่าทั้งวัน', () => {
   assert.strictEqual(ctx.leaveChangeError([full()], change('2027-01-04', { hourlyStart: '00:00', hourlyEnd: '23:59' }), '2027-01-04'), 'not-hourly');

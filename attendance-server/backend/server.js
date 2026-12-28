@@ -5959,7 +5959,7 @@ function isEarnedDayUsed(creditMin, remainingWithMin, nextCfDropMin, nextRemaini
 function earnedDayBlockingLeaves(leaves, userId, year, shortfallMin, minutesOf) {
   const yStart = `${year}-01-01`, yEnd = `${year}-12-31`;
   const sorted = (leaves || []).filter(l => l && l.userId === userId && l.type === 'annual' &&
-    !isVoidLeaveStatus(l.status) && l.dateFrom >= yStart && l.dateFrom <= yEnd)
+    !isVoidLeaveStatus(l.status) && (l.quotaDate || l.dateFrom) >= yStart && (l.quotaDate || l.dateFrom) <= yEnd)
     .sort((a, b) => String(b.dateFrom).localeCompare(String(a.dateFrom)) || (Number(b.id) || 0) - (Number(a.id) || 0));
   const out = [];
   let covered = 0;
@@ -6581,19 +6581,6 @@ function findOverlappingLeave(leaves, userId, type, dateFrom, dateTo, exceptId, 
 // เดิมถึงวันลาแล้วยกเลิกหรือย่อไม่ได้เลย ใบวันเดียวจึงเสียโควตาทั้งวันแม้มาทำงาน
 // คำขอ = ใบรายชั่วโมงประเภทเดิมที่มี replacesLeaveId · สเปก docs/superpowers/specs/2026-12-28-leave-change-after-work-design.md
 const LEAVE_CHANGE_FROM = '2026-12-28'; // ไม่ถามย้อนใบก่อนวันที่ฟีเจอร์ขึ้นเว็บ
-// ยอดลาคิดทั้งใบตามปี/ช่วงยอดยกมาของ dateFrom -- ถ้าการแยกใบทำให้ท่อนใดย้ายช่วง โควตาจะเพี้ยน จึงไม่รับ
-// (พบตอนรีวิว Opus 2026-12-28)
-function leaveChangeShiftsQuota(orig, d) {
-  const from = orig.dateFrom, to = orig.dateTo || orig.dateFrom;
-  const bucket = x => {
-    const y = x.slice(0, 4);
-    return y + (orig.type === 'annual' && carryForwardExpiryEnabled() && x > carryForwardExpiryDateStr(y) ? 'late' : '');
-  };
-  const starts = [d];
-  const next = addDaysToDateStr(d, 1);
-  if (next <= to && deriveLeaveDaysCount(next, to) > 0) starts.push(next);
-  return starts.some(x => bucket(x) !== bucket(from));
-}
 function leaveChangeError(leaves, req, today) {
   const orig = leaves.find(l => l.id === Number(req.replacesLeaveId));
   if (!orig || orig.userId !== req.userId || orig.type !== req.type || orig.status !== 'approved'
@@ -6605,7 +6592,6 @@ function leaveChangeError(leaves, req, today) {
   if (!req.hourlyStart || !req.hourlyEnd) return 'not-hourly';
   const mins = hourlyLeaveChargedMinutes(req.hourlyStart, req.hourlyEnd);
   if (!(mins > 0 && mins < 480)) return 'not-hourly';
-  if (leaveChangeShiftsQuota(orig, d)) return 'crosses-quota';
   if (leaves.some(l => Number(l.replacesLeaveId) === orig.id && l.dateFrom === d && !isVoidLeaveStatus(l.status))) return 'duplicate';
   return null;
 }
@@ -6615,14 +6601,17 @@ function applyLeaveChange(leaves, changeId, byName, atIso) {
   const orig = req && leaves.find(l => l.id === Number(req.replacesLeaveId));
   if (!orig || orig.userId !== req.userId || orig.type !== req.type || orig.status !== 'approved' || !(Number(orig.days) > 0)) return false;
   const d = req.dateFrom, from = orig.dateFrom, to = orig.dateTo || orig.dateFrom;
-  if (d < from || d > to || leaveChangeShiftsQuota(orig, d)) return false;
+  if (d < from || d > to) return false;
+  // 2026-12-28 (เจ้าของสั่งทาง ข): ทุกท่อนที่ตัดออกมายังหักโควตาตามวันเริ่มของใบเดิม (quotaDate)
+  // ไม่งั้นท่อนหลังของใบคาบปีใหม่/วันหมดอายุยอดยกมาย้ายไปหักรอบใหม่ · จุดคิดยอดทุกจุดอ่าน quotaDate ก่อน dateFrom
+  orig.quotaDate = req.quotaDate = orig.quotaDate || orig.dateFrom;
   const before = { ...orig };
   // ช่วงที่ไม่มีวันทำงานต้องทิ้ง: ใบ days:0 จะถูกอ่านเป็นใบรายชั่วโมง
   const parts = [[from, addDaysToDateStr(d, -1)], [addDaysToDateStr(d, 1), to]]
     .filter(([a, b]) => a <= b && deriveLeaveDaysCount(a, b) > 0);
   const gone = { status: 'cancelled', cancelledAt: atIso, cancelledBy: byName };
   if (!parts.length) {
-    Object.assign(orig, gone, { cancelledWith: req.id });
+    Object.assign(orig, gone, { cancelledWith: req.id, replacedByLeaveId: req.id }); // ประวัติต้องไม่บอกว่าเจ้าตัวยกเลิก
   } else {
     const span = ([a, b]) => ({ dateFrom: a, dateTo: b, days: deriveLeaveDaysCount(a, b) });
     Object.assign(orig, span(parts[0]));
@@ -6632,7 +6621,7 @@ function applyLeaveChange(leaves, changeId, byName, atIso) {
       // คำขอของวันหลังที่ยังรออยู่ต้องชี้ไปท่อนหลัง ไม่งั้นอนุมัติไม่ได้ (พบตอนรีวิว 2026-12-28)
       leaves.forEach(x => { if (x !== req && Number(x.replacesLeaveId) === orig.id && x.dateFrom > d) x.replacesLeaveId = tail.id; });
     }
-    leaves.push({ ...before, ...span([d, d]), ...gone, cancelledWith: orig.id, id: nextId(leaves), serverCreatedAt: atIso });
+    leaves.push({ ...before, ...span([d, d]), ...gone, cancelledWith: orig.id, replacedByLeaveId: req.id, id: nextId(leaves), serverCreatedAt: atIso });
   }
   req.changedFromLeaveId = orig.id;
   delete req.replacesLeaveId;
@@ -6697,7 +6686,7 @@ function carryForwardExpiryDateStr(year) {
 // which contradicted the submission gate (asOf = dateFrom sees no forfeit at all) and could push
 // later balances negative.
 function leaveMinutesOnOrBefore(l, cutoffStr) {
-  if (!l || !l.dateFrom || l.dateFrom > cutoffStr) return 0;
+  if (!l || !l.dateFrom || (l.quotaDate || l.dateFrom) > cutoffStr) return 0;
   return leaveMinutesOf(l);
 }
 // Carry-forward minutes forfeited for `year` as seen on asOfDateStr: 0 until the expiry date has
@@ -6716,7 +6705,7 @@ function carryForwardForfeitMinutes(leaves, user, year, asOfDateStr, includePend
   leaves.filter(l =>
     l.userId === user.id && l.type === 'annual' && l.id !== exceptId &&
     (includePending ? !isVoidLeaveStatus(l.status) : l.status === 'approved') &&
-    l.dateFrom >= yStart && l.dateFrom <= expiry
+    (l.quotaDate || l.dateFrom) >= yStart && (l.quotaDate || l.dateFrom) <= expiry
   ).forEach(l => { usedBeforeMin += leaveMinutesOnOrBefore(l, expiry); });
   return Math.max(0, cfMin - usedBeforeMin);
 }
@@ -6745,7 +6734,7 @@ function leaveBalanceRemainingMinutes(leaves, user, type, exceptId, dateFrom) {
     l.userId === user.id && l.type === type &&
     !isVoidLeaveStatus(l.status) &&
     l.id !== exceptId &&
-    l.dateFrom >= yStart && l.dateFrom <= yEnd
+    (l.quotaDate || l.dateFrom) >= yStart && (l.quotaDate || l.dateFrom) <= yEnd
   ).forEach(l => { usedMin += leaveMinutesOf(l); });
   const openingUsed = Number((readSettings().leaveOpeningUsed || {})[`${year}_${user.id}_${type}`]) || 0;
   usedMin += openingUsed * 8 * 60;
@@ -7810,7 +7799,10 @@ app.post('/api/leaves', withLeavesLock((req, res) => {
     // below -- without this the snapshotted carry-forward keeps counting a day the employee got back.
     if (excusedReturns.some(r => r.type === 'annual') && targetUser) {
       try {
-        refreshSnapshottedCarryForward(leaves, targetUser, leave.dateFrom);
+        // 2026-12-28 (รีวิว Opus): รีเฟรชตามปีที่ใบที่คืนหักโควตา ไม่ใช่วันของใบยกเว้น (ใบ ธ.ค. ถูกคืนด้วยใบ ม.ค.)
+        const days = excusedReturns.filter(r => r.type === 'annual').map(r => r.quotaDate || r.dateFrom);
+        [...new Map(days.map(d => [d.slice(0, 4), d])).values()]
+          .forEach(d => refreshSnapshottedCarryForward(leaves, targetUser, d));
       } catch (e) {
         console.error('[LEAVE] carry-forward refresh after excused return failed', e && e.message);
       }
@@ -7953,7 +7945,7 @@ app.put('/api/leaves/:id', withLeavesLock((req, res) => {
       // (annualLeaveRemainingMinutes), so rejecting it must give the days back to the snapshot.
       if (((newStatus === 'approved' && touchesAnnualPool) || (newStatus === 'rejected' && leave.type === 'annual')) && ownerUser) {
         try {
-          refreshSnapshottedCarryForward(leaves, ownerUser, leave.dateFrom);
+          refreshSnapshottedCarryForward(leaves, ownerUser, leaves[idx].quotaDate || leave.dateFrom);
         } catch (e) {
           console.error('[LEAVE] carry-forward refresh after approval failed', e && e.message);
         }
@@ -8731,7 +8723,7 @@ function annualLeaveRemainingMinutes(leaves, user, year, cf) {
   let usedMin = 0;
   leaves.filter(l =>
     l.userId === user.id && l.type === 'annual' && isYearEndCountedLeaveStatus(l.status) &&
-    l.dateFrom >= yStart && l.dateFrom <= yEnd
+    (l.quotaDate || l.dateFrom) >= yStart && (l.quotaDate || l.dateFrom) <= yEnd
   ).forEach(l => { usedMin += leaveMinutesOf(l); });
   const openingUsed = Number((readSettings().leaveOpeningUsed || {})[`${year}_${user.id}_annual`]) || 0;
   usedMin += openingUsed * 8 * 60;
@@ -9081,7 +9073,7 @@ function applyReturnShorten() {
     broadcastLeaveUpdated(l);
     const user = users.find(u => u.id == l.userId);
     if (l.type !== 'annual' || !user) return;
-    try { refreshSnapshottedCarryForward(leaves, user, l.dateFrom); }
+    try { refreshSnapshottedCarryForward(leaves, user, l.quotaDate || l.dateFrom); }
     catch (e) { console.error('[LEAVE] carry-forward refresh after early return failed', e && e.message); }
   });
 }
@@ -9128,7 +9120,7 @@ function applySickExtensions() {
     }
     // โควตาคิดหลังใบที่เพิ่งต่อไปในรอบเดียวกัน (แก้ leaves ทีละใบ) · คำขอที่รออนุมัตินับเป็นใช้แล้ว ถ้าถูกปฏิเสธรอบถัดไปต่อเพิ่มเอง
     const user = users.find(u => u.id == l.userId);
-    const end = quotaExtendEnd(l.hourlyStart, l.hourlyEnd, leaveBalanceRemainingMinutes(leaves, user, l.type, undefined, l.dateFrom));
+    const end = quotaExtendEnd(l.hourlyStart, l.hourlyEnd, leaveBalanceRemainingMinutes(leaves, user, l.type, undefined, l.quotaDate || l.dateFrom));
     if (!!l.quotaShort !== (end !== '17:30')) { l.quotaShort = end !== '17:30'; dirty = true; }
     if (end !== l.hourlyEnd) {
       l.autoExtended = l.autoExtended || { fromEnd: l.hourlyEnd, at: new Date().toISOString() };
@@ -9684,7 +9676,7 @@ app.delete('/api/leaves/:id', withLeavesLock((req, res) => {
     // hard-delete must give the days back to an already-snapshotted carry-forward.
     if ((approvedLeaveCancel && cancelTouchesAnnualPool) || (!softCancel && leave.type === 'annual')) {
       try {
-        refreshSnapshottedCarryForward(leaves, live, leave.dateFrom);
+        refreshSnapshottedCarryForward(leaves, live, leave.quotaDate || leave.dateFrom);
       } catch (e) {
         console.error('[LEAVE] carry-forward refresh after cancel failed', e && e.message);
       }
@@ -10291,7 +10283,7 @@ app.post('/api/leaves/:id/shorten', withLeavesLock((req, res) => {
     // cancel and revoke routes refresh it. sick/business never enter the annual pool.
     if (leave.type === 'annual') {
       try {
-        refreshSnapshottedCarryForward(leaves, live, leave.dateFrom);
+        refreshSnapshottedCarryForward(leaves, live, leave.quotaDate || leave.dateFrom);
       } catch (e) {
         console.error('[LEAVE] carry-forward refresh after shorten failed', e && e.message);
       }

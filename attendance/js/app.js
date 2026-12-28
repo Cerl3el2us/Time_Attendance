@@ -70,7 +70,7 @@
 // is already bumped on every deploy that touches the front-end -- so this is the deploy round,
 // not a semantic version. The old code set a hardcoded 'v1.0.0' into `.sidebar-footer > div`,
 // an element that does not exist in index.html, so no version was ever actually displayed.
-const APP_BUILD = 272;
+const APP_BUILD = 274;
 function renderBuildLabel() {
   const el = document.getElementById('sidebar-build');
   if (el) el.textContent = 'Build ' + APP_BUILD;
@@ -2874,6 +2874,10 @@ function withdrawnLeaveNoteHtml(l) {
   if (!l || !isWithdrawnLeaveStatus(l.status)) return '';
   const who = escapeHtml((l.status === 'cancelled' ? l.cancelledBy : l.revokedBy) || '—');
   const when = escapeHtml(_fmtDtStr(l.status === 'cancelled' ? l.cancelledAt : l.revokedAt));
+  // 2026-12-28: ใบที่ถูกแทนด้วยลารายชั่วโมง ไม่ใช่การยกเลิกของเจ้าตัว
+  if (l.replacedByLeaveId) {
+    return currentLang === 'ja' ? `${who} が ${when} に時間休へ変更を承認` : L(`Changed to hourly leave, approved by ${who} at ${when}`, `เปลี่ยนเป็นลารายชั่วโมง อนุมัติโดย ${who} เมื่อ ${when}`);
+  }
   if (l.status === 'cancelled') {
     return currentLang === 'ja' ? `${who} が ${when} に取り消し` : L(`Cancelled by ${who} at ${when}`, `ยกเลิกโดย ${who} เมื่อ ${when}`);
   }
@@ -5241,7 +5245,7 @@ function isEarnedDayUsed(creditMin, remainingWithMin, nextCfDropMin, nextRemaini
 function earnedDayBlockingLeaves(leaves, userId, year, shortfallMin, minutesOf) {
   const yStart = `${year}-01-01`, yEnd = `${year}-12-31`;
   const sorted = (leaves || []).filter(l => l && l.userId === userId && l.type === 'annual' &&
-    !isVoidLeaveStatus(l.status) && l.dateFrom >= yStart && l.dateFrom <= yEnd)
+    !isVoidLeaveStatus(l.status) && (l.quotaDate || l.dateFrom) >= yStart && (l.quotaDate || l.dateFrom) <= yEnd)
     .sort((a, b) => String(b.dateFrom).localeCompare(String(a.dateFrom)) || (Number(b.id) || 0) - (Number(a.id) || 0));
   const out = [];
   let covered = 0;
@@ -5277,7 +5281,7 @@ function annualGateRemainingMinutes(u, asOf) {
   let usedMin = getOpeningUsedDays(year, u.id, 'annual') * 480;
   DATA_LEAVES.filter(l =>
     l.userId === u.id && l.type === 'annual' && !isVoidLeaveStatus(l.status) &&
-    l.dateFrom >= yStart && l.dateFrom <= yEnd
+    (l.quotaDate || l.dateFrom) >= yStart && (l.quotaDate || l.dateFrom) <= yEnd
   ).forEach(l => { usedMin += leaveRecordMinutes(l); });
   return totalMin - usedMin - carryForwardForfeitMinutes(u, year, asOf, true);
 }
@@ -5298,7 +5302,7 @@ function annualLeaveRemainingMinutes(u, year) {
   let usedMin = 0;
   DATA_LEAVES.filter(l =>
     l.userId === u.id && l.type === 'annual' && isYearEndCountedLeaveStatus(l.status) &&
-    l.dateFrom >= yStart && l.dateFrom <= yEnd
+    (l.quotaDate || l.dateFrom) >= yStart && (l.quotaDate || l.dateFrom) <= yEnd
   ).forEach(l => { usedMin += leaveRecordMinutes(l); });
   usedMin += getOpeningUsedDays(year, u.id, 'annual') * 8 * 60;
   const forfeitMin = carryForwardForfeitMinutes(u, year, `${year + 1}-01-01`, true);
@@ -5512,7 +5516,7 @@ function carryForwardExpiryDateStr(year) {
 // which contradicted the submission gate (asOf = dateFrom sees no forfeit at all) and could push
 // later balances negative.
 function leaveMinutesOnOrBefore(l, cutoffStr) {
-  if (!l || !l.dateFrom || l.dateFrom > cutoffStr) return 0;
+  if (!l || !l.dateFrom || (l.quotaDate || l.dateFrom) > cutoffStr) return 0;
   return leaveRecordMinutes(l);
 }
 // Carry-forward minutes forfeited for `year` as seen on asOfDateStr: 0 until the expiry date has
@@ -5529,7 +5533,7 @@ function carryForwardForfeitMinutes(u, year, asOfDateStr, includePending, except
   DATA_LEAVES.filter(l =>
     l.userId === u.id && l.type === 'annual' && l.id !== exceptId &&
     (includePending ? !isVoidLeaveStatus(l.status) : l.status === 'approved') &&
-    l.dateFrom >= yStart && l.dateFrom <= expiry
+    (l.quotaDate || l.dateFrom) >= yStart && (l.quotaDate || l.dateFrom) <= expiry
   ).forEach(l => { usedBeforeMin += leaveMinutesOnOrBefore(l, expiry); });
   return Math.max(0, cfMin - usedBeforeMin);
 }
@@ -5564,7 +5568,7 @@ function computeLeaveBalance(u, type, baseMax, year) {
   // 2026-09-24: leaveRecordMinutes() is the one hourly-aware (lunch-excluding) minutes helper.
   DATA_LEAVES.filter(l =>
     l.userId === u.id && l.type === type && l.status === 'approved' &&
-    l.dateFrom >= yStart && l.dateFrom <= yEnd
+    (l.quotaDate || l.dateFrom) >= yStart && (l.quotaDate || l.dateFrom) <= yEnd
   ).forEach(l => { usedMin += leaveRecordMinutes(l); });
   usedMin += openingUsedDays * 8 * 60;
   const lateDeduct = type === 'annual' ? computeLateDeductMinutes(u.id, year) : { count: 0, deductMin: 0 };
@@ -5593,7 +5597,7 @@ function pendingLeaveMinutes(userId, type, year, exceptId) {
       l.userId === userId && l.type === type &&
       l.status !== 'approved' && !isVoidLeaveStatus(l.status) &&
       l.id !== exceptId &&
-      l.dateFrom >= yStart && l.dateFrom <= yEnd)
+      (l.quotaDate || l.dateFrom) >= yStart && (l.quotaDate || l.dateFrom) <= yEnd)
     .reduce((sum, l) => sum + leaveRecordMinutes(l), 0);
 }
 
@@ -16098,7 +16102,7 @@ function showLeaveSummaryDetail(userId) {
     l.userId === u.id &&
     ['annual', 'sick', 'business'].includes(l.type) &&
     l.status === 'approved' &&
-    l.dateFrom >= yStart && l.dateFrom <= yEnd
+    (l.quotaDate || l.dateFrom) >= yStart && (l.quotaDate || l.dateFrom) <= yEnd
   ).sort((a, b) => (a.dateFrom || '').localeCompare(b.dateFrom || '') || (a.id || 0) - (b.id || 0));
 
   if (title) {
@@ -17807,7 +17811,7 @@ function voidActionAt(l) {
   return (l && (l.status === 'cancelled' ? l.cancelledAt : l.revokedAt)) || '';
 }
 function voidParentId(l) {
-  return l && (l.status === 'revoked' ? l.revokedWith : l.cancelledWith);
+  return l && !l.replacedByLeaveId ? (l.status === 'revoked' ? l.revokedWith : l.cancelledWith) : null;
 }
 // Pure. Withdrawn records overlapping [startStr, endStr] as groups { record, with: [...] }: a record
 // revoked / cancelled together with another one in the list is nested under it.
@@ -17850,7 +17854,9 @@ function voidRecordLineHtml(l, isChild) {
   const dates = notifDateRange(l.dateFrom, l.dateTo || l.dateFrom);
   const amount = voidRecordAmountText(l);
   const cancelled = l.status === 'cancelled';
-  const statusText = cancelled
+  const statusText = l.replacedByLeaveId
+    ? (currentLang === 'ja' ? '時間休へ変更' : L('Changed to hourly leave', 'เปลี่ยนเป็นลารายชั่วโมง'))
+    : cancelled
     ? (currentLang === 'ja' ? '本人が取消' : L('Cancelled by the employee', 'พนักงานยกเลิกเอง'))
     : (currentLang === 'ja' ? '承認取消' : L('Approval revoked', 'เพิกถอนการอนุมัติ'));
   const who = (cancelled ? l.cancelledBy : l.revokedBy) || '—';
@@ -19249,6 +19255,11 @@ async function approveMockLeaveInternal(id) {
   }
   if (!data.success) throw new Error(data.message);
   Object.assign(l, data.leave);
+  if (data.leave.changedFromLeaveId) {
+    delete l.replacesLeaveId;
+    await loadLeavesFromBackend();
+    await loadSettingsFromBackend();
+  }
   // Clear Old Attachments: the actual file deletion only happens once MD's approval lands —
   // a Manager/Accounting-submitted request never touches disk until this point.
   // SECURITY FIX 2026-08-13 (Opus audit, C-1): was `{leaveIds: l.targetIds || []}` -- passed the
@@ -21109,7 +21120,7 @@ async function submitLeave() {
       l.userId === u.id && l.type === type &&
       !isVoidLeaveStatus(l.status) &&
       l.id !== editingLeaveId &&
-      l.dateFrom >= yStart && l.dateFrom <= yEnd
+      (l.quotaDate || l.dateFrom) >= yStart && (l.quotaDate || l.dateFrom) <= yEnd
     );
     let usedMin = 0;
     committedLeaves.forEach(l => { usedMin += leaveRecordMinutes(l); });
@@ -24614,9 +24625,7 @@ async function confirmLeaveChange() {
         hourlyStart: document.getElementById('leave-change-start').value, hourlyEnd: document.getElementById('leave-change-end').value,
         replacesLeaveId: l.id }) });
     const data = await r.json();
-    if (!data.success) throw new Error(data.code !== 'leave-change-crosses-quota' ? (data.message || 'failed')
-      : currentLang === 'ja' ? 'この休暇は年度または繰越期限をまたぐため、ここでは変更できません。経理に連絡してください'
-      : L('This leave spans a new year or the carry-forward expiry, so it cannot be changed here. Please contact Accounting.', 'ใบลานี้คาบปีใหม่หรือคาบวันหมดอายุยอดยกมา เปลี่ยนในระบบไม่ได้ กรุณาติดต่อบัญชี'));
+    if (!data.success) throw new Error(data.message || 'failed');
   } catch (e) {
     btn.disabled = false;
     showToast(L('❌ Could not send the request: ', '❌ ส่งคำขอไม่สำเร็จ: ') + e.message, 'danger');
@@ -24835,6 +24844,7 @@ function shortenedLeaveNetNoteHtml(l) {
   // revoke -- and `shortenedAt` survives that. Without this the struck-through row would still
   // announce "actually taken: 2 days" for a leave that in the end was not taken at all.
   if (isWithdrawnLeaveStatus(l.status)) return '';
+  if ((typeof DATA_LEAVES !== 'undefined' ? DATA_LEAVES : []).some(x => x && x.changedFromLeaveId === l.id)) return '';
   const takenMin = leaveRecordMinutes(l);
   const givenBackMin = (typeof DATA_LEAVES !== 'undefined' ? DATA_LEAVES : [])
     .filter(x => x && x.status === 'cancelled' && x.cancelledWith === l.id)
@@ -27247,11 +27257,13 @@ function initHikvisionLive() {
       }
       // 2026-12-25: ระบบต่อ/คืนใบเอง -- โหลดใหม่ทั้งชุด เพราะข้อความสดไม่ส่ง quotaShort ที่ใช้คิดชั่วโมงขาด
       if (data.type === 'LEAVE_REFRESH') {
-        loadLeavesFromBackend().then(() => {
+        Promise.all([loadLeavesFromBackend(), loadSettingsFromBackend()]).then(() => {
           updateMyRequestsBadge(); updateApprovalBadge();
           renderDashboard();
           if (currentPage === 'leave') renderLeaveHistory();
           if (currentPage === 'my-requests') renderMyRequests();
+          if (currentPage === 'approval') renderApprovals();
+          if (currentPage === 'leave-summary') renderLeaveSummary();
           if (currentPage === 'attendance') renderAttendanceTable();
           if (currentPage === 'payslip') renderPayslip();
           if (currentPage === 'finalize') renderFinalize();
