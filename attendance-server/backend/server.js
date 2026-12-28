@@ -6595,6 +6595,41 @@ function leaveChangeError(leaves, req, today) {
   if (leaves.some(l => Number(l.replacesLeaveId) === orig.id && l.dateFrom === d && !isVoidLeaveStatus(l.status))) return 'duplicate';
   return null;
 }
+// 2026-12-28 (เจ้าของสั่ง): กันพนักงานกรอกเวลากลับก่อนความจริง -- ของเดิมดูแค่ช่วงเวลา ไม่เทียบสแกนเลย
+// ลาเช้าของคนมาสาย: floor = ชั่วโมงเต็มสุดท้ายที่จบไม่เกินเวลามาถึง · ceil = ตัวถัดไป
+// เจ้าตัวเลือกได้สองแบบ (floor = มาสายไม่ถึง 1 ชม. บันทึกเป็นมาสายปกติ)
+// DUAL-SYNC สามฟังก์ชันนี้กับ app.js ทุกตัวอักษร · ยาม: tests/leave-change-arrival.test.js
+function leaveChangeMorningEnds(arrivalMin) {
+  const p2 = n => String(n).padStart(2, '0');
+  const s = wholeHourLeaveDayStartMin();
+  const start = `${p2(Math.floor(s / 60))}:${p2(s % 60)}`;
+  let floor = null, ceil = null;
+  for (let h = 1; h <= WHOLE_HOUR_LEAVE_MAX_HOURS; h++) {
+    const end = hourlyLeaveEndFromHours(start, h);
+    if (!end) break;
+    if (parseHHMMToMins(end) <= arrivalMin) floor = end;
+    else { ceil = end; break; }
+  }
+  return { floor, ceil };
+}
+// ใบแก้เวลาเข้าที่อนุมัติแล้วชนะสแกนจริง · มีแค่สแกนเย็น = ถือว่ามาถึงตอนนั้น (ต้องยื่นแก้เวลาก่อน)
+function leaveChangeSeen(rec, fixedIn, fixedOut) {
+  const r = rec || {};
+  const times = [fixedIn || r.checkIn, ...(fixedIn ? [] : r.doorScans || []), fixedOut || r.checkOut]
+    .map(lateNightCheckoutMins).filter(Number.isFinite);
+  return { hasRecord: times.length > 0, arrivalMin: times.length ? Math.min(...times) : null };
+}
+// ลาบ่ายไม่ต้องมีสแกนออก (เจ้าของ: หักตามเวลาที่กรอก ขอแค่วันนั้นมีสแกนสักครั้ง) · ชั่วโมงเต็มเสมอ แม้ก่อน 2027
+function leaveChangeTimeError(hourlyStart, hourlyEnd, hasRecord, arrivalMin) {
+  if (!hasRecord) return 'no-scan';
+  const code = wholeHourLeaveError(hourlyStart, hourlyEnd);
+  if (code) return code;
+  if (arrivalMin != null && parseHHMMToMins(hourlyStart) <= wholeHourLeaveDayStartMin()) {
+    const { floor } = leaveChangeMorningEnds(arrivalMin);
+    if (floor && parseHHMMToMins(hourlyEnd) < parseHHMMToMins(floor)) return 'before-arrival';
+  }
+  return null;
+}
 // ตัดวันนั้นออกจากใบเดิม (แก้อาร์เรย์ในที่) · false = ใบเดิมถูกยกเลิก/เปลี่ยนไปแล้ว ไม่แตะอะไร
 function applyLeaveChange(leaves, changeId, byName, atIso) {
   const req = leaves.find(l => l.id === changeId);
@@ -7579,6 +7614,16 @@ app.post('/api/leaves', withLeavesLock((req, res) => {
       const code = leaveChangeError(leaves, { userId, type, dateFrom: body.dateFrom, dateTo: body.dateTo,
         hourlyStart: body.hourlyStart, hourlyEnd: body.hourlyEnd, replacesLeaveId: body.replacesLeaveId }, bangkokDateStr());
       if (code) return res.status(400).json({ success:false, code: 'leave-change-' + code, message: 'This leave cannot be changed (' + code + ')' });
+      // 2026-12-28 (เจ้าของสั่ง): ต้องมีสแกน/เช็กอิน + ชั่วโมงเต็ม + ลาเช้าไม่สายเกิน -- ดู leaveChangeTimeError()
+      const scanUsers = readUsers();
+      if (scanUsers === null) return res.status(503).json({ success:false, message:'Service temporarily unavailable' });
+      const scanUser = scanUsers.find(u => u.id === userId);
+      const scanDay = new Date(body.dateFrom + 'T12:00:00');
+      const fixed = field => (leaves.find(l => l.userId === userId && l.status === 'approved' && l.type === 'time-correction'
+        && l.correctionField === field && l.dateFrom === body.dateFrom) || {}).correctedTime;
+      const seen = leaveChangeSeen(scanUser && buildAttendanceLogForUser(scanUser, scanDay, scanDay)[body.dateFrom], fixed('checkIn'), fixed('checkOut'));
+      const timeCode = leaveChangeTimeError(body.hourlyStart, body.hourlyEnd, seen.hasRecord, seen.arrivalMin);
+      if (timeCode) return res.status(400).json({ success:false, code: 'leave-change-' + timeCode, message: 'This leave cannot be changed (' + timeCode + ')' });
       if (mdApprovedPeriodInRange(body.dateFrom, body.dateFrom, userId)) {
         return res.status(409).json({ success:false, code:'period-frozen', message:'Payroll for this period has already been approved by the Managing Director' });
       }
