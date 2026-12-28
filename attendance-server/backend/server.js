@@ -12085,7 +12085,9 @@ function midLeaveReturnLate(dayLeaves, stdStartMin, checkIn, doorScans, returnTi
       || (first < STD_END_MIN && chains.some(x => x !== c && x.s <= stdStartMin + HALFDAY_TOL_MIN)))) return;
     const due = e >= LUNCH_START_MIN && e <= LUNCH_END_MIN ? LUNCH_END_MIN : e;
     // สแกนประตูใช้กติกา 30 นาทีก่อนลาจบ · เวลากลับที่อนุมัติแล้วคือการกลับเสมอ
-    const scan = passes.find(p => p >= (!morning && prior ? returnFromMin(s, e) : s));
+    // 2026-12-28 (เจ้าของสั่งแก้): คนที่มาก่อนใบลาเช้า สแกนตั้งแต่ 30 นาทีก่อนเลิกงานคือสแกนออก ไม่ใช่กลับจากลา
+    // ของเดิมมา 08:20 ออก 17:35 ลา 08:30-10:30 ขึ้นสาย 360 นาที ส่วนคนไม่สแกนออกกลับไม่สาย
+    const scan = passes.find(p => p >= (!morning && prior ? returnFromMin(s, e) : s) && !(morning && p >= STD_END_MIN - 30));
     const fixed = (returnTimes || []).map(toMin).sort((a, b) => a - b).find(p => p >= s);
     const back = fixed !== undefined && !(scan < fixed) ? fixed : scan;
     if (back > due) away.push([e, Math.min(back, STD_END_MIN)]);

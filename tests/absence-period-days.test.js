@@ -393,7 +393,7 @@ for (const side of ['server', 'client']) {
     const r = day(l(), scans('08:20', '14:00', '17:35'));
     assert.strictEqual(r.status, 'late'); if (side === 'client') assert.strictEqual(r.__lateMin, 60);
     const r2 = day(l(), scans('08:20', '17:35'));
-    assert.strictEqual(r2.status, 'late'); if (side === 'client') assert.strictEqual(r2.__lateMin, 270);
+    assert.strictEqual(r2.status, 'present'); // 2026-12-28 เจ้าของ: 17:35 คือสแกนออก ไม่ใช่กลับจากลา
     assert.strictEqual(day(l(), scans('08:20', '12:55', '17:35')).status, 'present');
   });
   test(`${label}: นาทีสายไม่นับชั่วโมงที่มีใบลาอื่นครอบ และไม่นับซ้ำ`, () => {
@@ -600,6 +600,19 @@ for (const side of ['server', 'client']) {
     const r = day([mk('13:30', '17:30')], { firstScanAfterCutoff: '14:00', checkOut: '14:00', doorScans: ['14:00'], status: 'not-clocked-in' });
     assert.strictEqual(r.absentMinutes, 240);
   });
+}
+
+// ===== 2026-12-28 (เจ้าของสั่งแก้): มาก่อนลาเช้าแล้วสแกนออกตอนเย็น ต้องไม่กลายเป็นกลับจากลาสาย =====
+for (const side of ['server', 'client']) {
+  for (const [type, end] of [['annual', '10:30'], ['annual', '13:30'], ['sick', '10:30']]) {
+    test(`${side} สแกนออกเย็น: ${type} 08:30-${end} มา 08:20 ออก 17:00/17:35 => ไม่สาย`, () => {
+      for (const out of ['17:00', '17:35']) {
+        const l = [{ id: nextId++, userId: 7, type, status: 'approved', dateFrom: MON, dateTo: MON, days: 0, hourlyStart: '08:30', hourlyEnd: end }];
+        const r = run(side, { user: U(), leaves: l, att: { [MON]: { checkIn: '08:20', lastScan: out, checkOut: out, doorScans: ['08:20', out], status: 'present' } } }, MON);
+        assert.strictEqual(r.status, 'present', out);
+      }
+    });
+  }
 }
 
 console.log(`\n${passed} passed`);
