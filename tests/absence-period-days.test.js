@@ -588,4 +588,18 @@ for (const side of ['server', 'client']) {
   }
 }
 
+// ===== เจ้าของตัดสิน 2026-12-28: มาสายแล้วลาเฉพาะบ่ายได้ เช้าบันทึกตามจริง =====
+for (const side of ['server', 'client']) {
+  const mk = (from, to) => ({ id: nextId++, userId: 7, type: 'annual', status: 'approved', dateFrom: MON, dateTo: MON, days: 0, hourlyStart: from, hourlyEnd: to });
+  const day = (leaves, rec) => run(side, { user: U(), leaves, att: { [MON]: rec } }, MON);
+  test(`${side} 2026-12-28: มา 11:40 ลา 13:30-17:30 => สาย ไม่ขาด`, () => {
+    const r = day([mk('13:30', '17:30')], { checkIn: '11:40', doorScans: ['11:40'], status: 'late' });
+    assert.strictEqual(r.status, 'late'); assert.strictEqual(r.absentMinutes, 0);
+  });
+  test(`${side} 2026-12-28: มา 14:00 ลา 13:30-17:30 => ช่วงเช้าขาด 4 ชม.`, () => {
+    const r = day([mk('13:30', '17:30')], { firstScanAfterCutoff: '14:00', checkOut: '14:00', doorScans: ['14:00'], status: 'not-clocked-in' });
+    assert.strictEqual(r.absentMinutes, 240);
+  });
+}
+
 console.log(`\n${passed} passed`);

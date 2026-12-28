@@ -70,7 +70,7 @@
 // is already bumped on every deploy that touches the front-end -- so this is the deploy round,
 // not a semantic version. The old code set a hardcoded 'v1.0.0' into `.sidebar-footer > div`,
 // an element that does not exist in index.html, so no version was ever actually displayed.
-const APP_BUILD = 278;
+const APP_BUILD = 279;
 function renderBuildLabel() {
   const el = document.getElementById('sidebar-build');
   if (el) el.textContent = 'Build ' + APP_BUILD;
@@ -24630,12 +24630,11 @@ function leaveChangeTimeError(hourlyStart, hourlyEnd, hasRecord, arrivalMin) {
   if (!hasRecord) return 'no-scan';
   const code = wholeHourLeaveError(hourlyStart, hourlyEnd);
   if (code) return code;
-  // รีวิว Opus: มาถึงช้าตั้งแต่ 1 ชม. ใบลาต้องเริ่มตอนเข้างาน -- ไม่งั้นลา 09:00-10:00 หรือ 16:30-17:30 หลบกติกาได้
+  // 2026-12-28 (เจ้าของตัดสิน): มาสายก็เป็นสาย ลาช่วงเช้าเพิ่มหรือไม่ก็ได้ -- เลิกบังคับให้ใบเริ่มตอนเข้างาน
+  // (ของเดิมมาช้าแล้วลาเฉพาะบ่ายไม่ได้) · ใบที่เริ่มตอนเข้างานยังห้ามจบก่อนมาถึงตั้งแต่ 1 ชม.
   const { floor } = arrivalMin != null ? leaveChangeMorningEnds(arrivalMin) : {};
-  if (floor) {
-    if (parseHHMMToMins(hourlyStart) > wholeHourLeaveDayStartMin()) return 'must-start-morning';
-    if (parseHHMMToMins(hourlyEnd) < parseHHMMToMins(floor)) return 'before-arrival';
-  }
+  if (floor && parseHHMMToMins(hourlyStart) <= wholeHourLeaveDayStartMin()
+    && parseHHMMToMins(hourlyEnd) < parseHHMMToMins(floor)) return 'before-arrival';
   return null;
 }
 function leaveChangeSeenFor(uid, date) {
@@ -24664,9 +24663,6 @@ function leaveChangeErrorText(code) {
   if (code === 'before-arrival') return currentLang === 'ja'
     ? '休暇の終了時刻が出社時刻より1時間以上前です。打刻が誤りなら時間修正を申請してください'
     : L('The leave ends an hour or more before you arrived. If the scan is wrong, submit a time correction.', 'เวลาจบลาก่อนเวลาที่มาถึงตั้งแต่ 1 ชม. ขึ้นไป ถ้าสแกนผิดให้ยื่นแก้เวลา');
-  if (code === 'must-start-morning') return currentLang === 'ja'
-    ? '出社が1時間以上遅いため、休暇は始業時刻からにしてください。打刻が誤りなら時間修正を申請してください'
-    : L('You arrived an hour or more late, so the leave must start at the start of the day. If the scan is wrong, submit a time correction.', 'คุณมาถึงช้าตั้งแต่ 1 ชม. ใบลาต้องเริ่มตั้งแต่เวลาเข้างาน ถ้าสแกนผิดให้ยื่นแก้เวลา');
   return wholeHourLeaveErrorText(code);
 }
 // ปุ่มลัดของคนมาสาย: ลาถึงก่อนเวลามาถึง (บันทึกมาสาย) หรือถัดไป (ไม่สาย)
@@ -24685,6 +24681,18 @@ function setLeaveChangeEnd(end) {
   document.getElementById('leave-change-end').value = end;
   updateLeaveChangePreview();
 }
+// 2026-12-28 (เจ้าของ): ลาเฉพาะบ่ายทั้งที่มาช้า ยื่นได้ แต่ต้องบอกก่อนยืนยันว่าช่วงเช้าจะบันทึกเป็นอะไร
+function leaveChangeMorningNoteHtml(hourlyStart, arrivalMin) {
+  const day = wholeHourLeaveDayStartMin();
+  if (arrivalMin == null || arrivalMin <= day || parseHHMMToMins(hourlyStart) < LUNCH_START_MIN) return '';
+  const late = fmtHM(lateAfterLeaveMin(day, arrivalMin));
+  const msg = arrivalMin >= LUNCH_END_MIN
+    ? (currentLang === 'ja' ? '出社前の休暇でカバーされていない時間は欠勤になります。避けたい場合は承認後に午前の休暇を追加申請してください。'
+      : L('The time before you arrived that no leave covers is absent. To avoid this, file an extra morning leave after approval.', 'ช่วงก่อนมาถึงที่ไม่มีใบลาจะนับเป็นขาดงาน ถ้าไม่อยากให้ขาด ให้ยื่นลาช่วงเช้าเพิ่มหลังใบนี้อนุมัติ'))
+    : (currentLang === 'ja' ? `午前は遅刻（${late}）として記録されます。避けたい場合は承認後に午前の休暇を追加申請してください。`
+      : L(`The morning is recorded as late (${late}). To avoid this, file an extra morning leave after approval.`, `ช่วงเช้าจะบันทึกเป็นมาสาย ${late} ถ้าไม่อยากสาย ให้ยื่นลาช่วงเช้าเพิ่มหลังใบนี้อนุมัติ`));
+  return `<span style="color:#dc2626">${escapeHtml(msg)}</span><br>`;
+}
 function updateLeaveChangePreview() {
   const d = document.getElementById('leave-change-date').value;
   const s = document.getElementById('leave-change-start').value, e = document.getElementById('leave-change-end').value;
@@ -24695,7 +24703,7 @@ function updateLeaveChangePreview() {
   document.getElementById('leave-change-preview').innerHTML =
     `${L('Scan that day', 'สแกนวันนั้น')}: <strong>${escapeHtml(leaveChangeScanText(currentUser.id, d))}</strong><br>` +
     (code ? `<span style="color:#dc2626">${escapeHtml(leaveChangeErrorText(code))}</span>`
-      : `${L('Leave charged', 'หักลา')}: <strong>${fmtHM(min)}</strong> · ${L('returned', 'คืน')}: <strong>${fmtHM(8 * 60 - min)}</strong><br>` +
+      : `${leaveChangeMorningNoteHtml(s, seen.arrivalMin)}${L('Leave charged', 'หักลา')}: <strong>${fmtHM(min)}</strong> · ${L('returned', 'คืน')}: <strong>${fmtHM(8 * 60 - min)}</strong><br>` +
         `<span style="color:#b45309">${L('After approval the day follows hourly-leave rules: arriving after the leave ends counts as late. For annual leave you need a scan from 30 minutes before it ends, or the rest of the day is absent.', 'หลังอนุมัติ วันนั้นใช้กติกาลารายชั่วโมง: เข้างานหลังช่วงลาจบนับเป็นสาย · ลาพักร้อนต้องมีสแกนตั้งแต่ 30 นาทีก่อนลาจบ ไม่งั้นเวลาที่เหลือนับเป็นขาดงาน')}</span>`) +
     leaveChangeArrivalChoicesHtml(seen.arrivalMin);
 }
@@ -28549,7 +28557,7 @@ function _faqHowToItems() {
         _faq('Available for Annual, Sick and Business full-day leave, on or after the leave day (from 28 Dec 2026), until that pay period is closed (locked, tax-confirmed or approved).', 'ใช้ได้กับลาพักร้อน ลาป่วย ลากิจ แบบเต็มวัน ตั้งแต่วันที่ลาเป็นต้นไป (เริ่ม 28 ธ.ค. 2026) จนกว่ารอบเงินเดือนนั้นจะปิด (ล็อก ยืนยันภาษี หรืออนุมัติ)', '年次・病気・私用の全日休暇が対象です。休暇日以降（2026年12月28日から）、その給与期間が締められる（ロック・税確定・承認）まで利用できます。'),
         _faq('You need at least one door scan or check-in on that day. If there is none, submit a time correction and wait until it is approved.', 'วันนั้นต้องมีสแกนประตูหรือเช็กอินอย่างน้อยหนึ่งครั้ง ถ้าไม่มี ให้ยื่นแก้เวลาและรออนุมัติก่อน', 'その日に打刻が1回以上必要です。ない場合は時刻修正を申請し、承認後に行ってください。'),
         _faq('Whole hours only (lunch 12:00–13:00 not counted). Morning half 08:30–13:30, afternoon half 13:30–17:30.', 'ลาเป็นชั่วโมงเต็มเท่านั้น (ไม่นับพักเที่ยง 12:00–13:00) ครึ่งเช้า 08:30–13:30 ครึ่งบ่าย 13:30–17:30', '1時間単位のみです（昼休み12:00〜13:00は含みません）。午前半休08:30〜13:30、午後半休13:30〜17:30。'),
-        _faq('Arrived late, e.g. 14:00: choose 08:30–14:30 (5 h, not late) or 08:30–13:30 (4 h, 30 min late). An earlier end or a later start is not accepted.', 'มาถึงช้า เช่น 14:00 เลือกได้ 08:30–14:30 (5 ชม. ไม่สาย) หรือ 08:30–13:30 (4 ชม. สาย 30 นาที) เลือกจบเร็วกว่านั้นหรือเริ่มช้ากว่าเวลาเข้างานไม่ได้', '例えば14:00に出勤した場合、08:30〜14:30（5時間・遅刻なし）か08:30〜13:30（4時間・30分の遅刻）を選べます。それより早い終了や遅い開始は選べません。'),
+        _faq('Arrived late, e.g. 14:00: a morning leave is 08:30–14:30 (5 h, not late) or 08:30–13:30 (4 h, 30 min late); it cannot end earlier. You may also change to afternoon leave only: the morning is then recorded as it happened (late, or absent if you arrived after 13:00). To avoid that, file an extra morning leave after this one is approved.', 'มาถึงช้า เช่น 14:00 ลาช่วงเช้าเลือกได้ 08:30–14:30 (5 ชม. ไม่สาย) หรือ 08:30–13:30 (4 ชม. สาย 30 นาที) จบเร็วกว่านั้นไม่ได้ · หรือเปลี่ยนเป็นลาเฉพาะช่วงบ่ายก็ได้ ช่วงเช้าจะบันทึกตามจริง (มาสาย หรือขาดงานถ้ามาหลัง 13:00) ถ้าไม่อยากให้เป็นแบบนั้น ให้ยื่นลาช่วงเช้าเพิ่มหลังใบนี้อนุมัติ', '例えば14:00に出勤した場合、午前の休暇は08:30〜14:30（5時間・遅刻なし）か08:30〜13:30（4時間・30分の遅刻）で、それより早くは終了できません。午後だけの休暇に変更することもでき、午前は実際のとおり記録されます（遅刻、13:00以降の出勤は欠勤）。避けたい場合は、この申請の承認後に午前の休暇を追加申請してください。'),
         _faq('Afternoon leave does not need an exit scan; the time you enter is charged.', 'ลาบ่ายไม่ต้องสแกนออก ระบบหักตามเวลาที่กรอก', '午後休は退勤打刻が不要で、入力した時間が差し引かれます。'),
         _faq('It needs approval. Until approved (or if rejected) your full-day leave stays as it is. After approval only the approved hours are charged and the rest is returned; in a multi-day leave only that day changes.', 'ต้องรออนุมัติ ระหว่างรอ หรือถ้าไม่อนุมัติ ใบลาเต็มวันคงเดิม เมื่ออนุมัติจะหักเท่าที่อนุมัติ ส่วนที่เหลือคืนโควตา ลาหลายวันเปลี่ยนเฉพาะวันนั้น', '承認が必要です。承認前や却下の場合は全日休暇のままです。承認後は承認された時間だけ差し引かれ、残りは戻ります。複数日の休暇は該当日だけが変わります。')) },
     { icon: '↩️', q: _faq('I am back before my multi-day leave ends. What do I do?', 'ลาหลายวันแล้วกลับมาก่อน ต้องทำยังไง?', '複数日の休暇より早く戻る場合は？'),

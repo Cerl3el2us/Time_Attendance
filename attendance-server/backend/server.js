@@ -6626,12 +6626,11 @@ function leaveChangeTimeError(hourlyStart, hourlyEnd, hasRecord, arrivalMin) {
   if (!hasRecord) return 'no-scan';
   const code = wholeHourLeaveError(hourlyStart, hourlyEnd);
   if (code) return code;
-  // รีวิว Opus: มาถึงช้าตั้งแต่ 1 ชม. ใบลาต้องเริ่มตอนเข้างาน -- ไม่งั้นลา 09:00-10:00 หรือ 16:30-17:30 หลบกติกาได้
+  // 2026-12-28 (เจ้าของตัดสิน): มาสายก็เป็นสาย ลาช่วงเช้าเพิ่มหรือไม่ก็ได้ -- เลิกบังคับให้ใบเริ่มตอนเข้างาน
+  // (ของเดิมมาช้าแล้วลาเฉพาะบ่ายไม่ได้) · ใบที่เริ่มตอนเข้างานยังห้ามจบก่อนมาถึงตั้งแต่ 1 ชม.
   const { floor } = arrivalMin != null ? leaveChangeMorningEnds(arrivalMin) : {};
-  if (floor) {
-    if (parseHHMMToMins(hourlyStart) > wholeHourLeaveDayStartMin()) return 'must-start-morning';
-    if (parseHHMMToMins(hourlyEnd) < parseHHMMToMins(floor)) return 'before-arrival';
-  }
+  if (floor && parseHHMMToMins(hourlyStart) <= wholeHourLeaveDayStartMin()
+    && parseHHMMToMins(hourlyEnd) < parseHHMMToMins(floor)) return 'before-arrival';
   return null;
 }
 // ตรวจกับสแกนของวันนั้น ใช้ทั้งตอนยื่นและตอนอนุมัติ (ใบแก้เวลาอาจถูกเพิกถอนระหว่างรออนุมัติ)

@@ -48,10 +48,11 @@ test('มาถึงตรงจุดลงตัว ต้องลาถึ�
   assert.strictEqual(err('08:30', '13:30', '14:30'), 'before-arrival');
   assert.strictEqual(err('08:30', '14:30', '14:30'), null);
 });
-test('มาถึงช้า จะลาช่วงอื่นที่ไม่เริ่มตอนเข้างานไม่ได้', () => {
-  assert.strictEqual(err('09:00', '10:00', '11:40'), 'must-start-morning');
-  assert.strictEqual(err('16:30', '17:30', '12:55'), 'must-start-morning');
-  assert.strictEqual(err('09:00', '10:00', '09:20'), null); // สายไม่ถึง 1 ชม. เลือกช่วงได้ (เป็นสายปกติ)
+// 2026-12-28 เจ้าของตัดสิน: มาสายก็เป็นสาย ลาช่วงเช้าเพิ่มหรือไม่ก็ได้ · ลาบ่ายยื่นแยกได้
+test('มาถึงช้า ลาเฉพาะช่วงบ่ายได้', () => {
+  assert.strictEqual(err('13:30', '17:30', '11:40'), null);
+  assert.strictEqual(err('16:30', '17:30', '12:55'), null);
+  assert.strictEqual(err('13:30', '17:30', '14:00'), null);
 });
 test('เวลาเข้าที่บัญชีแก้ ✎ ชนะสแกนประตู', () => assert.strictEqual(ctx.seen({ checkIn: '11:40', checkInEdited: true, doorScans: ['07:00'] }).arrivalMin, at('11:40')));
 test('ตัวเลือกลาเช้าของคนมาถึง 14:00', () => assert.deepStrictEqual({ ...ctx.ends(at('14:00')) }, { floor: '13:30', ceil: '14:30' }));
