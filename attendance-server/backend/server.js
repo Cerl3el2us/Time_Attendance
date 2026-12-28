@@ -6610,7 +6610,12 @@ function applyLeaveChange(leaves, changeId, byName, atIso) {
   } else {
     const span = ([a, b]) => ({ dateFrom: a, dateTo: b, days: deriveLeaveDaysCount(a, b) });
     Object.assign(orig, span(parts[0]));
-    if (parts[1]) leaves.push({ ...before, ...span(parts[1]), id: nextId(leaves), serverCreatedAt: atIso });
+    if (parts[1]) {
+      const tail = { ...before, ...span(parts[1]), id: nextId(leaves), serverCreatedAt: atIso };
+      leaves.push(tail);
+      // คำขอของวันหลังที่ยังรออยู่ต้องชี้ไปท่อนหลัง ไม่งั้นอนุมัติไม่ได้ (พบตอนรีวิว 2026-12-28)
+      leaves.forEach(x => { if (x !== req && Number(x.replacesLeaveId) === orig.id && x.dateFrom > d) x.replacesLeaveId = tail.id; });
+    }
     leaves.push({ ...before, ...span([d, d]), ...gone, cancelledWith: orig.id, id: nextId(leaves), serverCreatedAt: atIso });
   }
   req.changedFromLeaveId = orig.id;

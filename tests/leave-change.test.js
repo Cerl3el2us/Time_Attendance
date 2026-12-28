@@ -77,6 +77,12 @@ test('ส่วนที่เหลือมีแต่เสาร์อา�
   apply(leaves);
   assert.deepStrictEqual(spans(leaves, 'approved'), ['2027-01-08..2027-01-10=1']);
 });
+test('สองคำขอในใบหลายวันเดียวกัน: อนุมัติวันแรกแล้ว วันหลังยังอนุมัติได้', () => {
+  const leaves = [full({ dateTo: '2027-01-08', days: 5 }), change('2027-01-05'), change('2027-01-07', { id: 3 })];
+  assert.strictEqual(apply(leaves), true);
+  assert.strictEqual(ctx.applyLeaveChange(leaves, 3, 'MD', '2027-01-09T00:00:00.000Z'), true);
+  assert.deepStrictEqual(spans(leaves, 'approved'), ['2027-01-04..2027-01-04=1', '2027-01-06..2027-01-06=1', '2027-01-08..2027-01-08=1']);
+});
 test('ใบเดิมไม่ approved แล้ว => ไม่ทำอะไร', () => {
   const leaves = [full({ status: 'revoked' }), change('2027-01-04')];
   const before = JSON.stringify(leaves);
