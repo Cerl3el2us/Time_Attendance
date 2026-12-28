@@ -6186,7 +6186,8 @@ function isApprovalDelegationActiveForType(type) {
 // An ALLOW-list per type, not a deny-list: a field added to a record tomorrow stays private until
 // someone lists it here. Guard: tests/colleague-projection.test.js. WS broadcasts use this too, and
 // that socket is authenticated (handleWsConnection), so the wider shape reaches signed-in staff only.
-const PUBLIC_LEAVE_FIELDS = ['id', 'userId', 'type', 'status', 'dateFrom', 'dateTo', 'days', 'hourlyStart', 'hourlyEnd', 'timePart', 'approver'];
+// 2026-12-28: quotaDate = ปีโควตาของใบที่ถูกตัดแบ่ง -- เพื่อนร่วมงานต้องเห็นยอดตรงปีเดียวกับเจ้าตัว
+const PUBLIC_LEAVE_FIELDS = ['id', 'userId', 'type', 'status', 'dateFrom', 'dateTo', 'days', 'hourlyStart', 'hourlyEnd', 'timePart', 'approver', 'quotaDate'];
 const PUBLIC_LEAVE_TYPE_FIELDS = {
   upcountry: ['locations'],
   'holiday-work': ['workStartTime', 'workEndTime', 'locations', 'compensationMode', 'otHours20', 'otHours30'],
@@ -6615,7 +6616,8 @@ function leaveChangeMorningEnds(arrivalMin) {
 // ใบแก้เวลาเข้าที่อนุมัติแล้วชนะสแกนจริง · มีแค่สแกนเย็น = ถือว่ามาถึงตอนนั้น (ต้องยื่นแก้เวลาก่อน)
 function leaveChangeSeen(rec, fixedIn, fixedOut) {
   const r = rec || {};
-  const times = [fixedIn || r.checkIn, ...(fixedIn ? [] : r.doorScans || []), fixedOut || r.checkOut]
+  const fixed = fixedIn || (r.checkInEdited ? r.checkIn : null); // ✎ ของบัญชี/MD ก็ชนะสแกนเช่นกัน
+  const times = [fixed || r.checkIn, ...(fixed ? [] : r.doorScans || []), fixedOut || r.checkOut]
     .map(lateNightCheckoutMins).filter(Number.isFinite);
   return { hasRecord: times.length > 0, arrivalMin: times.length ? Math.min(...times) : null };
 }
@@ -6624,11 +6626,23 @@ function leaveChangeTimeError(hourlyStart, hourlyEnd, hasRecord, arrivalMin) {
   if (!hasRecord) return 'no-scan';
   const code = wholeHourLeaveError(hourlyStart, hourlyEnd);
   if (code) return code;
-  if (arrivalMin != null && parseHHMMToMins(hourlyStart) <= wholeHourLeaveDayStartMin()) {
-    const { floor } = leaveChangeMorningEnds(arrivalMin);
-    if (floor && parseHHMMToMins(hourlyEnd) < parseHHMMToMins(floor)) return 'before-arrival';
+  // รีวิว Opus: มาถึงช้าตั้งแต่ 1 ชม. ใบลาต้องเริ่มตอนเข้างาน -- ไม่งั้นลา 09:00-10:00 หรือ 16:30-17:30 หลบกติกาได้
+  const { floor } = arrivalMin != null ? leaveChangeMorningEnds(arrivalMin) : {};
+  if (floor) {
+    if (parseHHMMToMins(hourlyStart) > wholeHourLeaveDayStartMin()) return 'must-start-morning';
+    if (parseHHMMToMins(hourlyEnd) < parseHHMMToMins(floor)) return 'before-arrival';
   }
   return null;
+}
+// ตรวจกับสแกนของวันนั้น ใช้ทั้งตอนยื่นและตอนอนุมัติ (ใบแก้เวลาอาจถูกเพิกถอนระหว่างรออนุมัติ)
+function leaveChangeScanCode(leaves, user, req) {
+  const date = req.dateFrom;
+  if (deriveLeaveDaysCount(date, date) !== 1) return 'bad-date';
+  const day = new Date(date + 'T12:00:00');
+  const fixed = field => (leaves.find(l => l.userId === req.userId && l.status === 'approved' && l.type === 'time-correction'
+    && l.correctionField === field && l.dateFrom === date) || {}).correctedTime;
+  const seen = leaveChangeSeen(user && buildAttendanceLogForUser(user, day, day)[date], fixed('checkIn'), fixed('checkOut'));
+  return leaveChangeTimeError(req.hourlyStart, req.hourlyEnd, seen.hasRecord, seen.arrivalMin);
 }
 // ตัดวันนั้นออกจากใบเดิม (แก้อาร์เรย์ในที่) · false = ใบเดิมถูกยกเลิก/เปลี่ยนไปแล้ว ไม่แตะอะไร
 function applyLeaveChange(leaves, changeId, byName, atIso) {
@@ -7617,12 +7631,8 @@ app.post('/api/leaves', withLeavesLock((req, res) => {
       // 2026-12-28 (เจ้าของสั่ง): ต้องมีสแกน/เช็กอิน + ชั่วโมงเต็ม + ลาเช้าไม่สายเกิน -- ดู leaveChangeTimeError()
       const scanUsers = readUsers();
       if (scanUsers === null) return res.status(503).json({ success:false, message:'Service temporarily unavailable' });
-      const scanUser = scanUsers.find(u => u.id === userId);
-      const scanDay = new Date(body.dateFrom + 'T12:00:00');
-      const fixed = field => (leaves.find(l => l.userId === userId && l.status === 'approved' && l.type === 'time-correction'
-        && l.correctionField === field && l.dateFrom === body.dateFrom) || {}).correctedTime;
-      const seen = leaveChangeSeen(scanUser && buildAttendanceLogForUser(scanUser, scanDay, scanDay)[body.dateFrom], fixed('checkIn'), fixed('checkOut'));
-      const timeCode = leaveChangeTimeError(body.hourlyStart, body.hourlyEnd, seen.hasRecord, seen.arrivalMin);
+      const timeCode = leaveChangeScanCode(leaves, scanUsers.find(u => u.id === userId),
+        { userId, dateFrom: body.dateFrom, hourlyStart: body.hourlyStart, hourlyEnd: body.hourlyEnd });
       if (timeCode) return res.status(400).json({ success:false, code: 'leave-change-' + timeCode, message: 'This leave cannot be changed (' + timeCode + ')' });
       if (mdApprovedPeriodInRange(body.dateFrom, body.dateFrom, userId)) {
         return res.status(409).json({ success:false, code:'period-frozen', message:'Payroll for this period has already been approved by the Managing Director' });
@@ -7970,6 +7980,12 @@ app.put('/api/leaves/:id', withLeavesLock((req, res) => {
       }
       if (newStatus === 'approved' && mdApprovedPeriodInRange(leave.dateFrom, leave.dateTo, leave.userId)) {
         return res.status(409).json({ success:false, message:'Payroll for this employee/period has already been approved by the Managing Director -- ask them to revoke approval first' });
+      }
+      if (newStatus === 'approved' && leave.replacesLeaveId) {
+        const scanUsers = readUsers();
+        if (scanUsers === null) return res.status(503).json({ success:false, message:'Service temporarily unavailable' });
+        const code = leaveChangeScanCode(leaves, scanUsers.find(u => u.id === leave.userId), leave);
+        if (code) return res.status(409).json({ success:false, code:'leave-change-' + code, message:'The scan record no longer supports this change (' + code + ') -- reject it' });
       }
       leaves[idx] = { ...leave, status: newStatus, approver: live.name, approvedAt: new Date().toISOString() };
       // 2026-12-28 (เจ้าของ): อนุมัติคำขอเปลี่ยนใบลา = ตัดวันนั้นออกจากใบเดิมในการเขียนครั้งเดียวกัน

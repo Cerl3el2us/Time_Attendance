@@ -70,7 +70,7 @@
 // is already bumped on every deploy that touches the front-end -- so this is the deploy round,
 // not a semantic version. The old code set a hardcoded 'v1.0.0' into `.sidebar-footer > div`,
 // an element that does not exist in index.html, so no version was ever actually displayed.
-const APP_BUILD = 276;
+const APP_BUILD = 277;
 function renderBuildLabel() {
   const el = document.getElementById('sidebar-build');
   if (el) el.textContent = 'Build ' + APP_BUILD;
@@ -24516,7 +24516,8 @@ function leaveChangeCandidates(leaves, log, userId, today) {
   return out.sort((a, b) => a.date.localeCompare(b.date));
 }
 function leaveChangeScanText(uid, date) {
-  const s = [...(((attendanceLog[attKey(uid, date)] || {}).doorScans) || [])].sort();
+  const s = [...(((attendanceLog[attKey(uid, date)] || {}).doorScans) || [])]
+    .sort((a, b) => lateNightCheckoutMins(a) - lateNightCheckoutMins(b)); // สแกนหลังเที่ยงคืนต้องอยู่ท้าย
   if (!s.length) return L('no scan', 'ไม่มีสแกน');
   return s.length > 1 ? `${s[0]}–${s[s.length - 1]}` : s[0];
 }
@@ -24604,7 +24605,8 @@ function leaveChangeMorningEnds(arrivalMin) {
 // ใบแก้เวลาเข้าที่อนุมัติแล้วชนะสแกนจริง · มีแค่สแกนเย็น = ถือว่ามาถึงตอนนั้น (ต้องยื่นแก้เวลาก่อน)
 function leaveChangeSeen(rec, fixedIn, fixedOut) {
   const r = rec || {};
-  const times = [fixedIn || r.checkIn, ...(fixedIn ? [] : r.doorScans || []), fixedOut || r.checkOut]
+  const fixed = fixedIn || (r.checkInEdited ? r.checkIn : null); // ✎ ของบัญชี/MD ก็ชนะสแกนเช่นกัน
+  const times = [fixed || r.checkIn, ...(fixed ? [] : r.doorScans || []), fixedOut || r.checkOut]
     .map(lateNightCheckoutMins).filter(Number.isFinite);
   return { hasRecord: times.length > 0, arrivalMin: times.length ? Math.min(...times) : null };
 }
@@ -24613,9 +24615,11 @@ function leaveChangeTimeError(hourlyStart, hourlyEnd, hasRecord, arrivalMin) {
   if (!hasRecord) return 'no-scan';
   const code = wholeHourLeaveError(hourlyStart, hourlyEnd);
   if (code) return code;
-  if (arrivalMin != null && parseHHMMToMins(hourlyStart) <= wholeHourLeaveDayStartMin()) {
-    const { floor } = leaveChangeMorningEnds(arrivalMin);
-    if (floor && parseHHMMToMins(hourlyEnd) < parseHHMMToMins(floor)) return 'before-arrival';
+  // รีวิว Opus: มาถึงช้าตั้งแต่ 1 ชม. ใบลาต้องเริ่มตอนเข้างาน -- ไม่งั้นลา 09:00-10:00 หรือ 16:30-17:30 หลบกติกาได้
+  const { floor } = arrivalMin != null ? leaveChangeMorningEnds(arrivalMin) : {};
+  if (floor) {
+    if (parseHHMMToMins(hourlyStart) > wholeHourLeaveDayStartMin()) return 'must-start-morning';
+    if (parseHHMMToMins(hourlyEnd) < parseHHMMToMins(floor)) return 'before-arrival';
   }
   return null;
 }
@@ -24645,6 +24649,9 @@ function leaveChangeErrorText(code) {
   if (code === 'before-arrival') return currentLang === 'ja'
     ? '休暇の終了時刻が出社時刻より1時間以上前です。打刻が誤りなら時間修正を申請してください'
     : L('The leave ends an hour or more before you arrived. If the scan is wrong, submit a time correction.', 'เวลาจบลาก่อนเวลาที่มาถึงตั้งแต่ 1 ชม. ขึ้นไป ถ้าสแกนผิดให้ยื่นแก้เวลา');
+  if (code === 'must-start-morning') return currentLang === 'ja'
+    ? '出社が1時間以上遅いため、休暇は始業時刻からにしてください。打刻が誤りなら時間修正を申請してください'
+    : L('You arrived an hour or more late, so the leave must start at the start of the day. If the scan is wrong, submit a time correction.', 'คุณมาถึงช้าตั้งแต่ 1 ชม. ใบลาต้องเริ่มตั้งแต่เวลาเข้างาน ถ้าสแกนผิดให้ยื่นแก้เวลา');
   return wholeHourLeaveErrorText(code);
 }
 // ปุ่มลัดของคนมาสาย: ลาถึงก่อนเวลามาถึง (บันทึกมาสาย) หรือถัดไป (ไม่สาย)
@@ -24652,7 +24659,7 @@ function leaveChangeArrivalChoicesHtml(arrivalMin) {
   const [start] = leaveChangeHalfTimes('am');
   if (arrivalMin == null || arrivalMin <= parseHHMMToMins(start)) return '';
   const { floor, ceil } = leaveChangeMorningEnds(arrivalMin);
-  const late = floor ? arrivalMin - parseHHMMToMins(floor) : 0;
+  const late = floor ? lateAfterLeaveMin(parseHHMMToMins(floor), arrivalMin) : 0;
   const btn = (end, note) => end ? `<button type="button" class="btn btn-outline btn-sm" onclick="setLeaveChangeEnd('${end}')">${start}–${end} · ${fmtHM(hourlyLeaveChargedMinutes(start, end))} · ${note}</button>` : '';
   return `<div style="margin-top:8px">${L('You arrived at', 'คุณมาถึง')} <strong>${wholeHourLeaveHHMM(arrivalMin)}</strong><div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:4px">` +
     (late > 0 ? btn(floor, `${L('late', 'สาย')} ${fmtHM(late)}`) : btn(floor, L('not late', 'ไม่สาย'))) +
@@ -28382,9 +28389,9 @@ function _faqRulesItems() {
       a: !(S.absenceDeductPolicy && S.absenceDeductPolicy.enabled)
         ? _faq('Absence hours are not deducted from salary right now (the policy is OFF).', 'ตอนนี้ยังไม่หักเงินเดือนจากการขาดงาน (นโยบายปิดอยู่)', '現在、欠勤による給与控除は行われていません（ポリシーはオフです）。')
         : _faq(
-            `Time you were not at work and no leave covers counts as absent, in hours. A day with no scan at all is 8 h. If your leave ends and you do not scan again, the rest of the day is absent (sick/business leave that starts at 08:30 with no scan counts as a full leave day; sick/business leave in the afternoon is covered automatically). Arriving after your leave ends is late, not absent. File extra leave (annual, sick or business — the MD decides) to cover it before the MD approves your payroll. Uncovered absence is deducted from your salary at base salary ÷ 30 ÷ 8 per hour (e.g. 30,000 → 125/h), shown beside SSF/PVD/PIT on your payslip. Applies from ${S.absenceDeductPolicy.effectiveFromPeriod || '—'} onward; the current day is decided after it ends. From 1 Jan 2027 each day's absence is rounded up to whole hours.`,
-            `เวลาที่ไม่ได้มาทำงานและไม่มีใบลาครอบ นับเป็นขาดงานเป็นชั่วโมง วันที่ไม่สแกนเลยคือ 8 ชม. หากลาไปแล้วไม่สแกนหลังเวลาที่ลา เวลาที่เหลือของวันนับเป็นขาด (ลาป่วย/ลากิจที่เริ่ม 08:30 แล้วไม่สแกนนับเป็นลาเต็มวัน ลาป่วย/ลากิจช่วงบ่ายระบบครอบให้อัตโนมัติ) มาหลังเวลาที่ลาจบนับเป็นมาสาย ไม่ใช่ขาด ให้ยื่นลาเพิ่ม (พักร้อน ลาป่วย หรือลากิจ MD เป็นผู้พิจารณา) ให้ครอบก่อนที่ MD จะอนุมัติเงินเดือนของคุณ ส่วนที่ไม่มีใบลาครอบจะถูกหักเงินเดือนในอัตราเงินเดือนฐาน ÷ 30 ÷ 8 ต่อชั่วโมง (เช่น 30,000 → ชั่วโมงละ 125) แสดงข้าง SSF/PVD/PIT บนสลิป มีผลตั้งแต่รอบ ${S.absenceDeductPolicy.effectiveFromPeriod || '—'} เป็นต้นไป และตัดสินหลังสิ้นวันนั้นแล้วเท่านั้น ตั้งแต่ 1 ม.ค. 2027 ชั่วโมงขาดของแต่ละวันปัดขึ้นเป็นชั่วโมงเต็ม`,
-            `勤務しておらず休暇でもカバーされていない時間は、時間単位で欠勤になります。打刻が一切ない日は8時間です。休暇の終了後に打刻がない場合、その日の残りは欠勤です（08:30開始の病気・私用休暇で打刻なしは全日休暇、午後の病気・私用休暇は自動でカバーされます）。休暇終了後に出勤した場合は欠勤ではなく遅刻です。MDが給与を承認する前に、追加の休暇（年次・病気・私用、MDが判断）を申請してください。カバーされない欠勤は基本給÷30÷8の時間単価で給与から控除され（例：30,000 → 125/時間）、給与明細ではSSF/PVD/PITの横に表示されます。${S.absenceDeductPolicy.effectiveFromPeriod || '—'}以降に適用され、当日は終了後に判定されます。2027年1月1日からは1日の欠勤時間を1時間単位に切り上げます。`
+            `Time you were not at work and no leave covers counts as absent, in hours. A day with no scan at all is 8 h. If your leave ends and you do not scan again, the rest of the day is absent (sick/business leave that starts at 08:30 with no scan counts as a full leave day; sick/business leave in the afternoon is covered automatically. Covering means the leave is extended the next day and deducted from your quota; any part your balance cannot cover counts as absent). Arriving after your leave ends is late, not absent. File extra leave (annual, sick or business — the MD decides) to cover it before the MD approves your payroll. Uncovered absence is deducted from your salary at base salary ÷ 30 ÷ 8 per hour (e.g. 30,000 → 125/h), shown beside SSF/PVD/PIT on your payslip. Applies from ${S.absenceDeductPolicy.effectiveFromPeriod || '—'} onward; the current day is decided after it ends. From 1 Jan 2027 each day's absence is rounded up to whole hours.`,
+            `เวลาที่ไม่ได้มาทำงานและไม่มีใบลาครอบ นับเป็นขาดงานเป็นชั่วโมง วันที่ไม่สแกนเลยคือ 8 ชม. หากลาไปแล้วไม่สแกนหลังเวลาที่ลา เวลาที่เหลือของวันนับเป็นขาด (ลาป่วย/ลากิจที่เริ่ม 08:30 แล้วไม่สแกนนับเป็นลาเต็มวัน ลาป่วย/ลากิจช่วงบ่ายระบบครอบให้อัตโนมัติ การครอบคือระบบต่อใบลาในวันถัดไปและหักโควตา ส่วนที่โควตาไม่พอนับเป็นขาดงาน) มาหลังเวลาที่ลาจบนับเป็นมาสาย ไม่ใช่ขาด ให้ยื่นลาเพิ่ม (พักร้อน ลาป่วย หรือลากิจ MD เป็นผู้พิจารณา) ให้ครอบก่อนที่ MD จะอนุมัติเงินเดือนของคุณ ส่วนที่ไม่มีใบลาครอบจะถูกหักเงินเดือนในอัตราเงินเดือนฐาน ÷ 30 ÷ 8 ต่อชั่วโมง (เช่น 30,000 → ชั่วโมงละ 125) แสดงข้าง SSF/PVD/PIT บนสลิป มีผลตั้งแต่รอบ ${S.absenceDeductPolicy.effectiveFromPeriod || '—'} เป็นต้นไป และตัดสินหลังสิ้นวันนั้นแล้วเท่านั้น ตั้งแต่ 1 ม.ค. 2027 ชั่วโมงขาดของแต่ละวันปัดขึ้นเป็นชั่วโมงเต็ม`,
+            `勤務しておらず休暇でもカバーされていない時間は、時間単位で欠勤になります。打刻が一切ない日は8時間です。休暇の終了後に打刻がない場合、その日の残りは欠勤です（08:30開始の病気・私用休暇で打刻なしは全日休暇、午後の病気・私用休暇は自動でカバーされます。翌日に休暇が延長されて残日数から差し引かれ、不足分は欠勤になります）。休暇終了後に出勤した場合は欠勤ではなく遅刻です。MDが給与を承認する前に、追加の休暇（年次・病気・私用、MDが判断）を申請してください。カバーされない欠勤は基本給÷30÷8の時間単価で給与から控除され（例：30,000 → 125/時間）、給与明細ではSSF/PVD/PITの横に表示されます。${S.absenceDeductPolicy.effectiveFromPeriod || '—'}以降に適用され、当日は終了後に判定されます。2027年1月1日からは1日の欠勤時間を1時間単位に切り上げます。`
           ) },
     { icon: '🏥', roles: ['md','accounting','manager','user','driver','marketing'], q: _faq('How is Social Security (SSO) calculated?', 'ประกันสังคม (SSO) คำนวณยังไง?', '社会保険（SSO）はどう計算されますか？'),
       a: _faq(
@@ -28524,10 +28531,10 @@ function _faqHowToItems() {
     // 2026-12-28 (เจ้าของสั่ง): FAQ เรื่องลาที่เปลี่ยนช่วง 25-28 ธ.ค. 2026 -- กฎจริงอยู่ที่ leaveChangeTimeError() / planSickExtensions()
     { icon: '🔁', q: _faq('I am on full-day leave but came to work. How do I change it?', 'ลาเต็มวันไว้ แต่มาทำงาน เปลี่ยนใบลายังไง?', '全日休暇の日に出勤しました。申請をどう変更しますか？'),
       a: _faq('Tap "Change leave" on the card on the Check-in page, or "🔁 I came to work" in Leave History.', 'กดปุ่ม "เปลี่ยนใบลา" บนการ์ดในหน้าลงเวลา หรือปุ่ม "🔁 มาทำงาน เปลี่ยนใบลา" ในประวัติวันลา', '打刻ページのカードの「Change leave」、または休暇履歴の「🔁 I came to work」を押します。') + ul(
-        _faq('Available for Annual, Sick and Business full-day leave, on or after the leave day (from 28 Dec 2026), until that payroll is approved.', 'ใช้ได้กับลาพักร้อน ลาป่วย ลากิจ แบบเต็มวัน ตั้งแต่วันที่ลาเป็นต้นไป (เริ่ม 28 ธ.ค. 2026) จนกว่าเงินเดือนรอบนั้นจะอนุมัติ', '年次・病気・私用の全日休暇が対象です。休暇日以降（2026年12月28日から）、その給与期間が承認されるまで利用できます。'),
-        _faq('You need at least one door scan or check-in on that day. If there is none, submit a time correction first.', 'วันนั้นต้องมีสแกนประตูหรือเช็กอินอย่างน้อยหนึ่งครั้ง ถ้าไม่มี ให้ยื่นแก้เวลาก่อน', 'その日に打刻が1回以上必要です。ない場合は先に時刻修正を申請してください。'),
+        _faq('Available for Annual, Sick and Business full-day leave, on or after the leave day (from 28 Dec 2026), until that pay period is closed (locked, tax-confirmed or approved).', 'ใช้ได้กับลาพักร้อน ลาป่วย ลากิจ แบบเต็มวัน ตั้งแต่วันที่ลาเป็นต้นไป (เริ่ม 28 ธ.ค. 2026) จนกว่ารอบเงินเดือนนั้นจะปิด (ล็อก ยืนยันภาษี หรืออนุมัติ)', '年次・病気・私用の全日休暇が対象です。休暇日以降（2026年12月28日から）、その給与期間が締められる（ロック・税確定・承認）まで利用できます。'),
+        _faq('You need at least one door scan or check-in on that day. If there is none, submit a time correction and wait until it is approved.', 'วันนั้นต้องมีสแกนประตูหรือเช็กอินอย่างน้อยหนึ่งครั้ง ถ้าไม่มี ให้ยื่นแก้เวลาและรออนุมัติก่อน', 'その日に打刻が1回以上必要です。ない場合は時刻修正を申請し、承認後に行ってください。'),
         _faq('Whole hours only (lunch 12:00–13:00 not counted). Morning half 08:30–13:30, afternoon half 13:30–17:30.', 'ลาเป็นชั่วโมงเต็มเท่านั้น (ไม่นับพักเที่ยง 12:00–13:00) ครึ่งเช้า 08:30–13:30 ครึ่งบ่าย 13:30–17:30', '1時間単位のみです（昼休み12:00〜13:00は含みません）。午前半休08:30〜13:30、午後半休13:30〜17:30。'),
-        _faq('Arrived late, e.g. 14:00: choose 08:30–14:30 (5 h, not late) or 08:30–13:30 (4 h, recorded 30 min late). An earlier end is not accepted.', 'มาถึงช้า เช่น 14:00 เลือกได้ 08:30–14:30 (5 ชม. ไม่สาย) หรือ 08:30–13:30 (4 ชม. บันทึกมาสาย 30 นาที) เลือกจบเร็วกว่านั้นไม่ได้', '例えば14:00に出勤した場合、08:30〜14:30（5時間・遅刻なし）か08:30〜13:30（4時間・30分の遅刻として記録）を選べます。それより早い終了は選べません。'),
+        _faq('Arrived late, e.g. 14:00: choose 08:30–14:30 (5 h, not late) or 08:30–13:30 (4 h, 30 min late). An earlier end or a later start is not accepted.', 'มาถึงช้า เช่น 14:00 เลือกได้ 08:30–14:30 (5 ชม. ไม่สาย) หรือ 08:30–13:30 (4 ชม. สาย 30 นาที) เลือกจบเร็วกว่านั้นหรือเริ่มช้ากว่าเวลาเข้างานไม่ได้', '例えば14:00に出勤した場合、08:30〜14:30（5時間・遅刻なし）か08:30〜13:30（4時間・30分の遅刻）を選べます。それより早い終了や遅い開始は選べません。'),
         _faq('Afternoon leave does not need an exit scan; the time you enter is charged.', 'ลาบ่ายไม่ต้องสแกนออก ระบบหักตามเวลาที่กรอก', '午後休は退勤打刻が不要で、入力した時間が差し引かれます。'),
         _faq('It needs approval. Until approved (or if rejected) your full-day leave stays as it is. After approval only the approved hours are charged and the rest is returned; in a multi-day leave only that day changes.', 'ต้องรออนุมัติ ระหว่างรอ หรือถ้าไม่อนุมัติ ใบลาเต็มวันคงเดิม เมื่ออนุมัติจะหักเท่าที่อนุมัติ ส่วนที่เหลือคืนโควตา ลาหลายวันเปลี่ยนเฉพาะวันนั้น', '承認が必要です。承認前や却下の場合は全日休暇のままです。承認後は承認された時間だけ差し引かれ、残りは戻ります。複数日の休暇は該当日だけが変わります。')) },
     { icon: '↩️', q: _faq('I am back before my multi-day leave ends. What do I do?', 'ลาหลายวันแล้วกลับมาก่อน ต้องทำยังไง?', '複数日の休暇より早く戻る場合は？'),

@@ -1,5 +1,28 @@
 ﻿/* Japanese translation dictionary for Time Attendance — Tozai Boeki Kaisha (Thailand) Ltd. */
 window.LANG_JA = {
+  // 2026-12-28: เปลี่ยนใบลาเต็มวันเมื่อมาทำงาน
+  "🔁 I came to work": "🔁 出勤したので変更",
+  "You are on full-day leave but there is a scan": "全日休暇ですが打刻があります",
+  "Change leave": "休暇を変更",
+  "I did not work": "出勤していません",
+  "changed from a full day": "全日休暇から変更",
+  "replaces a full day": "全日休暇からの変更申請",
+  "scan": "打刻",
+  "returns": "返却",
+  "Scan that day": "当日の打刻",
+  "Leave charged": "差し引く休暇",
+  "returned": "返却",
+  "After approval the day follows hourly-leave rules: arriving after the leave ends can count as late.": "承認後、その日は時間休のルールになります。休暇終了後に出勤すると遅刻になる場合があります。",
+  "You arrived at": "出社時刻",
+  "late": "遅刻",
+  "not late": "遅刻なし",
+  "no scan": "打刻なし",
+  "Time you were actually on leave": "実際に休んだ時間",
+  "Morning half": "午前半休",
+  "Afternoon half": "午後半休",
+  "Send for approval": "承認に送る",
+  "✅ Sent for approval. Your leave stays as it is until approved.": "✅ 承認に送りました。承認されるまで休暇はそのままです。",
+  "❌ Could not send the request: ": "❌ 申請を送れませんでした: ",
   // 2026-07-18 i18n gap audit — data-en/data-en-ph/data-en-title attributes with no JA entry at
   // all (silently fell back to English in JA mode; found while auditing modals for the Leave/
   // Comp/Long-Distance English-leak bug reported by user)

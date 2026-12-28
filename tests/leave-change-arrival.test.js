@@ -18,17 +18,18 @@ function load(file) {
     throw new Error(`unbalanced ${name}`);
   };
 }
-const NAMES = ['hourlyLeaveChargedMinutes', 'hourlyLeaveEndFromHours', 'wholeHourLeaveError', 'leaveChangeMorningEnds', 'leaveChangeTimeError'];
+const NAMES = ['hourlyLeaveChargedMinutes', 'hourlyLeaveEndFromHours', 'wholeHourLeaveError', 'leaveChangeMorningEnds', 'leaveChangeSeen', 'leaveChangeTimeError'];
 const PRELUDE = `
 const WHOLE_HOUR_LEAVE_MAX_HOURS = 7, WHOLE_HOUR_LEAVE_GRID_MIN = 30, WHOLE_HOUR_LEAVE_DAY_END_MIN = 1050;
 const parseHHMMToMins = s => { const m = /^(\\d{1,2}):(\\d{2})$/.exec(String(s || '')); return m ? +m[1] * 60 + +m[2] : NaN; };
 const wholeHourLeaveDayStartMin = () => 510;
+const lateNightCheckoutMins = s => { const m = /^(\\d{2}):(\\d{2})$/.exec(String(s || '')); if (!m) return NaN; const v = +m[1] * 60 + +m[2]; return v < 330 ? v + 1440 : v; };
 `;
 let n = 0;
 const test = (name, fn) => { try { fn(); n++; } catch (e) { console.log(`  FAIL ${name}: ${e.message}`); process.exitCode = 1; } };
 const server = load('attendance-server/backend/server.js'), web = load('attendance/js/app.js');
 const ctx = {}; vm.createContext(ctx);
-vm.runInContext(PRELUDE + NAMES.map(server).join('\n') + '\nthis.err = leaveChangeTimeError; this.ends = leaveChangeMorningEnds;', ctx);
+vm.runInContext(PRELUDE + NAMES.map(server).join('\n') + '\nthis.err = leaveChangeTimeError; this.ends = leaveChangeMorningEnds; this.seen = leaveChangeSeen;', ctx);
 const at = hhmm => { const [h, m] = hhmm.split(':').map(Number); return h * 60 + m; };
 const err = (s, e, arrival) => ctx.err(s, e, arrival != null, arrival == null ? null : at(arrival));
 
@@ -47,8 +48,14 @@ test('มาถึงตรงจุดลงตัว ต้องลาถึ�
   assert.strictEqual(err('08:30', '13:30', '14:30'), 'before-arrival');
   assert.strictEqual(err('08:30', '14:30', '14:30'), null);
 });
+test('มาถึงช้า จะลาช่วงอื่นที่ไม่เริ่มตอนเข้างานไม่ได้', () => {
+  assert.strictEqual(err('09:00', '10:00', '11:40'), 'must-start-morning');
+  assert.strictEqual(err('16:30', '17:30', '12:55'), 'must-start-morning');
+  assert.strictEqual(err('09:00', '10:00', '09:20'), null); // สายไม่ถึง 1 ชม. เลือกช่วงได้ (เป็นสายปกติ)
+});
+test('เวลาเข้าที่บัญชีแก้ ✎ ชนะสแกนประตู', () => assert.strictEqual(ctx.seen({ checkIn: '11:40', checkInEdited: true, doorScans: ['07:00'] }).arrivalMin, at('11:40')));
 test('ตัวเลือกลาเช้าของคนมาถึง 14:00', () => assert.deepStrictEqual({ ...ctx.ends(at('14:00')) }, { floor: '13:30', ceil: '14:30' }));
 test('หน้าเว็บกับหลังบ้านใช้กฎเดียวกันทุกตัวอักษร', () => {
-  for (const name of ['leaveChangeMorningEnds', 'leaveChangeTimeError']) assert.strictEqual(web(name), server(name));
+  for (const name of ['leaveChangeMorningEnds', 'leaveChangeSeen', 'leaveChangeTimeError']) assert.strictEqual(web(name), server(name));
 });
 console.log(`leave-change-arrival: ${n} passed`);
