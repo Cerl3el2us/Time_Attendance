@@ -288,6 +288,7 @@
 
       <!-- ===== PAGE: CHECK-IN ===== -->
       <div id="page-checkin" class="page active">
+        <div id="leave-change-cards"></div>
         <div class="grid grid-2 gap-4">
           <!-- Check-in Panel -->
           <div>
@@ -1531,6 +1532,38 @@
     <div class="modal-footer" style="display:flex;gap:10px;justify-content:flex-end">
       <button class="btn btn-ghost" onclick="closeShortenLeaveModal()" data-en="Cancel">ยกเลิก</button>
       <button class="btn btn-primary" id="shorten-leave-confirm" onclick="confirmShortenLeave()" data-en="Confirm">ยืนยัน</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-overlay" id="leave-change-modal" onclick="if(event.target===this)closeLeaveChangeModal()">
+  <div class="modal" style="max-width:460px">
+    <div class="modal-header">
+      <h3 data-en="🔁 Change leave (I came to work)">🔁 เปลี่ยนใบลา (มาทำงาน)</h3>
+      <button class="btn btn-ghost btn-sm" onclick="closeLeaveChangeModal()">✕</button>
+    </div>
+    <div class="modal-body" style="display:flex;flex-direction:column;gap:14px">
+      <div class="form-field" style="margin-bottom:0">
+        <label data-en="Date">วันที่</label>
+        <select id="leave-change-date" onchange="setLeaveChangeHalf('am')"></select>
+      </div>
+      <div class="form-field" style="margin-bottom:0">
+        <label data-en="Time you were actually on leave">ช่วงเวลาที่ลาจริง</label>
+        <div style="display:flex;gap:8px;margin-bottom:8px">
+          <button type="button" class="btn btn-outline btn-sm" onclick="setLeaveChangeHalf('am')" data-en="Morning half">ครึ่งเช้า</button>
+          <button type="button" class="btn btn-outline btn-sm" onclick="setLeaveChangeHalf('pm')" data-en="Afternoon half">ครึ่งบ่าย</button>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center">
+          <input type="time" id="leave-change-start" onchange="updateLeaveChangePreview()">
+          <span>–</span>
+          <input type="time" id="leave-change-end" onchange="updateLeaveChangePreview()">
+        </div>
+      </div>
+      <div id="leave-change-preview" style="font-size:13px;line-height:1.7;background:#f8fafc;border-radius:10px;padding:12px"></div>
+    </div>
+    <div class="modal-footer" style="display:flex;gap:10px;justify-content:flex-end">
+      <button class="btn btn-ghost" onclick="closeLeaveChangeModal()" data-en="Cancel">ยกเลิก</button>
+      <button class="btn btn-primary" id="leave-change-confirm" onclick="confirmLeaveChange()" data-en="Send for approval">ส่งให้อนุมัติ</button>
     </div>
   </div>
 </div>
@@ -2951,6 +2984,6 @@
   <script src="https://cdn.jsdelivr.net/npm/flatpickr@4.6.13/dist/l10n/ja.js" integrity="sha384-mKor8U8jwukUkfxaFPCsxKF9S62PXq4gG7zcZ5yQ2x3KL1msprJZeFlKFEDeeb5V" crossorigin="anonymous"></script>
   <script src="https://cdn.jsdelivr.net/npm/flatpickr@4.6.13/dist/l10n/th.js" integrity="sha384-E6OVFg1zUc/pckGxry0YZ6VeZ1E17l7Jl8ZQx58jbEfxxkz9LqknQhiIrA9zg/8b" crossorigin="anonymous"></script>
 
-<script src="js/app.js?v=20261228a"></script>
+<script src="js/app.js?v=20261228b"></script>
 </body>
 </html>

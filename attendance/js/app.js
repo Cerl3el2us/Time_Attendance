@@ -70,7 +70,7 @@
 // is already bumped on every deploy that touches the front-end -- so this is the deploy round,
 // not a semantic version. The old code set a hardcoded 'v1.0.0' into `.sidebar-footer > div`,
 // an element that does not exist in index.html, so no version was ever actually displayed.
-const APP_BUILD = 269;
+const APP_BUILD = 270;
 function renderBuildLabel() {
   const el = document.getElementById('sidebar-build');
   if (el) el.textContent = 'Build ' + APP_BUILD;
@@ -1592,6 +1592,7 @@ function applyLanguage() {
     if (btn) btn.textContent = currentLang === 'th' ? 'EN' : currentLang === 'en' ? 'JP' : 'ไทย';
     fixStaticText();
     applyStaticI18n();
+    renderLeaveChangeCards();
     if (typeof syncOfficeOtFormHints === 'function') syncOfficeOtFormHints();
     // applyStaticI18n() just reset the WS status dot's tooltip back to its cached initial
     // ("Disconnected") text via data-en-title — re-derive it from the actual live connection
@@ -10188,7 +10189,7 @@ function navigateTo(page, opts) {
   document.getElementById('page-title').textContent = pageInfo.title;
   document.getElementById('page-subtitle').textContent = pageInfo.sub;
 
-  if (page === 'checkin')      { restoreTodayLog(); updateScanButton(); setTimeout(() => { if (gpsMap) gpsMap.resize(); syncGpsMapStyleButtons(); attachGpsMapOverlays(); }, 120); }
+  if (page === 'checkin')      { renderLeaveChangeCards(); restoreTodayLog(); updateScanButton();setTimeout(() => { if (gpsMap) gpsMap.resize(); syncGpsMapStyleButtons(); attachGpsMapOverlays(); }, 120); }
   if (page === 'attendance') {
     // Accounting/Manager's primary use of this page is their own attendance — always reopen on
     // themselves, not whichever other employee they last checked (MD is unaffected: MD has
@@ -13330,6 +13331,7 @@ function syncDashboardLowerColumns() {
 
 // ===== DASHBOARD =====
 function renderDashboard() {
+  renderLeaveChangeCards(); // 2026-12-28: ถูกเรียกหลังโหลดใบลาและสแกนทุกครั้ง
   const statsWrap = document.getElementById('dash-period-stats-wrap');
   const isMd = currentUser && isMdView();
   if (statsWrap) statsWrap.style.display = isMd ? 'none' : '';
@@ -15659,7 +15661,7 @@ let selectedLeaveSummaryYear = null;
 // DUAL-SYNC with server.js leaveMinutesOf. 2026-09-24: hourly leave excludes the 12:00-13:00
 // lunch overlap (hourlyLeaveChargedMinutes) -- every balance/report path goes through here.
 function leaveRecordMinutes(l) {
-  if (!l) return 0;
+  if (!l || l.replacesLeaveId) return 0; // 2026-12-28: คำขอเปลี่ยนใบลาที่ยังไม่อนุมัติ ไม่กินโควตา
   if ((l.days || 0) > 0) return l.days * 8 * 60;
   if (l.hourlyStart && l.hourlyEnd) return hourlyLeaveChargedMinutes(l.hourlyStart, l.hourlyEnd);
   if (l.timePart) {
@@ -16052,7 +16054,7 @@ function leaveSummaryDurationLabel(l) {
   const mins = leaveRecordMinutes(l);
   const dur = minToStr(mins);
   if (l.hourlyStart && l.hourlyEnd && !(l.days > 0)) {
-    return `${escapeHtml(l.hourlyStart)}–${escapeHtml(l.hourlyEnd)} (${dur})${autoExtendNote(l)}${returnShortenNote(l)}`;
+    return `${escapeHtml(l.hourlyStart)}–${escapeHtml(l.hourlyEnd)} (${dur})${autoExtendNote(l)}${returnShortenNote(l)}${leaveChangeNote(l)}`;
   }
   return dur;
 }
@@ -17642,7 +17644,7 @@ function formatTimePart(l) {
     return (currentLang === 'ja'
       ? `${hs}–${he} (${h > 0 ? h+'時間' : ''}${m > 0 ? m+'分' : ''})`
       : L(`${hs}–${he} (${h > 0 ? h+'h' : ''}${m > 0 ? m+'m' : ''})`,
-          `${hs}–${he} (${h > 0 ? h+'ชม.' : ''}${m > 0 ? m+'น.' : ''})`)) + autoExtendNote(l) + returnShortenNote(l);
+          `${hs}–${he} (${h > 0 ? h+'ชม.' : ''}${m > 0 ? m+'น.' : ''})`)) + autoExtendNote(l) + returnShortenNote(l) + leaveChangeNote(l);
   }
   if (l.type === 'late-out' && l.lateOutTime) {
     // 2026-09-24: before-05:30 counts as after midnight (+24h), like lateNightPoints.
@@ -19721,6 +19723,10 @@ const NOTIFICATION_RENDERERS = {
     ? `${p.employeeName || ''}さんが${notifTypeLabel(p.type)}の${notifDateRange(p.backFrom, p.backTo)}（${p.backDays}日）を返却しました — 申請は${notifDateRange(p.keptFrom, p.keptTo)}（${p.keptDays}日）になりました`
     : L(`${p.employeeName || ''} gave back ${p.backDays} day(s) of ${notifTypeLabel(p.type)} (${notifDateRange(p.backFrom, p.backTo)}) — the request is now ${notifDateRange(p.keptFrom, p.keptTo)} (${p.keptDays} day(s))`,
         `${p.employeeName || ''} คืน${notifTypeLabel(p.type)} ${p.backDays} วัน (${notifDateRange(p.backFrom, p.backTo)}) — คำขอเหลือ ${notifDateRange(p.keptFrom, p.keptTo)} (${p.keptDays} วัน)`) }),
+  'leave-change-ask': p => ({ icon: '🔁', text: currentLang === 'ja'
+    ? `${notifDateRange(p.date)}は休暇中ですが打刻があります。出勤した場合は休暇を変更してください`
+    : L(`You were on leave on ${notifDateRange(p.date)} but there is a scan. If you worked, change your leave.`,
+        `วันที่ ${notifDateRange(p.date)} คุณลาแต่มีสแกน ถ้ามาทำงาน กรุณาเปลี่ยนใบลา`) }),
   'sick-leave-extended': p => ({ icon: p.restored ? '↩️' : '⏱️', text: p.restored
     ? (currentLang === 'ja'
       ? `打刻修正が承認されたため、${notifDateRange(p.date)}の${notifTypeLabel(p.type)}は${p.end}までに戻り、残数も戻りました`
@@ -19868,7 +19874,7 @@ function openNotificationLink(link) {
   }
   // 2026-10-02: 'attendance' joins the list so a time-correction notice opens the table the
   // changed time is actually on, rather than doing nothing when tapped.
-  if (['leave', 'settings', 'attendance'].includes(link.page)) navigateTo(link.page);
+  if (['checkin', 'leave', 'settings', 'attendance'].includes(link.page)) navigateTo(link.page);
 }
 
 function onTopbarBellClick() {
@@ -24093,13 +24099,14 @@ function renderLeaveHistory() {
 
     const actionBtn = l.status.startsWith('pending')
       ? `<div style="display:flex;gap:6px;justify-content:flex-end">
-           <button class="btn btn-ghost btn-sm" onclick="editLeaveRequest(${l.id})">${L('✏️ Edit', '✏️ แก้ไข')}</button>
+           ${l.replacesLeaveId ? '' : `<button class="btn btn-ghost btn-sm" onclick="editLeaveRequest(${l.id})">${L('✏️ Edit', '✏️ แก้ไข')}</button>`}
            <button class="btn btn-danger btn-sm" onclick="cancelLeave(${l.id})">${L('Cancel', 'ยกเลิก')}</button>
          </div>`
       : `<div style="display:flex;gap:6px;justify-content:flex-end">
            <button class="btn btn-ghost btn-sm" onclick="showLeaveDetail(${l.id})">${L('Details', 'รายละเอียด')}</button>
            ${isCancellableApprovedLeave(l) ? (approvedCancelBlockCode(l) ? actionBlockedNoteHtml(cancelBlockMessage(approvedCancelBlockCode(l), l)) : `<button class="btn btn-danger btn-sm" onclick="cancelLeave(${l.id})">${L('Cancel', 'ยกเลิก')}</button>`) : ''}
            ${shortenLeaveButtonHtml(l)}
+           ${leaveChangeButtonHtml(l)}
            ${retroAttachButtonHtml(l)}
          </div>`;
 
@@ -24474,6 +24481,158 @@ function shortenLeaveButtonHtml(l) {
   if (!currentUser || l.userId !== currentUser.id) return '';
   const label = currentLang === 'ja' ? '早めに出勤' : L('Come back early', 'กลับมาทำงานก่อนกำหนด');
   return `<button class="btn btn-outline btn-sm" onclick="shortenLeave(${l.id})">${label}</button>`;
+}
+
+// ===== เปลี่ยนใบลาเต็มวันเมื่อมาทำงาน =====
+// 2026-12-28 (เจ้าของสั่ง): ลาเต็มวันแล้วมาทำงาน -> ยื่นเปลี่ยนเป็นครึ่งวัน/รายชั่วโมง -> ผู้อนุมัติกดรับ
+// เดิมถึงวันลาแล้วยกเลิก/ย่อไม่ได้ เสียโควตาทั้งวัน · กฎจริงอยู่ที่ server.js leaveChangeError()
+const LEAVE_CHANGE_FROM = '2026-12-28';
+// วันที่ควรถาม: ลาเต็มวันที่อนุมัติ มีสแกน และยังไม่ได้ยื่นหรือตอบ (ถูกปฏิเสธแล้วก็ไม่ถามซ้ำ)
+function leaveChangeCandidates(leaves, log, userId, today) {
+  const out = [];
+  leaves.forEach(l => {
+    if (l.userId !== userId || l.status !== 'approved' || !['annual', 'sick', 'business'].includes(l.type)) return;
+    if (!(Number(l.days) > 0) || l.hourlyStart) return;
+    const to = l.dateTo || l.dateFrom;
+    const d = new Date((l.dateFrom > LEAVE_CHANGE_FROM ? l.dateFrom : LEAVE_CHANGE_FROM) + 'T12:00:00');
+    for (let ds = localDateStr(d); ds <= to && ds <= today; d.setDate(d.getDate() + 1), ds = localDateStr(d)) {
+      const rec = log[`${userId}_${ds}`];
+      if (!rec || !(rec.doorScans || []).length || deriveLeaveDaysCount(ds, ds) !== 1) continue;
+      if ((l.noWorkDates || []).includes(ds) || leaves.some(x => Number(x.replacesLeaveId) === l.id && x.dateFrom === ds)) continue;
+      out.push({ leaveId: l.id, type: l.type, date: ds, scans: [...rec.doorScans].sort() });
+    }
+  });
+  return out.sort((a, b) => a.date.localeCompare(b.date));
+}
+function leaveChangeScanText(uid, date) {
+  const s = [...(((attendanceLog[attKey(uid, date)] || {}).doorScans) || [])].sort();
+  if (!s.length) return L('no scan', 'ไม่มีสแกน');
+  return s.length > 1 ? `${s[0]}–${s[s.length - 1]}` : s[0];
+}
+// ข้อความกำกับบนการ์ด/รายการ ให้ผู้อนุมัติเห็นว่าเป็นคำขอเปลี่ยน พร้อมสแกนและชั่วโมงที่จะคืน
+function leaveChangeNote(l) {
+  if (l.changedFromLeaveId) return ` · ${L('changed from a full day', 'เปลี่ยนจากลาเต็มวัน')}`;
+  if (!l.replacesLeaveId) return '';
+  const back = fmtHM(8 * 60 - hourlyLeaveChargedMinutes(l.hourlyStart, l.hourlyEnd));
+  return ` · 🔁 ${L('replaces a full day', 'ขอเปลี่ยนจากลาเต็มวัน')} · ${L('scan', 'สแกน')} ${leaveChangeScanText(l.userId, l.dateFrom)} · ${L('returns', 'คืน')} ${back}`;
+}
+function leaveChangeDates(l) {
+  const out = [], today = bangkokDateStr();
+  if (!l || !currentUser || l.userId !== currentUser.id || l.status !== 'approved') return out;
+  if (!DAY_BASED_LEAVE_TYPES.has(l.type) || !(Number(l.days) > 0) || l.hourlyStart) return out;
+  const to = l.dateTo || l.dateFrom;
+  const d = new Date((l.dateFrom > LEAVE_CHANGE_FROM ? l.dateFrom : LEAVE_CHANGE_FROM) + 'T12:00:00');
+  for (let ds = localDateStr(d); ds <= to && ds <= today; d.setDate(d.getDate() + 1), ds = localDateStr(d)) {
+    if (deriveLeaveDaysCount(ds, ds) !== 1 || payPeriodBlockedForRange(ds, ds, l.userId).blocked) continue;
+    if (!DATA_LEAVES.some(x => Number(x.replacesLeaveId) === l.id && x.dateFrom === ds && String(x.status).startsWith('pending'))) out.push(ds);
+  }
+  return out;
+}
+function leaveChangeButtonHtml(l) {
+  if (!leaveChangeDates(l).length) return '';
+  return `<button class="btn btn-outline btn-sm" onclick="openLeaveChange(${l.id})">${L('🔁 I came to work', '🔁 มาทำงาน เปลี่ยนใบลา')}</button>`;
+}
+function renderLeaveChangeCards() {
+  const el = document.getElementById('leave-change-cards');
+  if (!el) return;
+  const list = !currentUser ? [] : leaveChangeCandidates(DATA_LEAVES, attendanceLog, currentUser.id, bangkokDateStr())
+    .filter(c => !payPeriodBlockedForRange(c.date, c.date, currentUser.id).blocked);
+  el.innerHTML = list.map(c => `<div class="alert alert-warning" style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin-bottom:12px">
+      <div>🔁 <strong>${fmtDateShort(c.date)}</strong> ${L('You are on full-day leave but there is a scan', 'คุณลาทั้งวัน แต่มีสแกน')} ${escapeHtml(leaveChangeScanText(currentUser.id, c.date))}</div>
+      <div style="display:flex;gap:8px">
+        <button class="btn btn-primary" onclick="openLeaveChange(${c.leaveId}, '${c.date}')">${L('Change leave', 'เปลี่ยนใบลา')}</button>
+        <button class="btn btn-ghost" onclick="leaveChangeStayedAway(${c.leaveId}, '${c.date}')">${L('I did not work', 'ไม่ได้มาทำงาน')}</button>
+      </div></div>`).join('');
+}
+async function leaveChangeStayedAway(id, date) {
+  try {
+    const r = await apiFetch(`/api/leaves/${id}/stayed-away`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ date }) });
+    const data = await r.json();
+    if (!data.success) throw new Error(data.message || 'failed');
+    const i = DATA_LEAVES.findIndex(x => x.id === id);
+    if (i >= 0) DATA_LEAVES[i] = data.leave;
+  } catch (e) {
+    showToast(L('❌ Could not save: ', '❌ บันทึกไม่สำเร็จ: ') + e.message, 'danger');
+  }
+  renderLeaveChangeCards();
+}
+let _leaveChangeId = null;
+function openLeaveChange(id, date) {
+  const l = DATA_LEAVES.find(x => x.id === id);
+  const dates = leaveChangeDates(l);
+  if (!dates.length) return;
+  _leaveChangeId = id;
+  const sel = document.getElementById('leave-change-date');
+  sel.innerHTML = dates.map(d => `<option value="${d}">${fmtDateShort(d)}</option>`).join('');
+  sel.value = dates.includes(date) ? date : dates[dates.length - 1];
+  document.getElementById('leave-change-confirm').disabled = false;
+  setLeaveChangeHalf('am');
+  document.getElementById('leave-change-modal').classList.add('open');
+}
+function closeLeaveChangeModal() {
+  _leaveChangeId = null;
+  document.getElementById('leave-change-modal').classList.remove('open');
+}
+// ครึ่งวันใช้ค่าเดียวกับ setHalfDayLeave() ของฟอร์มลา
+function leaveChangeHalfTimes(half, date) {
+  const ws = APP_SETTINGS.workSchedule;
+  const std = `${String(ws?.standardStartHour ?? 8).padStart(2, '0')}:${String(ws?.standardStartMinute ?? 30).padStart(2, '0')}`;
+  if (!wholeHourLeaveRequired(date)) return half === 'am' ? [std, '12:00'] : ['13:00', '17:30'];
+  const amEnd = hourlyLeaveEndFromHours(std, 4);
+  return half === 'am' ? [std, amEnd] : [amEnd, '17:30'];
+}
+function setLeaveChangeHalf(half) {
+  const [s, e] = leaveChangeHalfTimes(half, document.getElementById('leave-change-date').value);
+  document.getElementById('leave-change-start').value = s;
+  document.getElementById('leave-change-end').value = e;
+  updateLeaveChangePreview();
+}
+function updateLeaveChangePreview() {
+  const d = document.getElementById('leave-change-date').value;
+  const s = document.getElementById('leave-change-start').value, e = document.getElementById('leave-change-end').value;
+  const min = s && e ? hourlyLeaveChargedMinutes(s, e) : 0;
+  const bad = min <= 0 || min >= 8 * 60 || (wholeHourLeaveRequired(d) && !!wholeHourLeaveError(s, e));
+  document.getElementById('leave-change-preview').innerHTML =
+    `${L('Scan that day', 'สแกนวันนั้น')}: <strong>${escapeHtml(leaveChangeScanText(currentUser.id, d))}</strong><br>` +
+    (bad ? `<span style="color:#dc2626">${L('Choose a time range shorter than a full day, in the allowed steps', 'เลือกช่วงเวลาที่สั้นกว่าทั้งวันและตรงตามกติกาชั่วโมงลา')}</span>`
+      : `${L('Leave charged', 'หักลา')}: <strong>${fmtHM(min)}</strong> · ${L('returned', 'คืน')}: <strong>${fmtHM(8 * 60 - min)}</strong><br>` +
+        `<span style="color:#b45309">${L('After approval the day follows hourly-leave rules: arriving after the leave ends can count as late.', 'หลังอนุมัติ วันนั้นใช้กติกาลารายชั่วโมง: ถ้าเข้างานหลังช่วงลาจบ อาจนับเป็นสาย')}</span>`);
+  document.getElementById('leave-change-confirm').disabled = bad;
+}
+async function confirmLeaveChange() {
+  const l = DATA_LEAVES.find(x => x.id === _leaveChangeId);
+  if (!l) return;
+  const d = document.getElementById('leave-change-date').value;
+  const btn = document.getElementById('leave-change-confirm');
+  btn.disabled = true;
+  try {
+    const r = await apiFetch('/api/leaves', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ type: l.type, userId: l.userId, dateFrom: d, dateTo: d, days: 0, reason: l.reason || '',
+        hourlyStart: document.getElementById('leave-change-start').value, hourlyEnd: document.getElementById('leave-change-end').value,
+        replacesLeaveId: l.id }) });
+    const data = await r.json();
+    if (!data.success) throw new Error(data.message || 'failed');
+  } catch (e) {
+    btn.disabled = false;
+    showToast(L('❌ Could not send the request: ', '❌ ส่งคำขอไม่สำเร็จ: ') + e.message, 'danger');
+    return;
+  }
+  closeLeaveChangeModal();
+  await loadLeavesFromBackend();
+  updateMyRequestsBadge(); updateApprovalBadge(); renderLeaveChangeCards();
+  if (currentPage === 'leave') renderLeaveHistory();
+  if (currentPage === 'my-requests') renderMyRequests();
+  showToast(L('✅ Sent for approval. Your leave stays as it is until approved.', '✅ ส่งให้อนุมัติแล้ว ใบลาเดิมคงอยู่จนกว่าจะอนุมัติ'), 'success');
+}
+// หน้า Finalize: วันที่ลาแต่มีสแกนและยังไม่ได้ข้อสรุป -- เตือนอย่างเดียว ไม่ขวางการปิดงวด
+function leaveChangeOpenList(startStr, endStr) {
+  const today = bangkokDateStr(), out = [];
+  DATA_USERS.forEach(u => {
+    leaveChangeCandidates(DATA_LEAVES, attendanceLog, u.id, today).forEach(c => out.push({ name: u.name, date: c.date }));
+  });
+  DATA_LEAVES.filter(x => x.replacesLeaveId && String(x.status).startsWith('pending'))
+    .forEach(x => out.push({ name: (DATA_USERS.find(u => u.id === x.userId) || {}).name || '', date: x.dateFrom }));
+  return out.filter(x => x.date >= startStr && x.date <= endStr);
 }
 
 // 2026-12-08 (เจ้าของสั่ง): ปุ่มแนบ/เปลี่ยนไฟล์แนบของใบที่อนุมัติแล้ว -- โชว์เฉพาะบนใบของเจ้าตัว
@@ -26222,17 +26381,18 @@ function renderMyRequests() {
       ? `<div style="display:flex;gap:6px;flex-shrink:0">
            <button class="btn btn-danger btn-sm" onclick="cancelLeave(${l.id})">${L('Cancel', 'ยกเลิก')}</button>
            ${shortenLeaveButtonHtml(l)}
+           ${leaveChangeButtonHtml(l)}
          </div>`
       : String(l.status || '').startsWith('pending')
       ? `<div style="display:flex;gap:6px;flex-shrink:0">
-           ${EDITABLE_LEAVE_TYPES.has(l.type) ? `<button class="btn btn-ghost btn-sm" onclick="editLeaveRequest(${l.id})">${L('✏️ Edit', '✏️ แก้ไข')}</button>` : ''}
+           ${EDITABLE_LEAVE_TYPES.has(l.type) && !l.replacesLeaveId ? `<button class="btn btn-ghost btn-sm" onclick="editLeaveRequest(${l.id})">${L('✏️ Edit', '✏️ แก้ไข')}</button>` : ''}
            <button class="btn btn-danger btn-sm" onclick="cancelLeave(${l.id})">${L('Cancel', 'ยกเลิก')}</button>
          </div>`
       // 2026-11-02: an approved leave that has already STARTED lands here -- it used to show no
       // action at all, which is exactly the dead end the owner hit. It can still give back the
       // days that have not arrived.
-      : shortenLeaveButtonHtml(l)
-      ? `<div style="display:flex;gap:6px;flex-shrink:0">${shortenLeaveButtonHtml(l)}</div>`
+      : shortenLeaveButtonHtml(l) || leaveChangeButtonHtml(l)
+      ? `<div style="display:flex;gap:6px;flex-shrink:0">${shortenLeaveButtonHtml(l)}${leaveChangeButtonHtml(l)}</div>`
       : '';
 
     return `
@@ -28853,6 +29013,9 @@ function renderNoScanWarning(start, end, periodIndex) {
     ? `${dates} は全社で打刻がありません。給与を確定する前に確認してください（打刻機の故障の可能性があります）`
     : L(`No face scans from anyone on ${dates}. Check before finalizing payroll (the scanner may have been down).`,
         `วันที่ ${dates} ไม่มีสแกนทั้งบริษัท กรุณาตรวจสอบก่อนปิดเงินเดือน (เครื่องสแกนอาจล่ม)`)}</div>`;
+  const open = leaveChangeOpenList(localDateStr(start), localDateStr(end));
+  if (open.length) el.innerHTML += `<div class="alert alert-warning">🔁 ${L('On leave but scanned, not settled yet', 'ลาแต่มีสแกน ยังไม่ได้ข้อสรุป')}: ${
+    open.map(x => `${escapeHtml(x.name)} ${fmtDateShort(x.date)}`).join(', ')}</div>`;
 }
 
 async function renderFinalize() {

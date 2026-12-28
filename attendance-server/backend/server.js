@@ -430,9 +430,9 @@ const NOTIFICATION_MAX_PER_USER = 300;
 // Every kind the server writes (app.js NOTIFICATION_RENDERERS has one renderer per kind).
 const NOTIFICATION_KINDS = ['request-approved', 'request-rejected', 'approval-needed', 'request-revoked',
   'accounting-revoked', 'approved-cancelled', 'leave-shortened', 'sick-leave-extended', 'leave-auto-extended', 'absence-reminder', 'cf-expiry-reminder', 'cf-run-overdue',
-  'cf-manual-decision', 'time-corrected'];
+  'cf-manual-decision', 'time-corrected', 'leave-change-ask'];
 // Pages a link may point at (app.js openNotificationLink).
-const NOTIFICATION_LINK_PAGES = ['my-requests', 'approval', 'approval-history', 'leave', 'settings', 'attendance'];
+const NOTIFICATION_LINK_PAGES = ['checkin', 'my-requests', 'approval', 'approval-history', 'leave', 'settings', 'attendance'];
 // null on a read/parse failure or a non-array -- mutating callers fail closed (never overwrite it).
 function readNotifications() {
   try {
@@ -6529,6 +6529,7 @@ const DATE_OVERLAP_LEAVE_TYPES = new Set(['annual', 'sick', 'business', 'holiday
 // DUAL-SYNC with app.js leaveRecordMinutes. 2026-09-24: hourly leave excludes the 12:00-13:00
 // lunch overlap (hourlyLeaveChargedMinutes).
 function leaveMinutesOf(l) {
+  if (l.replacesLeaveId) return 0; // 2026-12-28 (เจ้าของ): คำขอเปลี่ยนใบลาที่ยังไม่อนุมัติ ไม่กินโควตา -- ใบเดิมยังนับอยู่
   if ((Number(l.days) || 0) > 0) return Number(l.days) * 8 * 60;
   if (l.hourlyStart && l.hourlyEnd && HHMM_RE.test(l.hourlyStart) && HHMM_RE.test(l.hourlyEnd)) {
     return hourlyLeaveChargedMinutes(l.hourlyStart, l.hourlyEnd);
@@ -6574,6 +6575,62 @@ function findOverlappingLeave(leaves, userId, type, dateFrom, dateTo, exceptId, 
     l.dateFrom <= aTo && (l.dateTo || l.dateFrom) >= dateFrom &&
     !(HOURLY_LEAVE_TYPES.has(type) && HOURLY_LEAVE_TYPES.has(l.type) && sameDayHourlyLeavesDisjoint(mine, l))
   ) || null;
+}
+// ===== เปลี่ยนใบลาเต็มวันเมื่อมาทำงาน =====
+// 2026-12-28 (เจ้าของสั่ง): พนักงานยื่น -> อนุมัติแล้วหักเท่าช่วงที่อนุมัติ · ปฏิเสธ/ไม่ตอบ ยอดเดิมคงอยู่
+// เดิมถึงวันลาแล้วยกเลิกหรือย่อไม่ได้เลย ใบวันเดียวจึงเสียโควตาทั้งวันแม้มาทำงาน
+// คำขอ = ใบรายชั่วโมงประเภทเดิมที่มี replacesLeaveId · สเปก docs/superpowers/specs/2026-12-28-leave-change-after-work-design.md
+const LEAVE_CHANGE_FROM = '2026-12-28'; // ไม่ถามย้อนใบก่อนวันที่ฟีเจอร์ขึ้นเว็บ
+function leaveChangeError(leaves, req, today) {
+  const orig = leaves.find(l => l.id === Number(req.replacesLeaveId));
+  if (!orig || orig.userId !== req.userId || orig.type !== req.type || orig.status !== 'approved'
+    || !['annual', 'sick', 'business'].includes(orig.type)) return 'bad-original';
+  if (!(Number(orig.days) > 0) || orig.hourlyStart) return 'not-full-day';
+  const d = String(req.dateFrom || '');
+  if ((req.dateTo && req.dateTo !== d) || d < LEAVE_CHANGE_FROM || d > today
+    || d < orig.dateFrom || d > (orig.dateTo || orig.dateFrom) || deriveLeaveDaysCount(d, d) !== 1) return 'bad-date';
+  if (!req.hourlyStart || !req.hourlyEnd) return 'not-hourly';
+  if (leaves.some(l => Number(l.replacesLeaveId) === orig.id && l.dateFrom === d && !isVoidLeaveStatus(l.status))) return 'duplicate';
+  return null;
+}
+// ตัดวันนั้นออกจากใบเดิม (แก้อาร์เรย์ในที่) · false = ใบเดิมถูกยกเลิก/เปลี่ยนไปแล้ว ไม่แตะอะไร
+function applyLeaveChange(leaves, changeId, byName, atIso) {
+  const req = leaves.find(l => l.id === changeId);
+  const orig = req && leaves.find(l => l.id === Number(req.replacesLeaveId));
+  if (!orig || orig.userId !== req.userId || orig.type !== req.type || orig.status !== 'approved' || !(Number(orig.days) > 0)) return false;
+  const d = req.dateFrom, from = orig.dateFrom, to = orig.dateTo || orig.dateFrom;
+  if (d < from || d > to) return false;
+  const before = { ...orig };
+  // ช่วงที่ไม่มีวันทำงานต้องทิ้ง: ใบ days:0 จะถูกอ่านเป็นใบรายชั่วโมง
+  const parts = [[from, addDaysToDateStr(d, -1)], [addDaysToDateStr(d, 1), to]]
+    .filter(([a, b]) => a <= b && deriveLeaveDaysCount(a, b) > 0);
+  const gone = { status: 'cancelled', cancelledAt: atIso, cancelledBy: byName };
+  if (!parts.length) {
+    Object.assign(orig, gone, { cancelledWith: req.id });
+  } else {
+    const span = ([a, b]) => ({ dateFrom: a, dateTo: b, days: deriveLeaveDaysCount(a, b) });
+    Object.assign(orig, span(parts[0]));
+    if (parts[1]) leaves.push({ ...before, ...span(parts[1]), id: nextId(leaves), serverCreatedAt: atIso });
+    leaves.push({ ...before, ...span([d, d]), ...gone, cancelledWith: orig.id, id: nextId(leaves), serverCreatedAt: atIso });
+  }
+  req.changedFromLeaveId = orig.id;
+  delete req.replacesLeaveId;
+  return true;
+}
+// วันที่ต้องถามเจ้าตัว: ลาเต็มวันที่อนุมัติ ผ่านไปแล้ว มีสแกน และยังไม่ตอบ/ไม่เคยถาม
+function leaveChangeAsks(leaves, scanned, today) {
+  const out = [];
+  leaves.forEach(l => {
+    if (l.status !== 'approved' || !['annual', 'sick', 'business'].includes(l.type) || !(Number(l.days) > 0) || l.hourlyStart) return;
+    const to = l.dateTo || l.dateFrom;
+    for (let d = l.dateFrom > LEAVE_CHANGE_FROM ? l.dateFrom : LEAVE_CHANGE_FROM; d <= to && d < today; d = addDaysToDateStr(d, 1)) {
+      if (deriveLeaveDaysCount(d, d) !== 1 || !scanned(l.userId, d)) continue;
+      if ((l.noWorkDates || []).includes(d) || (l.changeAskedDates || []).includes(d)) continue;
+      if (leaves.some(x => Number(x.replacesLeaveId) === l.id && x.dateFrom === d)) continue;
+      out.push({ id: l.id, userId: l.userId, date: d });
+    }
+  });
+  return out;
 }
 function findOtDuplicate(leaves, { userId, dateFrom, isDriverOT, otMultiplier, exceptId }) {
   if (!dateFrom) return null;
@@ -7506,6 +7563,16 @@ app.post('/api/leaves', withLeavesLock((req, res) => {
     if (type === 'time-correction' && body.correctionField === 'returnTime' && !returnTimeHasLeave(leaves, userId, body.dateFrom, body.correctedTime)) {
       return res.status(400).json({ success:false, message:'No hourly leave on that date for this return time' });
     }
+    // 2026-12-28 (เจ้าของ): คำขอเปลี่ยนใบลาเต็มวัน -- ดู leaveChangeError()
+    const isLeaveChange = !!body.replacesLeaveId;
+    if (isLeaveChange) {
+      const code = leaveChangeError(leaves, { userId, type, dateFrom: body.dateFrom, dateTo: body.dateTo,
+        hourlyStart: body.hourlyStart, hourlyEnd: body.hourlyEnd, replacesLeaveId: body.replacesLeaveId }, bangkokDateStr());
+      if (code) return res.status(400).json({ success:false, code: 'leave-change-' + code, message: 'This leave cannot be changed (' + code + ')' });
+      if (mdApprovedPeriodInRange(body.dateFrom, body.dateFrom, userId)) {
+        return res.status(409).json({ success:false, code:'period-frozen', message:'Payroll for this period has already been approved by the Managing Director' });
+      }
+    }
     const excusedReturns = [];
     if (type === 'excused') {
       const _excTo = body.dateTo || body.dateFrom;
@@ -7598,13 +7665,14 @@ app.post('/api/leaves', withLeavesLock((req, res) => {
         }
       }
     }
-    const overlap = findOverlappingLeave(leaves, userId, type, body.dateFrom, body.dateTo, undefined, body.hourlyStart, body.hourlyEnd);
+    // คำขอเปลี่ยนใบลาทับใบที่ตัวเองแทนได้ และเป็นการคืนโควตา จึงไม่ตรวจยอดคงเหลือ
+    const overlap = findOverlappingLeave(leaves, userId, type, body.dateFrom, body.dateTo, isLeaveChange ? Number(body.replacesLeaveId) : undefined, body.hourlyStart, body.hourlyEnd);
     if (overlap) {
       return res.status(409).json({ success:false, message:'Overlapping leave request already exists for this date range' });
     }
-    const tenureErr = annualLeaveServiceError(targetUser, type, body.dateFrom, leaves);
+    const tenureErr = isLeaveChange ? null : annualLeaveServiceError(targetUser, type, body.dateFrom, leaves);
     if (tenureErr) return res.status(403).json({ success:false, message: tenureErr });
-    const balErr = leaveBalanceError(leaves, targetUser, type, leaveMinutesOf(body), undefined, body.dateFrom);
+    const balErr = isLeaveChange ? null : leaveBalanceError(leaves, targetUser, type, leaveMinutesOf(body), undefined, body.dateFrom);
     if (balErr) return res.status(409).json({ success:false, message: balErr });
     // SECURITY FIX 2026-08-13 (Opus-planned leaves-whitelist, phase 1): was `...body,` -- an
     // unfiltered spread of the entire client body, so any extra key the client sent (typos, guessed
@@ -7619,6 +7687,8 @@ app.post('/api/leaves', withLeavesLock((req, res) => {
       ...allowed,
       userId, status, approvalRoute, approver, approvedAt,
       ...(returnLeaveType ? { returnLeaveType } : {}),
+      // ตั้งจากตรงนี้เท่านั้น ไม่อยู่ใน whitelist: ถ้า PUT เติมได้ ใบลาปกติจะกลายเป็นใบที่ไม่กินโควตา
+      ...(isLeaveChange ? { replacesLeaveId: Number(body.replacesLeaveId) } : {}),
       // A paid amount must come from a server-computed value, never the request body.
       // 2026-07-31: rate centralized (Settings -> Allowance Rates -> Personal Car); still
       // requires the employee's own personalCarEligible flag, so moving the rate to Settings
@@ -7685,6 +7755,7 @@ app.post('/api/leaves', withLeavesLock((req, res) => {
       ...(allowed.mileageEnd !== undefined ? { mileageEnd: Number(allowed.mileageEnd) } : {}),
       ...(allowed.distanceKm !== undefined ? { distanceKm: Number(allowed.distanceKm) } : {}),
       ...(allowed.days !== undefined ? { days: Number(allowed.days) } : {}),
+      ...(isLeaveChange ? { days: 0 } : {}),
       ...(allowed.fileCount !== undefined ? { fileCount: Number(allowed.fileCount) } : {}),
       // SECURITY FIX 2026-08-09 (2nd-pass audit finding 1): submittedAt was a raw client string
       // with no validation at all -- an unparseable value reached app.js's _fmtDtStr(), which used
@@ -7843,6 +7914,11 @@ app.put('/api/leaves/:id', withLeavesLock((req, res) => {
         return res.status(409).json({ success:false, message:'Payroll for this employee/period has already been approved by the Managing Director -- ask them to revoke approval first' });
       }
       leaves[idx] = { ...leave, status: newStatus, approver: live.name, approvedAt: new Date().toISOString() };
+      // 2026-12-28 (เจ้าของ): อนุมัติคำขอเปลี่ยนใบลา = ตัดวันนั้นออกจากใบเดิมในการเขียนครั้งเดียวกัน
+      const isChangeApproval = newStatus === 'approved' && !!leave.replacesLeaveId;
+      if (isChangeApproval && !applyLeaveChange(leaves, leave.id, live.name, leaves[idx].approvedAt)) {
+        return res.status(409).json({ success:false, code:'leave-change-stale', message:'The original leave changed after this request was filed -- reject it' });
+      }
       // 2026-10-22 (owner): only a rejection carries a reason, and validateRejectReason() has
       // already refused a blank one, so this is never an empty string.
       if (newStatus === 'rejected') leaves[idx].rejectReason = reasonCheck.value;
@@ -7865,6 +7941,7 @@ app.put('/api/leaves/:id', withLeavesLock((req, res) => {
       // LEAVE_CREATED above.
       if (['time-correction', 'excused'].includes(leaves[idx].type) && leaves[idx].status === 'approved') setImmediate(runSickExtensions);
       broadcastLeaveUpdated(leaves[idx]);
+      if (isChangeApproval) broadcast({ type: 'LEAVE_REFRESH' }); // ใบเดิมและใบที่แยกออกมาเปลี่ยนด้วย
       notifyLeaveStatusChange(oldStatus, leaves[idx]);
       return res.json({ success:true, leave: leaves[idx] });
     }
@@ -7874,6 +7951,9 @@ app.put('/api/leaves/:id', withLeavesLock((req, res) => {
     if (!isOwner) return res.status(403).json({ success:false, message:'Forbidden: not your request' });
     if (!String(leave.status).startsWith('pending')) {
       return res.status(400).json({ success:false, message:'Only pending requests can be edited' });
+    }
+    if (leave.replacesLeaveId) {
+      return res.status(409).json({ success:false, code:'leave-change-edit', message:'Cancel this change request and file it again' });
     }
     // SECURITY FIX 2026-08-06 (Opus audit): same HH:MM validation as POST /api/leaves -- this
     // owner-edit path can also set hourlyStart/hourlyEnd (saveLeaveEdit()).
@@ -9070,9 +9150,34 @@ function applySickExtensions() {
   });
 }
 
+// 2026-12-28 (เจ้าของ): หลายคนไม่ได้เปิดแอปในวันที่กลับมาทำงาน จึงถามครั้งเดียวในเช้าวันถัดไปหลัง 09:00
+const runLeaveChangeAsks = () => withLeavesLock(() => {
+  if (Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Bangkok', hour: '2-digit', hourCycle: 'h23' }).format(new Date())) < 9) return;
+  const leaves = readLeaves(), users = readUsers(), events = readEvents();
+  if (leaves === null || users === null || events === null) return;
+  const scans = new Set(events.map(ev => {
+    const raw = String(ev.event_time || '');
+    if (!raw) return '';
+    const d = raw.substring(0, 10);
+    return `${ev.employeeNo}_${parseHHMMToMins(raw.substring(11, 16)) < BUSINESS_DAY_START_MINS ? addDaysToDateStr(d, -1) : d}`;
+  }));
+  const scanned = (uid, d) => { const u = users.find(x => x.id === uid); return !!u && scans.has(`${u.employeeNo}_${d}`); };
+  const asks = leaveChangeAsks(leaves, scanned, bangkokDateStr())
+    .filter(a => !(mdApprovedPeriodInRange(a.date, a.date, a.userId) || lockedPeriodInRange(a.date, a.date) || accountingConfirmedInRange(a.date, a.date, a.userId)));
+  if (!asks.length) return;
+  asks.forEach(a => { const l = leaves.find(x => x.id === a.id); l.changeAskedDates = [...(l.changeAskedDates || []), a.date]; });
+  saveLeaves(leaves);
+  asks.forEach(a => {
+    sendPushToUser(a.userId, { title: 'Did you come to work?', body: `${a.date}: you were on leave but there is a scan`, tag: 'ta-leave-change', url: '/' },
+      { kind: 'leave-change-ask', params: { date: a.date }, link: { page: 'checkin' } })
+      .catch(e => console.error('[LEAVE] change ask failed:', e && e.message));
+  });
+})(null, { headersSent: true });
+
 function runHourlyLeaveJobs() {
   autoYearEndCarryForward();
   runSickExtensions();
+  try { runLeaveChangeAsks(); } catch (e) { console.error('[LEAVE] change asks failed:', e && e.message); }
   try { remindOverdueCarryForwardRun(); } catch (e) { console.error('[CF] overdue reminder error:', e && e.message); }
   try { runCfExpiryReminders(); } catch (e) { console.error('[CF] expiry reminder error:', e && e.message); }
   try { pruneNotificationsFile(); } catch (e) { console.error('[NOTIFY] prune error:', e && e.message); }
@@ -10065,6 +10170,29 @@ function splitLeaveForShorten(leave, returnDate, byUser, atIso) {
 // Not role-gated on purpose (owner's decision): giving days back costs the company nothing and
 // needs no second approval. md/accounting still take approvals back with /revoke, which is a
 // different act and lands as 'revoked'.
+// 2026-12-28 (เจ้าของ): ปุ่ม "ไม่ได้มาทำงาน" บนการ์ดเปลี่ยนใบลา -- จำไว้ฝั่งเซิร์ฟเวอร์ ใบลาไม่เปลี่ยน
+app.post('/api/leaves/:id/stayed-away', withLeavesLock((req, res) => {
+  try {
+    const id = parseInt(req.params.id);
+    const date = String((parseBody(req) || {}).date || '');
+    const leaves = readLeaves();
+    if (leaves === null) return res.status(503).json({ success:false, message:'Service temporarily unavailable' });
+    const leave = leaves.find(l => l.id === id);
+    if (!leave) return res.status(404).json({ success:false, message:'Not found' });
+    if (leave.userId !== req.user.sub) return res.status(403).json({ success:false, message:'Forbidden: not your request' });
+    if (!isValidDateStr(date) || date < leave.dateFrom || date > (leave.dateTo || leave.dateFrom)) {
+      return res.status(400).json({ success:false, message:'date is outside this leave' });
+    }
+    leave.noWorkDates = [...new Set([...(leave.noWorkDates || []), date])];
+    saveLeaves(leaves);
+    broadcastLeaveUpdated(leave);
+    return res.json({ success:true, leave });
+  } catch (e) {
+    console.error('[LEAVE] stayed-away failed:', e && e.message);
+    return res.status(500).json({ success:false, message:'Internal error' });
+  }
+}));
+
 app.post('/api/leaves/:id/shorten', withLeavesLock((req, res) => {
   try {
     const id = parseInt(req.params.id);
